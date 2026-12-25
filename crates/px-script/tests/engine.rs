@@ -1037,3 +1037,53 @@ fn a_set_that_is_cleared_goes_on_with_what_is_put_in_after() {
         "1,9,1,1,3,2,9,1,1,5",
     );
 }
+
+#[test]
+fn an_object_grows_and_shrinks_past_the_few_values_it_has_room_for() {
+    check(
+        "const o = {}, want = []; \
+         for (let i = 0; i < 9; i++) { o['k' + i] = i; want.push(i); } \
+         const same = () => Object.values(o).join() === want.join(); \
+         let ok = [same()]; \
+         for (const i of [0, 4, 8, 2, 6, 1, 3]) { \
+             delete o['k' + i]; want.splice(want.indexOf(i), 1); ok.push(same()); \
+         } \
+         o.a = 1; o.b = 2; o.c = 3; want.push(1, 2, 3); ok.push(same()); \
+         Object.defineProperty(o, 'b', { get: () => 7, enumerable: true, configurable: true }); \
+         want[3] = 7; ok.push(same()); \
+         Object.defineProperty(o, 'b', { value: 8, enumerable: true }); want[3] = 8; ok.push(same()); \
+         ok.every(x => x) + ' ' + ok.length + ' ' + Object.keys(o)",
+        "true 11 k5,k7,a,b,c",
+    );
+}
+
+#[test]
+fn a_scope_keeps_all_its_names_however_many() {
+    check(
+        "function f(a, b, c, d, e) { \
+             var x = 1; let y = 2; const z = 3; \
+             eval('var w = 4, v = 5; var u = 6, t = 7;'); \
+             { let a = 10, b = 20, c = 30, d = 40; \
+               return () => [a++, b, c, d, e, x, y, z, w, v, u, t].join(); } \
+         } \
+         const g = f(1, 2, 3, 4, 50), h = f(1, 2, 3, 4, 60); \
+         [g(), g(), h()].join(' ')",
+        "10,20,30,40,50,1,2,3,4,5,6,7 11,20,30,40,50,1,2,3,4,5,6,7 10,20,30,40,60,1,2,3,4,5,6,7",
+    );
+}
+
+#[test]
+fn what_is_made_with_new_has_the_prototype_it_should() {
+    check(
+        "class A { constructor(x) { this.a = x; this.b = 2; this.c = 3; this.d = 4; this.e = 5; } } \
+         class B extends A { f = 6; } \
+         const b = new B(1); \
+         function F() {} const one = new F; F.prototype = { hi: 1 }; const two = new F; \
+         F.prototype = 3; const three = new F; \
+         const p = new Proxy(F, { get: (t, k) => k === 'prototype' ? A.prototype : t[k] }); \
+         [b instanceof A, Object.keys(b), one.hi, two.hi, \
+          Object.getPrototypeOf(three) === Object.prototype, \
+          Reflect.construct(F, [], p) instanceof A].join()",
+        "true,a,b,c,d,e,f,,1,true,true",
+    );
+}

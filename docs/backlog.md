@@ -1736,7 +1736,7 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   mouse.
 - `scrollbar-gutter` does nothing. Bars take no room, which is what `auto` means for overlay
   bars.
-- What the reader scrolls with keys and with find in page moves at once and not smoothly, as a
+- What the reader scrolls with Home and End and with find in page moves at once and not smoothly, as a
   wheel with notches does. How many lines a notch is comes from no setting of the system.
 - `scroll-snap-*` counts for what scripts scroll and not for the wheel, whose steps are
   shorter than a card: it would never get to the next one. `scroll-snap-stop` is not read.
@@ -1802,8 +1802,8 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   nor is a file that a page holds itself (`data:`, `blob:`).
 - The size chosen for a site is forgotten with the window, and the gap for a menu's arrow
   and the scrollbars stay as they are at every size.
-- Finding does not see through accents (`e` does not find `é`), and what is in a box that
-  scrolls sideways or is cut off is found and may still be out of sight.
+- What is found in a box that scrolls sideways or is cut off may still be out of sight. Who
+  types an accent finds it only as one letter, not as a letter and a mark.
 
 ## Bold and italic (px-layout `fontset`)
 
@@ -1865,8 +1865,8 @@ What an address answers with is saved when the engine cannot show it or its site
 Two lists and one panel (`px_store::places`, `px_shell::places`, `px_ui::places`; Ctrl+D,
 Ctrl+Shift+O, Ctrl+H; ADR 056). Not done:
 
-- Bookmarks have no folders, no order but the newest first, and cannot be renamed. There
-  is no import or export, though the file is text.
+- Bookmarks have no folders, no order but the newest first, and cannot be renamed. Those
+  from another browser come without the folders that they were in (ADR 106).
 - The panel cannot be searched; typing in the address bar does that.
 - History has no days in it, and the only ways to forget are one address or all of them.
 - The two files are not encrypted, like the cookie store (see ADR 054). The words in the

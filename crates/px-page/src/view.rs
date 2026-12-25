@@ -154,6 +154,8 @@ pub struct View {
     pub(crate) cursor: Cursor,
     drag: Option<Drag>,
     settling: Option<Settling>,
+    /// The last key was one of a keyboard, and not a program's or a test's.
+    by_hand: bool,
     growing: Option<Growing>,
     /// In a text that is edited in place.
     pub(crate) caret: Caret,
@@ -256,6 +258,7 @@ impl View {
             cursor: Cursor::Default,
             drag: None,
             settling: None,
+            by_hand: false,
             growing: None,
             caret: Caret::default(),
             selecting: None,
@@ -691,7 +694,7 @@ impl View {
         self.has_scrolled(node, &before);
     }
 
-    /// The same for a wheel that goes by notches, whose way there is seen.
+    /// The same for a wheel that goes by notches and for keys, whose way there is seen.
     fn roll(&mut self, f: impl FnOnce(&Laid, &mut px_layout::scroll::Positions, P)) {
         self.ensure_layout();
         let before = self.live.scroll.clone();
@@ -741,13 +744,18 @@ impl View {
     /// Scroll what the keyboard scrolls.
     fn scroll_keys(&mut self, by: P) {
         let keys = self.keys;
-        self.scroll_by_hand(|laid, at, view| {
+        let go = |laid: &Laid, at: &mut px_layout::scroll::Positions, view: P| {
             let from = keys.and_then(|n| laid.space_of(Some(n)));
             let from = from.unwrap_or_else(|| laid.main_scroller(view));
             if !laid.scroll_from(from, by, at, view) {
                 laid.push_page(by.1, at, view);
             }
-        });
+        };
+        if self.by_hand && self.selecting.is_none() {
+            self.roll(go);
+        } else {
+            self.scroll_by_hand(go);
+        }
     }
 
     /// Scroll it all the way up or down.
@@ -1116,6 +1124,7 @@ impl View {
         let notch = matches!(input, Input::Notch(..));
         match input {
             Input::Key(key, mods, stroke) => {
+                self.by_hand = stroke.place != 0;
                 if self.tell_key("keydown", key, mods, stroke) {
                     self.key(KeyEvent::with(key_of(key), mods_of(mods)));
                 }

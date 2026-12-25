@@ -2,9 +2,8 @@ use boa_gc::{Finalize, Trace};
 use thin_vec::ThinVec;
 
 use crate::{
-    JsValue,
     object::{
-        IndexedProperties, JsObject, NativeObject, Object, ObjectData, PropertyMap,
+        IndexedProperties, JsObject, NativeObject, Object, ObjectData, ObjectStorage, PropertyMap,
         shape::{Shape, slot::SlotAttributes},
     },
     property::{Attribute, PropertyKey},
@@ -107,7 +106,7 @@ impl ObjectTemplate {
     /// Create an object from the [`ObjectTemplate`]
     ///
     /// The storage must match the properties provided.
-    pub(crate) fn create<T: NativeObject>(&self, data: T, storage: Vec<JsValue>) -> JsObject {
+    pub(crate) fn create<T: NativeObject>(&self, data: T, storage: impl Into<ObjectStorage>) -> JsObject {
         let internal_methods = data.internal_methods();
 
         let mut object = Object {
@@ -117,7 +116,7 @@ impl ObjectTemplate {
             private_elements: ThinVec::new(),
         };
 
-        object.properties.storage = storage;
+        object.properties.storage = storage.into();
 
         JsObject::from_object_and_vtable(object, internal_methods)
     }
@@ -128,12 +127,12 @@ impl ObjectTemplate {
         &self,
         shape: Shape,
         data: T,
-        storage: Vec<JsValue>,
+        storage: impl Into<ObjectStorage>,
     ) -> JsObject {
         debug_assert_eq!(shape.prototype(), self.shape.prototype());
         let internal_methods = data.internal_methods();
         let mut properties = PropertyMap::new(shape, IndexedProperties::default());
-        properties.storage = storage;
+        properties.storage = storage.into();
         let object = Object {
             data: ObjectData::new(data),
             extensible: true,
@@ -150,7 +149,7 @@ impl ObjectTemplate {
     pub(crate) fn create_with_indexed_properties<T: NativeObject>(
         &self,
         data: T,
-        storage: Vec<JsValue>,
+        storage: impl Into<ObjectStorage>,
         indexed_properties: IndexedProperties,
     ) -> JsObject {
         let internal_methods = data.internal_methods();
@@ -161,7 +160,7 @@ impl ObjectTemplate {
             private_elements: ThinVec::new(),
         };
 
-        object.properties.storage = storage;
+        object.properties.storage = storage.into();
 
         JsObject::from_object_and_vtable(object, internal_methods)
     }

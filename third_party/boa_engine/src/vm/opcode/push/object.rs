@@ -1,7 +1,7 @@
 use crate::{
     Context,
     builtins::OrdinaryObject,
-    object::shape::slot::SlotAttributes,
+    object::{ObjectStorage, shape::slot::SlotAttributes},
     vm::{
         inline_cache::Chain,
         opcode::{IndexOperand, Operation, RegisterOperand},
@@ -22,7 +22,7 @@ impl StoreEmptyObject {
             .intrinsics()
             .templates()
             .ordinary_object()
-            .create(OrdinaryObject, Vec::default());
+            .create(OrdinaryObject, ObjectStorage::default());
         context.vm.set_register(dst.into(), o.into());
     }
 }
@@ -52,8 +52,8 @@ impl StoreObject {
             return;
         }
 
-        let object = template.create(OrdinaryObject, Vec::with_capacity(values.len()));
-        for (ic, value) in code.ic[ic..].iter().zip(values) {
+        let object = template.create(OrdinaryObject, ObjectStorage::with_capacity(values.len()));
+        for (ic, value) in code.ic[ic..].iter().zip(values.iter().cloned()) {
             object.borrow_mut().properties_mut().append(
                 ic.name.clone().into(),
                 value,

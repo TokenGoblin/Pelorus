@@ -2,7 +2,9 @@ use boa_ast::scope::Scope;
 use boa_gc::{Finalize, GcRefCell, Trace, custom_trace};
 use std::cell::RefCell;
 
-use crate::{JsNativeError, JsObject, JsResult, JsValue, builtins::function::OrdinaryFunction};
+use crate::{
+    JsNativeError, JsObject, JsResult, JsValue, builtins::function::OrdinaryFunction, few::Few,
+};
 
 /// Which of the bindings came with an `eval`, and which of those were deleted since.
 #[derive(Debug, Default)]
@@ -13,7 +15,7 @@ struct Added {
 
 #[derive(Debug, Trace, Finalize)]
 pub(crate) struct FunctionEnvironment {
-    bindings: GcRefCell<Vec<Option<JsValue>>>,
+    bindings: GcRefCell<Few<Option<JsValue>, 3>>,
     /// Nothing until an `eval` adds bindings, which are the only ones that can be deleted.
     #[unsafe_ignore_trace]
     added: RefCell<Option<Box<Added>>>,
@@ -28,7 +30,7 @@ impl FunctionEnvironment {
     /// Creates a new `FunctionEnvironment`.
     pub(crate) fn new(bindings_count: u32, slots: FunctionSlots, scope: Scope) -> Self {
         Self {
-            bindings: GcRefCell::new(vec![None; bindings_count as usize]),
+            bindings: GcRefCell::new(Few::of(bindings_count as usize)),
             added: RefCell::default(),
             slots,
             scope,
@@ -74,7 +76,7 @@ impl FunctionEnvironment {
             return;
         }
 
-        bindings.resize(compile_bindings_len, None);
+        bindings.grow_to(compile_bindings_len);
 
         let mut added = self.added.borrow_mut();
         let added = added.get_or_insert_default();

@@ -1101,6 +1101,15 @@ impl Shell {
                 self.forget_closed(None);
                 self.show_places(PlacesTab::History);
             }
+            AppRequest::ImportBookmarks => self.choose_bookmarks(),
+            AppRequest::UndoImport => {
+                self.library.take_out_again(&self.net);
+                self.show_places(PlacesTab::Bookmarks);
+            }
+            AppRequest::ExportBookmarks => {
+                let page = self.library.page(&self.net).into_bytes();
+                self.save_file(px_brand::ui::BOOKMARKS_FILE, "text/html", page);
+            }
             AppRequest::ToggleBookmark => {
                 if let Some(url) = self.page_address() {
                     let title = self.tabs.get(self.active).map(|t| self.title_of(t));
@@ -1774,6 +1783,19 @@ mod tests {
         std::thread::sleep(Duration::from_millis(200));
         s.poll(&mut w);
         assert_eq!(s.scroll(), 0);
+        // One that somebody presses is seen on its way too, and the next goes on from there.
+        let stroke = px_ui::input::Stroke {
+            place: 108,
+            ..Default::default()
+        };
+        let (mut seen, step) = (vec![0], Event::Key(KeyEvent::new(Key::Down).by(stroke)));
+        longest.set(Duration::ZERO);
+        s.handle(&mut w, step.clone());
+        s.handle(&mut w, step);
+        until(&mut s, &mut w, &mut seen, 2 * KEY_STEP);
+        assert_eq!(s.scroll(), 2 * KEY_STEP);
+        assert!(seen.is_sorted(), "{seen:?}");
+        assert!(seen.len() > 2 || longest.get().as_millis() > 30, "{seen:?}");
     }
 
     #[test]

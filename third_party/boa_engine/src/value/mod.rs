@@ -1024,7 +1024,7 @@ impl JsValue {
                     .intrinsics()
                     .templates()
                     .string()
-                    .create(string, vec![len.into()]))
+                    .create(string, [JsValue::from(len)]))
             }
             JsVariant::Symbol(symbol) => Ok(context
                 .intrinsics()

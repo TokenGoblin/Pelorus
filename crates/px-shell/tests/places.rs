@@ -13,11 +13,13 @@ use px_paint::raster::Canvas;
 use px_shell::web::Net;
 use px_shell::{Shell, Target};
 use px_ui::PlatformConfig;
+use px_ui::downloads::DownloadState;
 use px_ui::geom::{Rect, Size};
 use px_ui::input::{
     AppRequest, Button, CursorShape, Event, Key, KeyEvent, Modifiers, PointerEvent, PointerKind,
 };
-use px_ui::places::PlacesTab;
+use px_ui::picker::PickerAct;
+use px_ui::places::{FootAct, PlacesTab};
 use px_ui::platform::{PlatformError, PlatformWindow};
 use px_ui::settings::Setting;
 use px_ui::theme::Theme;
@@ -263,4 +265,85 @@ fn a_bookmark_is_kept_and_offered_while_an_address_is_typed() {
     assert!(w.list().is_empty());
     drop(w);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn bookmarks_come_from_a_file_of_another_browser_and_go_to_one() {
+    let (addr, dir, files) = (serve(), temp_dir("bring"), temp_dir("bring-files"));
+    let page = "<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><p>\n\
+                <DT><H3>Shops</H3><DL><p>\n\
+                <DT><A HREF=\"https://a.test/?x=1&amp;y=2\" ADD_DATE=\"1\">A &amp; B</A>\n\
+                <DT><A HREF=\"http://site.test/one\">Mine already</A>\n\
+                <DT><A HREF=\"javascript:void(0)\">A program</A>\n</DL></DL>";
+    std::fs::write(files.join("old.html"), page).unwrap();
+    std::fs::write(files.join("other.htm"), "<p>Nothing here").unwrap();
+    std::fs::write(files.join("photo.png"), "").unwrap();
+    let mut net = Net::default()
+        .with_profile(dir.clone())
+        .with_downloads(Some(files.clone()));
+    net.connect_to = Some(addr);
+    let mut w = window(addr, Some(&dir));
+    w.s = Shell::new(
+        Size::new(900, 600),
+        PlatformConfig::desktop(),
+        Theme::Light,
+        &[Target::web("http://site.test/one")],
+        net,
+        Box::new(Local::default()),
+    );
+    w.settle();
+    w.key(Key::Char('d'), true);
+    let open = |s: &Shell| s.chrome().picker().is_open();
+    let bring = |w: &mut Window, which: usize| {
+        w.s.apply(AppRequest::ImportBookmarks);
+        until(&mut w.s, &mut w.w, open);
+        assert!(!w.s.chrome().places().is_open());
+        let view = w.s.chrome().picker().view();
+        assert_eq!(view.title, px_brand::ui::PICK_BOOKMARKS);
+        assert_eq!(view.about, px_brand::ui::PICK_BOOKMARKS_ABOUT);
+        let names: Vec<_> = view.list.iter().map(|i| i.name.clone()).collect();
+        assert_eq!(names, ["old.html", "other.htm"]);
+        w.s.apply(AppRequest::Files(PickerAct::Pick(vec![which])));
+        until(&mut w.s, &mut w.w, |s| !open(s));
+        w.s.chrome().places().view().clone()
+    };
+    let foot = |w: &Window| w.s.chrome().places().view().foot.clone();
+
+    let view = bring(&mut w, 0);
+    assert_eq!(w.list(), ["Page one", "A & B"], "what was here is on top");
+    assert_eq!(view.about, px_brand::ui::brought(1, 1, 1));
+    assert_eq!(foot(&w), [FootAct::Undo, FootAct::Export]);
+    w.s.apply(AppRequest::UndoImport);
+    assert_eq!(w.list(), ["Page one"]);
+    assert_eq!(foot(&w), [FootAct::Import, FootAct::Export]);
+    // It is of use once more, and what comes stays after something else is done.
+    let _ = bring(&mut w, 0);
+    let view = bring(&mut w, 1);
+    assert_eq!(view.about, px_brand::ui::NOT_BOOKMARKS);
+    assert_eq!(foot(&w), [FootAct::Undo, FootAct::Export]);
+    w.s.apply(AppRequest::ForgetPlace {
+        tab: PlacesTab::Bookmarks,
+        url: "http://site.test/one".into(),
+    });
+    assert_eq!(foot(&w), [FootAct::Import, FootAct::Export]);
+    let kept = std::fs::read_to_string(dir.join(px_brand::CONFIG_DIR).join("bookmarks")).unwrap();
+    assert_eq!(kept, "https://a.test/?x=1&y=2\tA & B\n");
+
+    // Another browser gets them as a page.
+    w.s.apply(AppRequest::ExportBookmarks);
+    until(&mut w.s, &mut w.w, |s| {
+        s.downloads().first().map(|d| d.state) == Some(DownloadState::Saved)
+    });
+    let out = std::fs::read_to_string(files.join(px_brand::ui::BOOKMARKS_FILE)).unwrap();
+    assert!(out.contains("<A HREF=\"https://a.test/?x=1&amp;y=2\">A &amp; B</A>"));
+
+    // Who thinks better of it is back at the list.
+    w.s.apply(AppRequest::ImportBookmarks);
+    until(&mut w.s, &mut w.w, open);
+    w.key(Key::Escape, false);
+    assert!(!open(&w.s) && w.s.chrome().places().is_open());
+    w.s.close();
+    drop(w);
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&files).unwrap();
 }

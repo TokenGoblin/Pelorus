@@ -1250,6 +1250,18 @@ where
     // as the [[Prototype]] value of an object.
     // 2. Let proto be ? Get(constructor, "prototype").
     let realm = if let Some(constructor) = constructor.as_object() {
+        // Every function that is no proxy or the like has it as a property of its own.
+        if constructor.reads_plainly() {
+            let own = constructor.borrow();
+            let properties = own.properties();
+            if let Some(slot) = properties.shape.lookup(&PROTOTYPE.into())
+                && !slot.attributes.is_accessor_descriptor()
+                && let Some(proto) = properties.storage.get(slot.index as usize)
+                && let Some(proto) = proto.as_object()
+            {
+                return Ok(proto);
+            }
+        }
         if let Some(proto) = constructor.get(PROTOTYPE, context)?.as_object() {
             return Ok(proto.clone());
         }

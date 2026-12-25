@@ -490,10 +490,10 @@ impl Teller<'_> {
             self.button(id, forget, ui::REMOVE, r.forget, true);
             self.focus_when(p.focus() == Some(PlacesPart::Forget(r.index)), forget);
         }
-        if !l.forget_all.is_empty() {
-            let id = own(PLACES, 6);
-            self.button(panel, id, ui::FORGET_ALL, l.forget_all, true);
-            self.focus_when(p.focus() == Some(PlacesPart::ForgetAll), id);
+        for (i, (r, act)) in l.foot.iter().enumerate() {
+            let id = own(PLACES, 6 + index(i));
+            self.button(panel, id, act.words(), *r, true);
+            self.focus_when(p.focus() == Some(PlacesPart::Foot(*act)), id);
         }
     }
 

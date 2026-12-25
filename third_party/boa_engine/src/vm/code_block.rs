@@ -1214,25 +1214,25 @@ pub(crate) fn create_function_object(
 
         (
             templates.function_with_prototype_without_proto().clone(),
-            vec![length, name, prototype.into()],
+            crate::object::ObjectStorage::from([length, name, prototype.into()]),
             None,
         )
     } else if is_async {
         (
             templates.function_without_proto().clone(),
-            vec![length, name],
+            crate::object::ObjectStorage::from([length, name]),
             None,
         )
     } else {
         let constructor_prototype = templates
             .function_prototype()
-            .create(OrdinaryObject, vec![JsValue::undefined()]);
+            .create(OrdinaryObject, [JsValue::undefined()]);
 
         let template = templates.function_with_prototype_without_proto();
 
         (
             template.clone(),
-            vec![length, name, constructor_prototype.clone().into()],
+            crate::object::ObjectStorage::from([length, name, constructor_prototype.clone().into()]),
             Some(constructor_prototype),
         )
     };
@@ -1284,31 +1284,31 @@ pub(crate) fn create_function_object_fast(code: Gc<CodeBlock>, context: &mut Con
             context.intrinsics().templates().generator_function()
         };
 
-        template.create(function, vec![length, name, prototype.into()])
+        template.create(function, [length, name, prototype.into()])
     } else if is_async {
         context
             .intrinsics()
             .templates()
             .async_function()
-            .create(function, vec![length, name])
+            .create(function, [length, name])
     } else if !has_prototype_property {
         context
             .intrinsics()
             .templates()
             .function()
-            .create(function, vec![length, name])
+            .create(function, [length, name])
     } else {
         let prototype = context
             .intrinsics()
             .templates()
             .function_prototype()
-            .create(OrdinaryObject, vec![JsValue::undefined()]);
+            .create(OrdinaryObject, [JsValue::undefined()]);
 
         let constructor = context
             .intrinsics()
             .templates()
             .function_with_prototype()
-            .create(function, vec![length, name, prototype.clone().into()]);
+            .create(function, [length, name, prototype.clone().into()]);
 
         prototype.borrow_mut().properties_mut().storage[0] = constructor.clone().into();
 

@@ -59,7 +59,7 @@ pub type JsPrototype = Option<JsObject>;
 /// The internal storage of an object's property values.
 ///
 /// The [`shape::Shape`] contains the property names and attributes.
-pub(crate) type ObjectStorage = Vec<JsValue>;
+pub(crate) type ObjectStorage = crate::few::Few<JsValue, 4>;
 
 /// This trait allows Rust types to be passed around as objects.
 ///

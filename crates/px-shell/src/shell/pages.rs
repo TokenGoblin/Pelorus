@@ -1018,6 +1018,11 @@ impl Shell {
             self.words = Some(px_brand::ui::TOO_LARGE_TO_SAVE.to_string());
             return;
         };
+        self.save_file(name, kind, bytes);
+    }
+
+    /// Put a file in the downloads folder, where the reader sees it come.
+    pub(super) fn save_file(&mut self, name: &str, kind: &str, bytes: Vec<u8>) {
         let cancel = Cancel::default();
         if let Some((id, what)) = self.loads.save(name, kind, bytes, &cancel) {
             self.saves.begin(id, what, cancel);

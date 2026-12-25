@@ -222,7 +222,7 @@ pub fn create_iter_result_object(value: JsValue, done: bool, context: &mut Conte
         .intrinsics()
         .templates()
         .iterator_result()
-        .create(OrdinaryObject, vec![value, done.into()]);
+        .create(OrdinaryObject, [value, done.into()]);
 
     // 5. Return obj.
     obj.into()
@@ -623,7 +623,7 @@ impl IteratorRecord {
                 let templates = context.intrinsics().templates();
                 templates
                     .iterator_result()
-                    .create(OrdinaryObject, vec![value.clone(), self.done.into()])
+                    .create(OrdinaryObject, [value.clone(), self.done.into()])
             }
         }
     }

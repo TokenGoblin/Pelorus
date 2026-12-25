@@ -46,10 +46,10 @@ impl UnmappedArguments {
             .unmapped_arguments()
             .create(
                 Self,
-                vec![
+                [
                     // 4. Perform DefinePropertyOrThrow(obj, "length", PropertyDescriptor { [[Value]]: 𝔽(len),
                     // [[Writable]]: true, [[Enumerable]]: false, [[Configurable]]: true }).
-                    len.into(),
+                    JsValue::from(len),
                     // 7. Perform ! DefinePropertyOrThrow(obj, @@iterator, PropertyDescriptor {
                     // [[Value]]: %Array.prototype.values%, [[Writable]]: true, [[Enumerable]]: false,
                     // [[Configurable]]: true }).
@@ -243,10 +243,10 @@ impl MappedArguments {
         // 11. Set obj.[[ParameterMap]] to map.
         let obj = context.intrinsics().templates().mapped_arguments().create(
             map,
-            vec![
+            [
                 // 16. Perform ! DefinePropertyOrThrow(obj, "length", PropertyDescriptor { [[Value]]: 𝔽(len),
                 // [[Writable]]: true, [[Enumerable]]: false, [[Configurable]]: true }).
-                len.into(),
+                JsValue::from(len),
                 // 20. Perform ! DefinePropertyOrThrow(obj, @@iterator, PropertyDescriptor {
                 // [[Value]]: %Array.prototype.values%, [[Writable]]: true, [[Enumerable]]: false,
                 // [[Configurable]]: true }).

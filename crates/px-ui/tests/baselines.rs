@@ -19,6 +19,7 @@ use px_ui::address::UrlDisplay;
 use px_ui::geom::{Point, Scale, Size};
 use px_ui::input::{Button, Event, Key, KeyEvent, PointerEvent, PointerKind};
 use px_ui::paint::paint_preview;
+use px_ui::places::{FootAct, Place, PlacesTab, PlacesView};
 use px_ui::saying::{Said, Wanted};
 use px_ui::tabs::{Tab, TabId};
 use px_ui::theme::Theme;
@@ -174,6 +175,28 @@ fn plain() -> Chrome {
     c
 }
 
+/// The bookmarks, after some came from another browser (ADR 106).
+fn bookmarks() -> Chrome {
+    let n = Noto::load();
+    let mut c = base();
+    let place = |url: &str, title: &str| Place {
+        url: url.into(),
+        title: title.into(),
+    };
+    let view = PlacesView {
+        tab: PlacesTab::Bookmarks,
+        list: vec![
+            place("https://news.example/world/today", "World news today"),
+            place("https://bread.example/sourdough", "Sourdough for beginners"),
+            place("https://trains.example/", ""),
+        ],
+        about: px_brand::ui::brought(2, 1, 3),
+        foot: vec![FootAct::Undo, FootAct::Export],
+    };
+    c.set_places(view, &n);
+    c
+}
+
 struct Scene {
     id: &'static str,
     theme: Theme,
@@ -225,6 +248,11 @@ const SCENES: &[Scene] = &[
         id: "chrome-light-plain",
         theme: Theme::Light,
         build: plain,
+    },
+    Scene {
+        id: "chrome-dark-bookmarks",
+        theme: Theme::Dark,
+        build: bookmarks,
     },
 ];
 

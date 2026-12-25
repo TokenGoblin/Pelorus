@@ -1,4 +1,4 @@
-//! Picking files for a page (ADR 077).
+//! Picking files for a page (ADR 077), or one with the reader's bookmarks (ADR 106).
 //!
 //! A page asks, and only after the reader has done something in it. The panel is the
 //! window's, folders are listed and files read beside it ([`px_store::files`]), and the
@@ -15,6 +15,7 @@ use px_ipc::page::{
 use px_store::files::{self, Found, Whole};
 use px_ui::input::Brought;
 use px_ui::picker::{Item, PickerAct, PickerView};
+use px_ui::places::PlacesTab;
 use px_ui::text::sanitize;
 
 use super::Shell;
@@ -132,9 +133,10 @@ pub(super) struct Held {
     coming: Option<Receiver<Done>>,
 }
 
-/// Files are being picked for this page.
+/// Files are being picked.
 pub(super) struct Picking {
-    doc: DocId,
+    /// For this page, or for the reader's own bookmarks (ADR 106).
+    doc: Option<DocId>,
     many: bool,
     kinds: Kinds,
     /// Those of other kinds are listed too.
@@ -196,6 +198,23 @@ impl Shell {
         let Some(folder) = last.or_else(|| files::begin(kinds.is_pictures())) else {
             return;
         };
+        self.pick(Some(doc), many, kinds, folder);
+    }
+
+    /// The reader wants bookmarks from a file.
+    pub(super) fn choose_bookmarks(&mut self) {
+        if self.picking.is_some() {
+            return;
+        }
+        let last = self.files_from.clone();
+        let saved = || self.net.downloads().map(std::path::Path::to_path_buf);
+        let Some(folder) = last.or_else(saved).or_else(|| files::begin(false)) else {
+            return;
+        };
+        self.pick(None, false, Kinds::of(".html,.htm"), folder);
+    }
+
+    fn pick(&mut self, doc: Option<DocId>, many: bool, kinds: Kinds, folder: PathBuf) {
         self.picking = Some(Picking {
             doc,
             many,
@@ -241,7 +260,9 @@ impl Shell {
             .unzip();
         let about = match (&p.all, list.is_empty()) {
             (Err(_), _) => px_brand::ui::FOLDER_UNREADABLE,
+            (Ok(_), true) if doc.is_none() => px_brand::ui::NO_BOOKMARKS_THERE,
             (Ok(_), true) => px_brand::ui::NO_FILES,
+            (Ok(_), false) if doc.is_none() => px_brand::ui::PICK_BOOKMARKS_ABOUT,
             (Ok(_), false) => px_brand::ui::FILES_ABOUT,
         };
         p.listed = listed;
@@ -254,13 +275,11 @@ impl Shell {
             every: (!p.kinds.0.is_empty()).then_some(p.every),
             has_above: files::above(&p.folder).is_some(),
         };
-        let who = self.who_asks(doc);
-        view.title = who
-            + if many {
-                px_brand::ui::WANTS_FILES
-            } else {
-                px_brand::ui::WANTS_FILE
-            };
+        view.title = match doc {
+            Some(doc) if many => self.who_asks(doc) + px_brand::ui::WANTS_FILES,
+            Some(doc) => self.who_asks(doc) + px_brand::ui::WANTS_FILE,
+            None => px_brand::ui::PICK_BOOKMARKS.to_string(),
+        };
         self.chrome.set_picker(Some(view), &self.font);
     }
 
@@ -309,12 +328,16 @@ impl Shell {
         }
     }
 
-    /// The page gets nothing.
+    /// Whoever asked gets nothing.
     fn no_files(&mut self) {
         if let Some(p) = self.picking.take() {
             self.chrome.set_picker(None, &self.font);
+            let Some(doc) = p.doc else {
+                self.show_places(PlacesTab::Bookmarks);
+                return;
+            };
             self.pages.tell(ToPage::Picked {
-                page: p.doc.page(),
+                page: doc.page(),
                 begins: None,
                 bytes: Raw::default(),
                 last: true,
@@ -328,7 +351,8 @@ impl Shell {
         let Some(p) = &self.picking else {
             return brought;
         };
-        if !self.docs.contains_key(&p.doc) || !self.is_in_active(p.doc) {
+        let gone = |doc: DocId| !self.docs.contains_key(&doc) || !self.is_in_active(doc);
+        if p.doc.is_some_and(gone) {
             // Its page is gone, or another is in front of it.
             self.no_files();
             return true;
@@ -349,7 +373,18 @@ impl Shell {
             Done::Read(Ok(all)) => {
                 self.picking = None;
                 self.chrome.set_picker(None, &self.font);
-                self.give_files(doc, all);
+                match doc {
+                    Some(doc) => self.give_files(doc, all),
+                    None => {
+                        let file = all.first().map(|f| f.bytes.as_slice());
+                        self.library.bring(&self.net, file);
+                        self.show_places(PlacesTab::Bookmarks);
+                    }
+                }
+            }
+            Done::Read(Err(_)) if doc.is_none() => {
+                self.library.bring(&self.net, None);
+                self.no_files();
             }
             Done::Read(Err(e)) => {
                 let too_large = e.kind() == std::io::ErrorKind::FileTooLarge;

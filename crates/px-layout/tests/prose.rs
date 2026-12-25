@@ -82,6 +82,23 @@ fn prose_words_and_paragraphs_are_found_around_a_byte() {
     assert_eq!(&t.text()[t.paragraph_at(14)], "x");
 }
 
+/// Whoever types no accents need not know which there are, and whoever does means them.
+#[test]
+fn prose_is_searched_without_its_accents() {
+    let t = read(
+        "<p>A caf\u{e9}, the CAF\u{c9}, a cafe\u{301}! A cafe</p><p>\u{141}\u{f3}d\u{17a} Vi\u{1ec7}t</p>",
+        60,
+    );
+    let found =
+        |s: &str| -> Vec<String> { t.find(s, 100).into_iter().map(|r| t.copied(r)).collect() };
+    let all = ["caf\u{e9}", "CAF\u{c9}", "cafe\u{301}", "cafe"];
+    assert_eq!(found("cafe"), all);
+    assert_eq!(found("caf\u{e9}"), all[..2]);
+    assert_eq!(found("lodz"), ["\u{141}\u{f3}d\u{17a}"]);
+    assert_eq!(found("viet"), ["Vi\u{1ec7}t"]);
+    assert_eq!(found("e!"), ["e\u{301}!"]);
+}
+
 #[test]
 fn prose_is_searched_across_elements_lines_and_case() {
     let t = read(
@@ -93,7 +110,7 @@ fn prose_is_searched_across_elements_lines_and_case() {
     assert_eq!(found("quick BROWN"), ["Quick brown", "QUICK Brown"]);
     assert_eq!(found("k b"), ["k b", "K B"]);
     assert_eq!(found("\"so\""), ["\u{201c}so\u{201d}"]);
-    assert_eq!(found("ix").len(), 0);
+    assert_eq!(found("ix"), ["\u{130}x"]);
     assert_eq!(found("x"), ["x", "x"]);
     assert_eq!((found(" "), found("")), (vec![], vec![]));
     assert_eq!(t.find("o", 1).len(), 1);

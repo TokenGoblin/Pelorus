@@ -347,6 +347,12 @@ pub enum AppRequest {
         url: String,
     },
     ForgetHistory,
+    /// Let the reader pick a file with bookmarks in it.
+    ImportBookmarks,
+    /// Have the bookmarks as they were before the last import.
+    UndoImport,
+    /// Put the bookmarks in a file in the downloads folder.
+    ExportBookmarks,
     /// Bookmark the page, or take its bookmark away.
     ToggleBookmark,
     /// Put the page on paper, in a file.

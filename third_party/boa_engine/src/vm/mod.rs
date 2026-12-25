@@ -536,7 +536,7 @@ impl Vm {
     }
 
     /// Takes the values of `count` registers from `first`, which are left `undefined`.
-    pub(crate) fn take_registers(&mut self, first: usize, count: usize) -> Vec<JsValue> {
+    pub(crate) fn take_registers(&mut self, first: usize, count: usize) -> crate::object::ObjectStorage {
         let first = self.frame().rp as usize + first;
         self.stack.stack[first..first + count]
             .iter_mut()
