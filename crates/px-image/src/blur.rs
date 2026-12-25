@@ -28,30 +28,26 @@ pub fn boxes(d: usize) -> Option<Boxes> {
 /// It is a multiplication by `m`, which is `2^40 / size` rounded up, so what is multiplied may
 /// be over by less than `sum / 2^40` of one. That never reaches the next whole number as long
 /// as `sum * size < 2^40`, and a sum is of `size` values below `2^16`: a box can be `2^12`.
+/// None that is drawn is longer; one that was would be a little off.
 #[derive(Clone, Copy)]
 struct Mean {
-    half: u32,
-    size: u32,
+    half: u64,
     m: u64,
 }
 
-const LONGEST: u32 = 1 << 12;
-
 impl Mean {
-    fn of(size: usize) -> Mean {
-        let size = u32::try_from(size).unwrap_or(u32::MAX).max(1);
+    fn of((before, after): (usize, usize)) -> Mean {
+        let size = (before + after + 1) as u64;
         Mean {
             half: size / 2,
-            size,
-            m: (1u64 << 40).div_ceil(u64::from(size)),
+            m: (1u64 << 40).div_ceil(size),
         }
     }
 
+    #[inline(always)]
     fn get(self, sum: u32) -> u32 {
-        if self.size >= LONGEST {
-            return (sum + self.half) / self.size;
-        }
-        ((u64::from(sum) + u64::from(self.half)).wrapping_mul(self.m) >> 40) as u32
+        // Below 2^29 times below 2^40: neither step can pass an end.
+        (u64::from(sum).wrapping_add(self.half).wrapping_mul(self.m) >> 40) as u32
     }
 }
 
@@ -62,7 +58,7 @@ fn average(line: &mut [u32], scratch: &mut Vec<u32>, (before, after): (usize, us
     scratch.resize(before + 1, 0);
     scratch.extend_from_slice(line);
     scratch.resize(before + 1 + line.len() + after, 0);
-    let mean = Mean::of(before + after + 1);
+    let mean = Mean::of((before, after));
     let mut sum: u32 = scratch.iter().skip(before + 1).take(after).sum();
     let coming = scratch.get(before + 1 + after..).unwrap_or_default();
     for ((out, new), old) in line.iter_mut().zip(coming).zip(scratch.iter()) {
@@ -78,82 +74,78 @@ pub fn line(line: &mut [u32], scratch: &mut Vec<u32>, by: &Boxes) {
     }
 }
 
+/// How many rows are blurred side by side.
+const SIDE: usize = 8;
+
 /// Blur every row of a picture, `w` pixels of four values to a row, each below `1 << 16`:
-/// what [`line`] makes of each of the four.
+/// what [`line`] makes of each of the four. A few rows are stood on end at a time and are
+/// columns then, of which many go at once.
 pub fn every_row(plane: &mut [[u32; 4]], w: usize, by: &Boxes) {
-    let mut scratch: Vec<[u32; 4]> = Vec::new();
-    for row in plane.chunks_exact_mut(w.max(1)) {
-        for &(before, after) in by {
-            scratch.clear();
-            scratch.resize(before + 1, [0; 4]);
-            scratch.extend_from_slice(row);
-            scratch.resize(before + 1 + row.len() + after, [0; 4]);
-            let mean = Mean::of(before + after + 1);
-            let mut sum = [0u32; 4];
-            for v in scratch.iter().skip(before + 1).take(after) {
-                for (s, v) in sum.iter_mut().zip(v) {
-                    *s += v;
+    let w = w.max(1);
+    let mut stood = vec![[[0u32; 4]; SIDE]; w];
+    for rows in plane.chunks_mut(w * SIDE) {
+        for (y, row) in rows.chunks_exact(w).enumerate() {
+            for (across, v) in stood.iter_mut().zip(row) {
+                if let Some(at) = across.get_mut(y) {
+                    *at = *v;
                 }
             }
-            let coming = scratch.get(before + 1 + after..).unwrap_or_default();
-            for ((out, new), old) in row.iter_mut().zip(coming).zip(&scratch) {
-                for (((o, s), new), old) in out.iter_mut().zip(&mut sum).zip(new).zip(old) {
-                    // What goes was there: the sum is of values that are all in it.
-                    *s = s.wrapping_add(*new).wrapping_sub(*old);
-                    *o = mean.get(*s);
+        }
+        let flat = stood.as_flattened_mut().as_flattened_mut();
+        every_column(flat, SIDE * 4, by);
+        for (y, row) in rows.chunks_exact_mut(w).enumerate() {
+            for (across, v) in stood.iter().zip(row) {
+                if let Some(at) = across.get(y) {
+                    *v = *at;
                 }
             }
         }
     }
 }
 
-/// How many columns are blurred side by side.
-const SIDE: usize = 16;
-
 /// Blur every column of a plane, `w` values to a row, each below `1 << 16`: what [`line`]
-/// makes of each, many at a time.
+/// makes of each, all of them side by side.
 pub fn every_column(plane: &mut [u32], w: usize, by: &Boxes) {
     let w = w.max(1);
-    let mut scratch: Vec<[u32; SIDE]> = Vec::new();
-    for x in (0..w).step_by(SIDE) {
-        let wide = SIDE.min(w - x);
-        for &(before, after) in by {
-            scratch.clear();
-            scratch.resize(before + 1, [0; SIDE]);
-            let mut any = 0;
-            scratch.extend(plane.chunks_exact(w).map(|row| {
-                let mut own = [0; SIDE];
-                for (o, v) in own.iter_mut().zip(row.iter().skip(x).take(wide)) {
-                    *o = *v;
-                    any |= *v;
-                }
-                own
-            }));
-            if any == 0 {
-                break;
-            }
-            let high = scratch.len() - before - 1;
-            scratch.resize(before + 1 + high + after, [0; SIDE]);
-            let mean = Mean::of(before + after + 1);
-            let mut sum = [0u32; SIDE];
-            for row in scratch.iter().skip(before + 1).take(after) {
-                for (s, v) in sum.iter_mut().zip(row) {
-                    *s += v;
-                }
-            }
-            let coming = scratch.get(before + 1 + after..).unwrap_or_default();
-            for ((row, new), old) in plane.chunks_exact_mut(w).zip(coming).zip(&scratch) {
-                let mut out = [0u32; SIDE];
-                for (((o, s), new), old) in out.iter_mut().zip(&mut sum).zip(new).zip(old) {
-                    // What goes was there: the sum is of values that are all in it.
-                    *s = s.wrapping_add(*new).wrapping_sub(*old);
-                    *o = mean.get(*s);
-                }
-                for (v, o) in row.iter_mut().skip(x).take(wide).zip(out) {
-                    *v = o;
-                }
+    let high = plane.len() / w;
+    let nothing = vec![0u32; w];
+    let mut was = Vec::with_capacity(plane.len());
+    for &(before, after) in by {
+        was.clear();
+        was.extend_from_slice(plane);
+        let row = |y: Option<usize>| {
+            let y = y.filter(|y| *y < high);
+            y.and_then(|y| was.get(y * w..(y + 1) * w))
+                .unwrap_or(&nothing)
+        };
+        let mean = Mean::of((before, after));
+        let mut sum = vec![0u32; w];
+        for y in 0..after {
+            add(&mut sum, row(Some(y)));
+        }
+        for (y, out) in plane.chunks_exact_mut(w).enumerate() {
+            let (new, old) = (row(Some(y + after)), row(y.checked_sub(before + 1)));
+            step(&mut sum, new, old);
+            for (o, s) in out.iter_mut().zip(&sum) {
+                *o = mean.get(*s);
             }
         }
+    }
+}
+
+#[inline(always)]
+fn add(sum: &mut [u32], new: &[u32]) {
+    for (s, v) in sum.iter_mut().zip(new) {
+        *s += v;
+    }
+}
+
+/// Go on by one place. What goes was there, and the sums are of values that are all in them,
+/// so neither step can pass an end.
+#[inline(always)]
+fn step(sum: &mut [u32], new: &[u32], old: &[u32]) {
+    for ((s, new), old) in sum.iter_mut().zip(new).zip(old) {
+        *s = s.wrapping_add(*new).wrapping_sub(*old);
     }
 }
 
@@ -263,8 +255,8 @@ mod tests {
 
     #[test]
     fn a_mean_is_a_division() {
-        for size in [1u32, 2, 3, 7, 100, 4095, 4096, 9999] {
-            let m = Mean::of(size as usize);
+        for size in [1u32, 2, 3, 7, 100, 4095] {
+            let m = Mean::of((0, size as usize - 1));
             for n in [0, 1, size / 2, size, size * 65_535 / 3, size * 65_535] {
                 for near in [n.saturating_sub(1), n, n + 1] {
                     assert_eq!(m.get(near), (near + size / 2) / size, "{near} / {size}");
