@@ -687,9 +687,25 @@ impl View {
         let now = &self.live.scroll;
         let boxes = now.boxes.keys().map(|n| Some(*n));
         let moved = |n: &Option<NodeId>| at_of(&before, *n) != at_of(now, *n);
-        let Some(node) = std::iter::once(None).chain(boxes).find(moved) else {
-            return;
-        };
+        let node = std::iter::once(None).chain(boxes).find(moved);
+        self.has_scrolled(node, &before);
+    }
+
+    /// The same for a wheel that goes by notches, whose way there is seen.
+    fn roll(&mut self, f: impl FnOnce(&Laid, &mut px_layout::scroll::Positions, P)) {
+        self.ensure_layout();
+        let before = self.live.scroll.clone();
+        let node = self.live.roll(f);
+        self.has_scrolled(node, &before);
+    }
+
+    /// The reader has scrolled this.
+    fn has_scrolled(
+        &mut self,
+        node: Option<Option<NodeId>>,
+        before: &px_layout::scroll::Positions,
+    ) {
+        let Some(node) = node else { return };
         let from = self.settling.take().filter(|s| s.node == node);
         let laid = self.live.laid.as_ref();
         if !laid.is_some_and(|l| l.has_places(node)) {
@@ -697,7 +713,7 @@ impl View {
         }
         self.settling = Some(Settling {
             node,
-            from: from.map_or(at_of(&before, node), |s| s.from),
+            from: from.map_or(at_of(before, node), |s| s.from),
             since: Instant::now(),
         });
     }
@@ -1085,7 +1101,7 @@ impl View {
             match input {
                 Input::Pointer(kind, point, mods) => return self.carry_on(kind, point, mods),
                 Input::Key(px_ipc::page::Key::Escape, ..) => return self.give_back(),
-                Input::Wheel(..) => {}
+                Input::Wheel(..) | Input::Notch(..) => {}
                 _ => return,
             }
         }
@@ -1097,6 +1113,7 @@ impl View {
             // A script answered for the key that this text comes from.
             return;
         }
+        let notch = matches!(input, Input::Notch(..));
         match input {
             Input::Key(key, mods, stroke) => {
                 if self.tell_key("keydown", key, mods, stroke) {
@@ -1112,10 +1129,12 @@ impl View {
             Input::Compose(t) => {
                 self.fill_in(|f, at| f.compose(t.map(|t| t.into_string()), at));
             }
-            Input::Wheel(point, by, mods) => {
+            Input::Wheel(point, by, mods) | Input::Notch(point, by, mods) => {
+                // What has been shown further down is there already.
+                let there = self.means.ahead.is_off(self.id);
                 self.means.ahead.take(self.id);
                 if self.tell_wheel(point, by, mods) {
-                    self.wheel(point, by, mods_of(mods));
+                    self.wheel(point, by, mods_of(mods), notch && !there);
                 }
             }
             Input::Pointer(kind, point, mods) => {
@@ -1236,7 +1255,7 @@ impl View {
         true
     }
 
-    fn wheel(&mut self, point: P, (dx, dy): P, mods: Modifiers) {
+    fn wheel(&mut self, point: P, (dx, dy): P, mods: Modifiers, notch: bool) {
         if !mods.shift
             && dy != 0
             && self.fill_in(|f, at| f.wheel(point, dy, at).unwrap_or(Did::Nothing))
@@ -1245,9 +1264,14 @@ impl View {
         }
         let by = turned((dx, dy), mods.shift);
         let mut moved = false;
-        self.scroll_by_hand(|laid, at, view| {
+        let turn = |laid: &Laid, at: &mut px_layout::scroll::Positions, view: P| {
             moved = laid.scroll_under(point, by, at, view);
-        });
+        };
+        if notch {
+            self.roll(turn);
+        } else {
+            self.scroll_by_hand(turn);
+        }
         if self.load.within.is_some() && !moved {
             self.out.push(FromPage::Unscrolled { page: self.id, by });
         }

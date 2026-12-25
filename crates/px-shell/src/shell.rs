@@ -300,8 +300,9 @@ pub struct Shell {
     here: Option<here::Pressed>,
     /// The page that the pointer is over.
     pointed: Option<DocId>,
-    /// Where in the page area the wheel was turned last, and what was held down then.
-    wheel_at: Option<((i32, i32), px_ipc::page::Mods)>,
+    /// Where in the page area the wheel was turned last, what was held down then, and whether
+    /// it goes by notches.
+    wheel_at: Option<((i32, i32), px_ipc::page::Mods, bool)>,
     shape: CursorShape,
     /// Letters typed go into a field of the page.
     typing: bool,
@@ -1701,6 +1702,42 @@ mod tests {
         wheel(&mut s, &mut w, (500, 300), 30);
         wheel(&mut s, &mut w, (50, 10), 30);
         assert_eq!((boxed(&s), s.scroll()), (540, 90));
+    }
+
+    /// A wheel that goes by notches brings the page there in a moment, and the next notch goes
+    /// on from where this one leads. A key takes over at once.
+    #[test]
+    fn a_notch_of_the_wheel_is_seen_on_its_way() {
+        let (mut s, mut w, v) = app();
+        let notch = |s: &mut Shell, w: &mut Mock| {
+            let mut e = WheelEvent::new(v.x + 500, v.y + 300, 0, 100);
+            e.notch = true;
+            s.handle(w, Event::Wheel(e));
+        };
+        let mut seen = vec![s.scroll()];
+        let until = |s: &mut Shell, w: &mut Mock, seen: &mut Vec<i32>, end: i32| {
+            let began = Instant::now();
+            while s.scroll() < end {
+                assert!(began.elapsed() < Duration::from_secs(9), "{seen:?}");
+                s.poll(w);
+                if seen.last() != Some(&s.scroll()) {
+                    seen.push(s.scroll());
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        notch(&mut s, &mut w);
+        assert!(s.scroll() < 100);
+        until(&mut s, &mut w, &mut seen, 1);
+        notch(&mut s, &mut w);
+        until(&mut s, &mut w, &mut seen, 200);
+        assert_eq!(s.scroll(), 200);
+        assert!(seen.len() > 2 && seen.is_sorted(), "{seen:?}");
+        notch(&mut s, &mut w);
+        s.handle(&mut w, Event::Key(KeyEvent::new(Key::Home)));
+        std::thread::sleep(Duration::from_millis(200));
+        s.poll(&mut w);
+        assert_eq!(s.scroll(), 0);
     }
 
     #[test]

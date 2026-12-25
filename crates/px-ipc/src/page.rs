@@ -562,6 +562,23 @@ pub enum Input {
     Wheel((i32, i32), (i32, i32), Mods),
     /// The reader pressed somewhere outside of the page.
     Elsewhere,
+    /// As [`Input::Wheel`], of a wheel that goes by notches: the page comes there in a moment
+    /// and not at once.
+    Notch((i32, i32), (i32, i32), Mods),
+}
+
+/// Where the wheel was turned, how far, and what was held down.
+pub type Turn = ((i32, i32), (i32, i32), Mods);
+
+impl Input {
+    /// Where the wheel was turned, how far, and what was held down, if this is about that.
+    #[must_use]
+    pub fn turn(&self) -> Option<Turn> {
+        match self {
+            Self::Wheel(at, by, mods) | Self::Notch(at, by, mods) => Some((*at, *by, *mods)),
+            _ => None,
+        }
+    }
 }
 
 /// What the window would have a page do for a program that the reader lets use it

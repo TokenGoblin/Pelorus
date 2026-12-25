@@ -132,6 +132,7 @@ impl Shell {
             Input::KeyUp(..)
                 | Input::Pointer(Pointer::Move | Pointer::Up | Pointer::Leave, ..)
                 | Input::Wheel(..)
+                | Input::Notch(..)
                 | Input::Elsewhere
         );
         if let Some(d) = self.docs.get_mut(&doc).filter(|_| acts) {
@@ -222,9 +223,9 @@ impl Shell {
                 }
                 let (at, scale) = (self.in_view(w.pos), self.chrome.scale());
                 let mods = mods_of(w.mods);
-                self.wheel_at = Some((at, mods));
+                self.wheel_at = Some((at, mods, w.notch));
                 let (doc, at) = self.page_at(top, at);
-                self.turn_wheel(doc, at, (w.dx * scale, w.dy * scale), mods);
+                self.turn_wheel(doc, at, (w.dx * scale, w.dy * scale), (mods, w.notch));
             }
             Event::Pointer(p) => {
                 let inside = p.kind != PointerKind::Leave && self.chrome.is_page_point(p.pos);

@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use px_ipc::page::{FromPage, Input, Look, MAX_CHUNK_BYTES, PageId, Raw, ToPage};
+use px_ipc::page::{FromPage, Look, MAX_CHUNK_BYTES, PageId, Raw, ToPage};
 use px_layout::scroll::Positions;
 use px_paint::raster::Canvas;
 
@@ -162,10 +162,12 @@ impl Ahead {
                 return false;
             }
             ToPage::Ahead { page, point, by } => (*page, *point, *by),
-            ToPage::Input {
-                page,
-                input: Input::Wheel(point, by, mods),
-            } => (*page, *point, crate::view::turned(*by, mods.shift)),
+            ToPage::Input { page, input } => {
+                let Some((point, by, mods)) = input.turn() else {
+                    return false;
+                };
+                (*page, point, crate::view::turned(by, mods.shift))
+            }
             _ => return false,
         };
         let mut inner = self.inner();

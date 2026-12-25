@@ -913,12 +913,12 @@ impl Shell {
         let Some((around, _)) = d.inside.filter(|_| by != (0, 0)) else {
             return;
         };
-        let Some((at, mods)) = self.wheel_at.filter(|_| self.is_in_active(doc)) else {
+        let Some((at, mods, notch)) = self.wheel_at.filter(|_| self.is_in_active(doc)) else {
             return;
         };
         let corner = self.corner_of(around);
         let at = (at.0 - corner.0, at.1 - corner.1);
-        self.turn_wheel(around, at, by, mods);
+        self.turn_wheel(around, at, by, (mods, notch));
     }
 
     pub(super) fn turn_wheel(
@@ -926,7 +926,7 @@ impl Shell {
         doc: DocId,
         at: (i32, i32),
         by: (i32, i32),
-        mods: px_ipc::page::Mods,
+        (mods, notch): (px_ipc::page::Mods, bool),
     ) {
         let settled = self.is_settled(doc);
         if let Some(d) = self.docs.get_mut(&doc) {
@@ -936,7 +936,12 @@ impl Shell {
             let add = |n: i32, by: i32| n.saturating_add(by.saturating_abs());
             d.turned = (add(d.turned.0, by.0), add(d.turned.1, by.1));
         }
-        self.tell_input(doc, Input::Wheel(at, by, mods));
+        let turned = if notch {
+            Input::Notch(at, by, mods)
+        } else {
+            Input::Wheel(at, by, mods)
+        };
+        self.tell_input(doc, turned);
     }
 
     /// The pointer is over this page now, at this point of the page area.

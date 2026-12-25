@@ -211,6 +211,7 @@ impl State {
             let (dx, dy) = if is_across { (by, 0) } else { (0, by) };
             let mut w = WheelEvent::new(x, y, dx, dy);
             w.mods = modifiers();
+            w.notch = turn % 120 == 0;
             self.push(DisplayEvent::Ui(Event::Wheel(w)));
         }
     }
@@ -227,7 +228,7 @@ impl State {
 }
 
 /// Logical pixels that a page moves by for one notch of a wheel.
-const NOTCH_PX: i32 = 48;
+const NOTCH_PX: i32 = px_ui::input::NOTCH;
 
 /// What a wheel that was turned this far, in 120ths of a notch and after `rest` that came to
 /// nothing, moves a page by, and what is left over.
@@ -1676,14 +1677,14 @@ mod tests {
     /// A touchpad says ten small parts of a notch where a wheel says a whole one.
     #[test]
     fn small_turns_of_the_wheel_add_up() {
-        assert_eq!(notch(0, 120), (48, 0));
-        assert_eq!(notch(0, -240), (-96, 0));
+        assert_eq!(notch(0, 120), (100, 0));
+        assert_eq!(notch(0, -240), (-200, 0));
         let (mut all, mut rest) = (0, 0);
         for _ in 0..40 {
             let (by, left) = notch(rest, -3);
             (all, rest) = (all + by, left);
         }
-        assert_eq!((all, rest), (-48, 0));
+        assert_eq!((all, rest), (-100, 0));
     }
 }
 

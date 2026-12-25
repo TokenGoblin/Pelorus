@@ -122,7 +122,10 @@ fn join(last: &mut ToPage, next: &ToPage) -> bool {
                 *input = new.clone();
                 true
             }
-            (Input::Wheel(at, by, m), Input::Wheel(to, more, n)) if at == to && m == n => {
+            (Input::Wheel(at, by, m), Input::Wheel(to, more, n))
+            | (Input::Notch(at, by, m), Input::Notch(to, more, n))
+                if at == to && m == n =>
+            {
                 by.0 = by.0.saturating_add(more.0);
                 by.1 = by.1.saturating_add(more.1);
                 true
@@ -197,21 +200,19 @@ impl Pages for Remote {
             }
         }
         // One that does not answer yet can be shown scrolled all the same.
-        if let ToPage::Input {
-            page,
-            input: Input::Wheel(point, by, mods),
-        } = &message
+        if let ToPage::Input { page, input } = &message
+            && let Some((point, by, mods)) = input.turn()
             && let Some(p) = self.processes.get_mut(i)
             && p.ticks.0 != p.ticks.1
         {
             let by = if mods.shift && by.0 == 0 {
                 (by.1, 0)
             } else {
-                *by
+                by
             };
             p.process.tell(&ToPage::Ahead {
                 page: *page,
-                point: *point,
+                point,
                 by,
             });
         }

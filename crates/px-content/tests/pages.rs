@@ -208,6 +208,7 @@ fn sandbox_pages_a_page_in_a_process_is_the_page_it_would_be_here() {
         dx: 0,
         dy: 300,
         mods: Modifiers::NONE,
+        notch: false,
     };
     both(&mut here, &mut there, &mut w, Event::Wheel(wheel));
     let second = same(&mut here, &mut there, "scrolled");
