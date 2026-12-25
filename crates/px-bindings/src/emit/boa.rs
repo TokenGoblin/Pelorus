@@ -453,6 +453,10 @@ impl<'a> BoaGen<'a> {
         }
         if shape.makes {
             s.push_str("    must_be_new(this)?;\n");
+            let _ = writeln!(
+                s,
+                "    if let Some(realm) = left_behind(ctx) {{ return there(ctx, realm, {fname}::<H>, this, args); }}"
+            );
         }
         if guard {
             let _ = writeln!(

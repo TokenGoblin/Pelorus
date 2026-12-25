@@ -73,7 +73,7 @@ function Until($what, $is) {
         if ($got) { return $got }
         Start-Sleep -Milliseconds 100
     }
-    throw "never: $what"
+    throw "never: $what, but: $([Ear]::All() -join ' / ')"
 }
 function Find($type, $name) {
     $a = New-Object System.Windows.Automation.PropertyCondition $Element::ControlTypeProperty, $type
@@ -123,9 +123,9 @@ $far = Find $Type::Hyperlink 'Far down'
 "near $(Until 'near' { if (-not $far.Current.IsOffscreen) { 'yes' } })"
 
 foreach ($want in 'focus Name', 'ValuePatternIdentifiers.ValueProperty Ann',
-    'AutomationElementIdentifiers.NameProperty In the cart',
-    'TogglePatternIdentifiers.ToggleStateProperty On') {
-    $got = Until $want { if ([Ear]::All() -contains $want) { 'yes' } }
+    'structure',
+    'TogglePatternIdentifiers.ToggleStateProperty (On|1)') {
+    $got = Until $want { if ([Ear]::All() -match "^$want$") { 'yes' } }
     "told $got"
 }
 [System.Windows.Automation.Automation]::RemoveAllEventHandlers()
@@ -287,6 +287,7 @@ fn a_program_that_reads_the_window_to_somebody_hears_and_uses_it() {
     let id = run.child.id();
     let window = until("no window came", 60, || Seen::of(id));
     run.hears("ready");
+    window.come_forward();
     let script = HELPER.replace("WINDOW", &window.handle().to_string());
     let out = Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", &script])

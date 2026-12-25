@@ -103,9 +103,15 @@ impl OrderedSet {
     /// Removes all elements in the set, while preserving its capacity.
     #[inline]
     pub fn clear(&mut self) {
+        let long = self.inner.len();
         self.inner.clear();
         self.inner.shrink_to_fit();
         self.empty_count = 0;
+        // Whoever is going through it goes on after what was there, with what is put in later.
+        if self.lock > 0 {
+            self.inner.extend((0..long).map(MapKey::Empty));
+            self.empty_count = long;
+        }
     }
 
     /// Checks if a given value is present in the set

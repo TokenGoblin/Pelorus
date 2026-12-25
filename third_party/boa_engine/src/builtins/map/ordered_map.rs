@@ -148,9 +148,15 @@ impl<V> OrderedMap<V> {
     /// Removes all elements from the map and resets the counter of
     /// empty entries.
     pub fn clear(&mut self) {
+        let long = self.map.len();
         self.map.clear();
         self.map.shrink_to_fit();
         self.empty_count = 0;
+        // Whoever is going through it goes on after what was there, with what is put in later.
+        if self.lock > 0 {
+            self.map.extend((0..long).map(|n| (MapKey::Empty(n), None)));
+            self.empty_count = long;
+        }
     }
 
     /// Return a reference to the value stored for `key`, if it is present,

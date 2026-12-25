@@ -226,3 +226,20 @@ fn a_page_that_is_gone_is_nobodys() {
 }
 
 use std::rc::Rc;
+
+#[test]
+fn what_a_page_took_from_a_frame_that_is_gone_works_on_what_is_there() {
+    // How programs that record a visit get at members that nobody has put another in place of.
+    check(
+        "let w = f.contentWindow, get = (c, n) => Object.getOwnPropertyDescriptor(w[c].prototype, n).get; \
+         let root = get('Element', 'shadowRoot'), up = get('Node', 'parentNode'), kids = get('Node', 'childNodes'), \
+         has = w.Node.prototype.contains, Seen = w.MutationObserver, listen = w.EventTarget.prototype.addEventListener; \
+         f.remove(); x.innerHTML = '<b>1</b>'; let b = x.firstChild, log = []; \
+         new Seen(all => log.push(all.length)).observe(x, { childList: true }); \
+         listen.call(b, 'click', () => log.push('click')); b.click(); \
+         let gone = () => { try { return get('Document', 'body').call(w.document) === document.body } catch (e) { return 'no' } }; \
+         [root.call(b), up.call(b) === x, kids.call(x).length, has.call(x, b), log, gone(), \
+         document.createElement('i') instanceof HTMLElement].join('|')",
+        "|true|1|true|click|false|true",
+    );
+}

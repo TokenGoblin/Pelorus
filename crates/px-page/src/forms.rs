@@ -1061,11 +1061,14 @@ impl Filling {
         if self.forms.get(node).is_none_or(|c| c.kind != Kind::Range) {
             return Did::Nothing;
         }
-        self.change(node, at, |f| {
+        let did = self.change(node, at, |f| {
             if let Some(c) = f.get_mut(node) {
                 c.slide_to_value(value);
             }
-        })
+        });
+        // Nobody holds it, so that is all there is to it.
+        self.settle_text();
+        did
     }
 
     /// Select the line on the screen that byte `at` is on.

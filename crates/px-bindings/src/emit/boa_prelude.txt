@@ -207,9 +207,11 @@ fn elsewhere(ctx: &mut Context, this: &JsValue) -> JsResult<Option<Realm>> {
     let Some(o) = this.as_object() else {
         return Ok(None);
     };
-    let own = number(ctx)?;
+    // None for a member of a window whose frame is gone. Pages keep some of those, to have
+    // them as the browser made them, and use them on what is still there.
+    let own = number(ctx).ok();
     let there = match wrapped(ctx, &o)? {
-        Some((_, _, _, whose)) if whose == own => return Ok(None),
+        Some((_, _, _, whose)) if Some(whose) == own => return Ok(None),
         Some((_, _, _, whose)) => near(|n| n.glue.number == whose).ok_or_else(gone)?,
         None if JsObject::equals(&o, &ctx.global_object()) => return Ok(None),
         None => match near(|n| JsObject::equals(&n.glue.global, &o)) {
@@ -218,6 +220,16 @@ fn elsewhere(ctx: &mut Context, this: &JsValue) -> JsResult<Option<Realm>> {
         },
     };
     Ok(Some(there.glue.realm.clone()))
+}
+
+/// Where a constructor of a window whose frame is gone makes what it makes: among the scripts
+/// that run.
+#[allow(dead_code)]
+fn left_behind(ctx: &Context) -> Option<Realm> {
+    if !REACH.get() || glue(ctx).is_ok() {
+        return None;
+    }
+    ctx.get_data::<Rc<Glue>>().map(|g| g.realm.clone())
 }
 
 /// Run a member where the object is from that it is called on.
@@ -821,7 +833,8 @@ fn wrapped(ctx: &mut Context, o: &JsObject) -> JsResult<Option<Wrapped>> {
     if ::boa_engine::object::builtins::JsProxy::from_object(o.clone()).is_err() {
         return Ok(None);
     }
-    let inside = glue(ctx)?.inside.clone();
+    let inside = INSIDE.with(Clone::clone);
+    let inside = inside.ok_or_else(|| type_error("no more symbols"))?;
     let within = o.get(inside, ctx)?.as_object();
     Ok(within.and_then(|o| o.downcast_ref::<Wrapped>().map(|d| *d)))
 }

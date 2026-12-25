@@ -126,7 +126,7 @@ const PAGE_OF_ALL: &str = "<title>A shop</title><h1>Good shoes</h1>\
     <p id=echo>-</p>\
     <input type=password aria-label=Key value=secret>\
     <label><input type=checkbox>Gift</label>\
-    <input type=range aria-label=Price min=0 max=50 value=10 step=5>\
+    <input type=range aria-label=Price min=0 max=50 value=10 step=5 onchange='far.textContent = this.value'><i id=far></i>\
     <button disabled>Pay</button>\
     <select aria-label=Size onchange='echo.textContent = this.value'><option>S\
     <option selected>M<option>L<option disabled>XL</select>\
@@ -188,6 +188,7 @@ fn what_is_used_does_what_the_reader_would_have_it_do() {
 
     b.has(b.named(Kind::Slider, "Price").id, Use::Amount(34_000));
     b.until(|b| b.named(Kind::Slider, "Price").amount.unwrap().now == 35_000);
+    b.until(|b| b.find(Kind::Text, "35").is_some());
 
     let size = b.named(Kind::Choice, "Size");
     assert_eq!((size.value.as_deref(), size.open), (Some("M"), Some(false)));
