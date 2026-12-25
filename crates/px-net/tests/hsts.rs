@@ -92,7 +92,7 @@ fn hsts_version_is_not_stale() {
 #[test]
 fn hsts_version_the_shipped_list_protects_known_hosts() {
     let text = read_data("hsts_preload.txt").expect("the list must exist");
-    let list = PreloadList::parse(&text).expect("the shipped list must parse");
+    let list = PreloadList::parse(text.clone()).expect("the shipped list must parse");
 
     assert!(
         list.len() > 50_000,
@@ -137,7 +137,7 @@ fn hsts_version_a_plaintext_fetch_to_a_preloaded_host_is_refused() {
     use px_net::psl::PublicSuffixList;
 
     let text = read_data("hsts_preload.txt").expect("the list must exist");
-    let list = PreloadList::parse(&text).expect("parse");
+    let list = PreloadList::parse(text.clone()).expect("parse");
     let psl = PublicSuffixList::parse("com\n").expect("a valid suffix list");
 
     // Port 1: nothing is listening, so if the refusal did not happen first

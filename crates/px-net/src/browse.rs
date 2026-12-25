@@ -59,7 +59,6 @@ pub use px_websec::reference::resolve;
 use px_websec::reference::starts_with_scheme;
 
 const PSL_TEXT: &str = include_str!("../../../data/public_suffix_list.dat");
-const HSTS_TEXT: &str = include_str!("../../../data/hsts_preload.txt");
 
 /// The largest stylesheet the loader hands back.
 pub const MAX_STYLESHEET_BYTES: usize = 2 << 20;
@@ -610,7 +609,7 @@ impl WebSession {
     /// As [`WebSession::new`], with what servers write read by `wire`.
     pub fn over(wire: Arc<dyn Wire>) -> Result<Self, LoadError> {
         let psl = PublicSuffixList::parse(PSL_TEXT).map_err(|_| LoadError::Setup)?;
-        let preload = PreloadList::parse(HSTS_TEXT).map_err(|_| LoadError::Setup)?;
+        let preload = PreloadList::shipped();
         let state = Arc::new(State::new(Connections::over(wire)));
         state.set_blocking(Some(Known::built_in()));
         Ok(Self {

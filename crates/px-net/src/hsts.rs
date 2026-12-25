@@ -33,17 +33,22 @@
 //! Nothing matches across a label boundary: `notexample.com` is not covered by
 //! `.example.com`, which is the bug a naive suffix comparison produces.
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::cmp::Ordering;
 
 use crate::partition::Origin;
 
-/// The preloaded hosts.
+/// The preloaded hosts: a line for each, in order, as they are shipped. A list with a hundred
+/// thousand of them is looked into where it is and never taken apart, since that would be half
+/// of what the network's process has to do before the first page.
 #[derive(Debug, Default)]
 pub struct PreloadList {
-    /// Host to "does it cover subdomains". A host present under both forms
-    /// upstream resolves to covering them, which is the safer reading.
-    hosts: HashMap<String, bool>,
+    /// Lower case, sorted by bytes, without anything else. One that begins with `.` covers what
+    /// is below it as well.
+    text: Cow<'static, str>,
 }
+
+const SHIPPED: &str = include_str!("../../../data/hsts_preload.txt");
 
 /// Why a list could not be used.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,47 +69,81 @@ impl std::fmt::Display for PreloadError {
 
 impl std::error::Error for PreloadError {}
 
+/// Whether a list has nothing but hosts in lower case, in order and each on a line.
+fn is_as_shipped(text: &str) -> bool {
+    let mut last = "";
+    text.split_terminator('\n').all(|line| {
+        let is_host = |b: u8| b > b' ' && b != b'#' && !b.is_ascii_uppercase();
+        let goes = line > last && line != "." && line.bytes().all(is_host);
+        last = line;
+        goes
+    })
+}
+
 impl PreloadList {
-    /// Parse the shipped form: one host per line, `.` prefix for subdomains.
-    pub fn parse(text: &str) -> Result<Self, PreloadError> {
-        let mut hosts: HashMap<String, bool> = HashMap::new();
-
-        for line in text.lines() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let (host, subdomains) = match line.strip_prefix('.') {
-                Some(rest) => (rest, true),
-                None => (line, false),
+    /// Parse the shipped form: one host per line, `.` prefix for subdomains. A host that is
+    /// there both ways covers what is below it: widening protection on ambiguous data is the
+    /// safe direction, and narrowing it would silently drop hosts.
+    pub fn parse(text: impl Into<Cow<'static, str>>) -> Result<Self, PreloadError> {
+        let mut text = text.into();
+        if !is_as_shipped(&text) {
+            let clean = |line: &str| {
+                let line = line.trim();
+                let is_host = !matches!(line, "" | ".") && !line.starts_with('#');
+                is_host.then(|| line.to_ascii_lowercase())
             };
-            if host.is_empty() {
-                continue;
-            }
-            let key = host.to_ascii_lowercase();
-            // If a host appears both ways, subdomain coverage wins. Widening
-            // protection on ambiguous data is the safe direction; narrowing it
-            // would silently drop hosts.
-            hosts
-                .entry(key)
-                .and_modify(|existing| *existing = *existing || subdomains)
-                .or_insert(subdomains);
+            let mut hosts: Vec<String> = text.lines().filter_map(clean).collect();
+            hosts.sort();
+            hosts.dedup();
+            text = hosts.join("\n").into();
         }
-
-        if hosts.is_empty() {
+        if text.is_empty() {
             return Err(PreloadError::Empty);
         }
-        Ok(Self { hosts })
+        Ok(Self { text })
+    }
+
+    /// The one that comes with the browser. That it is as [`PreloadList::parse`] would have it
+    /// is seen to by a test, and not each time that the browser starts.
+    #[must_use]
+    pub fn shipped() -> Self {
+        Self {
+            text: SHIPPED.into(),
+        }
     }
 
     /// How many hosts are preloaded.
     pub fn len(&self) -> usize {
-        self.hosts.len()
+        self.text.lines().count()
     }
 
     /// Whether the list is empty. Never true for a list from [`Self::parse`].
     pub fn is_empty(&self) -> bool {
-        self.hosts.is_empty()
+        self.text.is_empty()
+    }
+
+    /// Whether this is one of its lines.
+    fn has(&self, line: &str) -> bool {
+        let bytes = self.text.as_bytes();
+        let (mut from, mut to) = (0, bytes.len());
+        while from < to {
+            // The line that the middle is in.
+            let half = from + (to - from) / 2;
+            let before = bytes.get(from..half).unwrap_or_default();
+            let start = before
+                .iter()
+                .rposition(|b| *b == b'\n')
+                .map_or(from, |n| from + n + 1);
+            let rest = bytes.get(start..to).unwrap_or_default();
+            let long = rest.iter().position(|b| *b == b'\n').unwrap_or(rest.len());
+            let here = rest.get(..long).unwrap_or_default();
+            match here.cmp(line.as_bytes()) {
+                Ordering::Equal => return true,
+                Ordering::Less => from = start + long + 1,
+                Ordering::Greater => to = start,
+            }
+        }
+        false
     }
 
     /// Whether `host` must be reached over HTTPS.
@@ -119,19 +158,21 @@ impl PreloadList {
             return false;
         }
 
-        if let Some(_exact) = self.hosts.get(&host) {
+        // With a dot before it, each parent is there as its line has it.
+        let dotted = format!(".{host}");
+        if self.has(&host) || self.has(&dotted) {
             return true;
         }
-
         let mut rest = host.as_str();
-        while let Some((_label, parent)) = rest.split_once('.') {
-            if parent.is_empty() {
+        while let Some(at) = rest.find('.') {
+            let parent = rest.get(at..).unwrap_or_default();
+            if parent.len() < 2 {
                 break;
             }
-            if self.hosts.get(parent).copied().unwrap_or(false) {
+            if self.has(parent) {
                 return true;
             }
-            rest = parent;
+            rest = parent.get(1..).unwrap_or_default();
         }
         false
     }
@@ -205,6 +246,26 @@ mod tests {
     fn case_and_a_trailing_dot_do_not_change_the_answer() {
         let list = list().expect("a valid list");
         assert!(list.requires_https("A.Example.COM."));
+    }
+
+    /// The one that is shipped is not taken apart, and one in another order is as good.
+    #[test]
+    fn every_line_is_found_in_any_order() {
+        let (text, list) = (SHIPPED, PreloadList::shipped());
+        assert!(is_as_shipped(text));
+        assert!(list.len() > 50_000);
+        for line in text.lines().step_by(97).chain(text.lines().last()) {
+            assert!(list.has(line), "{line}");
+            assert!(list.requires_https(line.trim_start_matches('.')), "{line}");
+            assert!(!list.has(&format!("{line}~")));
+        }
+        let list =
+            PreloadList::parse(" .B.test\r\n# no\n\nz.test\n.b.test\na.test\nb.test").unwrap();
+        assert_eq!(list.len(), 4);
+        for host in ["a.test", "b.test", "x.b.test", "z.test"] {
+            assert!(list.requires_https(host), "{host}");
+        }
+        assert!(!list.requires_https("x.a.test") && !list.requires_https("test"));
     }
 
     #[test]
