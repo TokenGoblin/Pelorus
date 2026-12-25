@@ -1092,14 +1092,10 @@ follows.
   HTML table attributes (`border`, `cellspacing`, `cellpadding`, `width`,
   `height`, `align`, `valign`, `bgcolor`, `nowrap`) and the table elements'
   `display` at the presentational-hint level (`crates/px-css/src/hints.rs`).
-  Still open, found while building it: percentage `height` on tables and cells
-  (needs the containing block's height threaded through `Enter`);
-  `visibility: collapse` on rows and columns; `th`'s `-internal-center`
-  `text-align` (a `th` inside a table with an explicit `text-align` should follow
-  it); the `rules` and `frame` attributes; `display: contents` inside tables;
-  tables as flex or grid items take their own width, not the one the flex or grid
-  algorithm computes; table fragmentation (print, multicol); quirks-mode table
-  rules. The css-tables corpus pairs that still fail mostly compare a table to a
+  Still open, found while building it: percentage `height` on cells and rows;
+  `visibility: collapse` on columns; the `rules` and `frame` attributes;
+  collapsed borders over positioned cells; table fragmentation (print, multicol);
+  quirks-mode table rules. The css-tables corpus pairs that still fail mostly compare a table to a
   non-table reference, which the geometry comparison cannot equate.
 - Original entry, kept for the record:
 

@@ -130,6 +130,20 @@ pub struct PaintCorner {
     pub kind: CornerKind,
 }
 
+/// What of a table is only seen where its cells are (CSS 2.1, section 17.5.1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TablePart {
+    /// Any other box.
+    #[default]
+    None,
+    /// A row.
+    Row,
+    /// A group of rows.
+    Rows,
+    /// A column, or a group of those.
+    Column,
+}
+
 /// What painting reads from one element's computed style.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PaintStyle {
@@ -179,6 +193,8 @@ pub struct PaintStyle {
     /// `display: inline`: a box made of pieces on lines, which paint has no single
     /// place to group (see `px_paint::build`).
     pub inline_box: bool,
+    /// The part of a table around its cells that this is.
+    pub part: TablePart,
     /// `outline`, when it draws anything.
     pub outline: Option<PaintOutline>,
     /// `box-shadow` is not `none`; [`box_shadows`] lists them.
@@ -709,6 +725,15 @@ pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
         opacity: match style.get_effects().clone_opacity() {
             o if o >= 1.0 => 255,
             o => (o.clamp(0.0, 1.0) * 255.0).round().min(254.0) as u8,
+        },
+        part: {
+            use style::values::specified::box_::DisplayInside as I;
+            match style.clone_display().inside() {
+                I::TableRow => TablePart::Row,
+                I::TableRowGroup | I::TableHeaderGroup | I::TableFooterGroup => TablePart::Rows,
+                I::TableColumn | I::TableColumnGroup => TablePart::Column,
+                _ => TablePart::None,
+            }
         },
         inline_box: {
             use style::values::specified::box_::{DisplayInside, DisplayOutside};

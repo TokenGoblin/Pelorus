@@ -842,7 +842,7 @@ impl Edges {
     }
 
     /// Everything outside the content box, along the block axis.
-    fn block_surround(&self) -> Au {
+    pub(crate) fn block_surround(&self) -> Au {
         self.border.block_sum() + self.padding.block_sum()
     }
 }
@@ -1147,25 +1147,6 @@ fn lay_out(
                         float_side(&style)
                     };
 
-                    // §10.3.5: a float with `width: auto` shrinks to fit rather
-                    // than filling its containing block, which is why floats need
-                    // intrinsic sizes at all. An in-flow block with `width: auto`
-                    // fills, and getting these the wrong way round makes every
-                    // float the full width of the page — indistinguishable from
-                    // "floats are not implemented" in a rendering.
-                    let table_plan = (forced.is_none()
-                        && (anon_table || crate::table::is_table(&style)))
-                    .then(|| {
-                        crate::table::plan(
-                            dom,
-                            arena,
-                            node,
-                            &style,
-                            room.unwrap_or(containing),
-                            resolved.margin,
-                            side.is_none() && !absolute,
-                        )
-                    });
                     // What a percentage of the containing block's height is of.
                     let basis = if absolute {
                         // Of its containing block's padding box (§10.5), when that
@@ -1191,6 +1172,30 @@ fn lay_out(
                     } else {
                         tables.percent_basis.get(parent.index()).copied().flatten()
                     };
+                    // §10.3.5: a float with `width: auto` shrinks to fit rather
+                    // than filling its containing block, which is why floats need
+                    // intrinsic sizes at all. An in-flow block with `width: auto`
+                    // fills, and getting these the wrong way round makes every
+                    // float the full width of the page — indistinguishable from
+                    // "floats are not implemented" in a rendering.
+                    let item = flex.inner_width(node);
+                    let given = grid_item.map(|g| g.content_inline).or(item);
+                    let given = given
+                        .map(|w| w + resolved.border.inline_sum() + resolved.padding.inline_sum());
+                    let table_plan = (forced.is_none()
+                        && (anon_table || crate::table::is_table(&style)))
+                    .then(|| {
+                        crate::table::plan(
+                            dom,
+                            arena,
+                            node,
+                            &style,
+                            room.unwrap_or(containing),
+                            resolved.margin,
+                            side.is_none() && !absolute && grid_item.is_none() && item.is_none(),
+                            (basis, given),
+                        )
+                    });
                     // A replaced element with a picture (an `<img>`): its size
                     // comes from the picture and its attributes, not from the
                     // containing block (§10.3.2, §10.6.2; crate::replaced).
@@ -1346,7 +1351,11 @@ fn lay_out(
                         Some(g) => {
                             resolved.margin.inline_start = g.margin_start;
                             resolved.margin.inline_end = g.margin_end;
-                            g.content_inline
+                            if table_plan.is_some() {
+                                content_inline
+                            } else {
+                                g.content_inline
+                            }
                         }
                         None => content_inline,
                     };
@@ -1542,9 +1551,19 @@ fn lay_out(
                             crate::shape::height_for(&style, content_inline, &resolved)
                         });
                         let bounds = block_bounds(&style, basis, inner);
+                        tables.percent_basis[fragment.index()] = specified.map(|h| bounds.clamp(h));
+                        // One that scrolls and is a share of its cell does not make that
+                        // taller (css-tables-3, section 3.9.1).
+                        let shared = || {
+                            let share = resolve_block_size(&style, Some(Au(0)), Au(0));
+                            basis.is_none()
+                                && share.is_some()
+                                && tstate.is_in_table(parent)
+                                && style.clone_overflow_y().is_scrollable()
+                        };
+                        let specified = specified.or_else(|| shared().then_some(Au(0)));
                         tables.specified_block_sizes[fragment.index()] = specified;
                         tables.block_bounds[fragment.index()] = bounds;
-                        tables.percent_basis[fragment.index()] = specified.map(|h| bounds.clamp(h));
                     }
                     if let Some((_, h)) = replaced_size
                         && stated.is_none()
@@ -1650,6 +1669,8 @@ fn lay_out(
                     blocks,
                 } => {
                     if tstate.is_table(fragment) {
+                        tables.grow_to(fragment.index());
+                        tables.blocks[fragment.index()] = Some(blocks);
                         for job in tstate.schedule(&mut tree, fragment) {
                             match job {
                                 crate::table::Sched::Real {
@@ -2000,7 +2021,41 @@ fn lay_out(
                 }
 
                 Step::Exit { fragment } => {
-                    if tstate.finish(&mut tree, fragment, &|f| tables.is_away(f)) {
+                    let minds = |f: FragmentId, node: NodeId, (had, height): (Au, Au)| {
+                        let had = self::had(&tables, f, had);
+                        let stated = Stated {
+                            height,
+                            definite: true,
+                        };
+                        let style = computed_style(dom, node);
+                        style.zip(had).is_some_and(|(style, had)| {
+                            !had.again && relay.needed(node, &style, had, stated)
+                        })
+                    };
+                    let away = |f| tables.is_away(f);
+                    let finished = tstate.finish(&mut tree, fragment, &away, &minds);
+                    if let crate::table::Finished::Again(again) = finished {
+                        let blocks = tables.blocks.get(fragment.index()).copied().flatten();
+                        let Some(blocks) = blocks else { continue };
+                        stack.push(Step::Exit { fragment });
+                        for cell in again {
+                            relay.state(
+                                cell.node,
+                                Stated {
+                                    height: cell.height,
+                                    definite: true,
+                                },
+                            );
+                            stack.push(Step::Enter {
+                                node: cell.node,
+                                parent: cell.parent,
+                                slot: cell.slot,
+                                blocks,
+                            });
+                        }
+                        continue;
+                    }
+                    if matches!(finished, crate::table::Finished::Done) {
                         if let Some(slot) = tables.collapsed_margins.get_mut(fragment.index()) {
                             let m = tables
                                 .edges

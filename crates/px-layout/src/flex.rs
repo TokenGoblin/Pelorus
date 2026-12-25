@@ -683,6 +683,11 @@ impl FlexState {
         Some(if cont.row { it.main } else { it.cross })
     }
 
+    /// How wide the content box of `node` is because of the container that it is an item of.
+    pub(crate) fn inner_width(&self, node: NodeId) -> Option<Au> {
+        self.forced.get(&node).copied()
+    }
+
     /// The inner inline size a box should take: the flex algorithm's for an item,
     /// a shrink-to-fit one for `inline-flex`, otherwise `current`.
     #[allow(clippy::too_many_arguments)]

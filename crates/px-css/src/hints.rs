@@ -218,7 +218,10 @@ pub fn css_for(arena: &Arena, id: NodeId) -> Option<String> {
     let get = |n: &str| attr(arena, id, n);
     match &*name.local {
         "table" => {
-            css.push_str("display:table;border-spacing:2px;border-color:gray;");
+            css.push_str(
+                "display:table;box-sizing:border-box;border-spacing:2px;text-indent:0;\
+                 border-color:gray;",
+            );
             if let Some(n) = get("border").and_then(non_negative) {
                 // `border` with a value maps to border-width and, for a non-zero
                 // width, the outset style (HTML section 15.3.8).
@@ -302,7 +305,7 @@ pub fn css_for(arena: &Arena, id: NodeId) -> Option<String> {
         "td" | "th" => {
             css.push_str("display:table-cell;vertical-align:inherit;");
             if &*name.local == "th" {
-                css.push_str("font-weight:bold;text-align:center;");
+                css.push_str("font-weight:bold;");
             }
             let table = table_ancestor(arena, id);
             let mut padding = "1px".to_owned();

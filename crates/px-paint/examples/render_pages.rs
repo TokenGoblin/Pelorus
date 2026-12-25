@@ -59,6 +59,7 @@ const UA_STYLESHEET: &str = "html, body, div, p, section, article, header, foote
      body { margin: 8px } \
      p, blockquote, figure { margin: 1em 0 } \
      h1 { margin: 0.67em 0; font-size: 2em } \
+     th { text-align: -moz-center-or-inherit } \
      head, style, script, title, meta, link { display: none }";
 
 fn attr<'a>(node: &'a px_dom::Node, local: &str) -> Option<&'a str> {

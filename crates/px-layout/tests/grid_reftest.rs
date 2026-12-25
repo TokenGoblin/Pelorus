@@ -115,7 +115,7 @@ const EXPECTED_FAILURES: &[(&str, &str)] = &[];
 ///
 /// **167 with `direction: rtl`, baselines and the areas of absolutely positioned boxes**,
 /// found by comparing the pictures of these pages with those of their references.
-const MATCH_FLOOR: usize = 167;
+const MATCH_FLOOR: usize = 169;
 
 /// The corpus size this suite is pinned at (kept pairs in PROVENANCE: 405).
 const MIN_PAIRS: usize = 400;

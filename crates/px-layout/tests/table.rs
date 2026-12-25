@@ -409,3 +409,99 @@ fn layout_boxes_take_their_line_from_a_control_that_is_a_block() {
     );
     assert_eq!(t(html, css)[0].3, alone[0].3);
 }
+
+/// `direction: rtl`: the first column is on the right, and one that spans others too.
+#[test]
+fn layout_table_columns_begin_where_one_begins_to_read() {
+    let r = t(
+        "<table dir=rtl style='direction:rtl'><tr><td style='width:50px'>a<td style='width:70px'>b\
+         <td style='width:20px'>c<tr><td colspan=2>d<td>e</table>",
+        "",
+    );
+    let at = |i: usize| (r[i].0, r[i].2);
+    assert_eq!([at(3), at(4), at(5)], [(90, 50), (20, 70), (0, 20)]);
+    assert_eq!([at(7), at(8)], [(20, 120), (0, 20)]);
+}
+
+/// HTML 15.3.8: the border and the padding of a `table` are in its width and height.
+#[test]
+fn layout_table_is_as_wide_as_it_says_with_its_border() {
+    let css = "table { border: 5px solid; padding: 3px }";
+    let r = t("<table width=200 height=60><tr><td>a</table>", css);
+    assert_eq!((r[0].2, r[0].3), (200, 60));
+    // One that is only laid out as one has them outside.
+    let css = "#t { display: table; width: 200px; height: 60px; border: 5px solid }";
+    assert_eq!(t("<div id=t>a</div>", css)[0], (0, 0, 210, 70));
+    // With nothing in it, it is there too, and a share of the height is one.
+    let r = t(
+        "<div style='height:300px'><table style='width:100%;height:50%'></table></div>",
+        "",
+    );
+    assert_eq!(r[1], (0, 0, 800, 150));
+}
+
+/// css-tables-3 section 3.9: what is a share of the height of its cell is one once the rows
+/// are known, and one that scrolls does not make them higher.
+#[test]
+fn layout_table_what_fills_a_cell_fills_it() {
+    let fill = "<td><div id=f></div>";
+    let r = t(
+        &format!("<table><tr><td style='height:80px;width:10px'>{fill}</table>"),
+        "#f { height: 100%; width: 30px }",
+    );
+    assert_eq!(r[5], (10, 0, 30, 80));
+    let r = t(
+        "<table><tr><td><div id=f><div style='height:200px'></div></div></table>",
+        "#f { height: 100%; min-height: 40px; overflow: auto; width: 30px }",
+    );
+    assert_eq!((r[0].3, r[4].3), (40, 40));
+}
+
+/// Columns that nothing is in count for how wide they are to be, not for a share, or for a
+/// width that is partly one.
+#[test]
+fn layout_table_columns_with_no_cells() {
+    let wide = |w: &str| {
+        let col = format!("<col style='width:{w}'>");
+        t(&format!("<table>{col}{col}{col}<tr><td>a</table>"), "")[0].2
+    };
+    assert_eq!(wide("50px"), 150);
+    assert_eq!(wide("50%"), 20);
+    assert_eq!(wide("0"), 10);
+    assert_eq!(wide("calc(50px + 1%)"), 10);
+}
+
+/// An element with no box of its own leaves its rows and cells to the table.
+#[test]
+fn layout_table_rows_in_an_element_without_a_box() {
+    let r = t(
+        "<div id=t><div class=c><div class=r><div class=c><div class=d>a</div>\
+         <div class=d>b</div></div></div></div><div class=r><div class=d>c</div></div></div>",
+        "#t { display: table } .c { display: contents } .r { display: table-row } \
+         .d { display: table-cell; width: 20px }",
+    );
+    assert_eq!(r[0], (0, 0, 40, 20));
+}
+
+/// css-tables-3 and css-grid-1: a table that is an item is as wide as its container makes
+/// it, but never too narrow for what is in it.
+#[test]
+fn layout_table_as_an_item_is_as_wide_as_it_is_given() {
+    let table = "<div id=b><table><tr><td>aa bb</table></div>";
+    let wide = |css: &str| t(table, &format!("#b {{ width: 300px }} {css}"))[1].2;
+    assert_eq!(wide(""), 50);
+    assert_eq!(wide("#b { display: grid }"), 300);
+    assert_eq!(wide("#b { display: flex } table { flex: 1 }"), 300);
+    assert_eq!(wide("#b { display: grid; grid-template-columns: 5px }"), 20);
+}
+
+/// CSS 2.1, 17.5.5: a row that is folded away leaves nothing, not its spacing either.
+#[test]
+fn layout_table_a_folded_row_takes_no_room() {
+    let r = t(
+        "<table style='border-spacing:5px'><tr><td>a<tr style='visibility:collapse'><td>b\
+         <tr><td>c</table>",
+        "",
+    );
+    assert_eq!(r[0].3, 5 + 10 + 5 + 10 + 5);
+}

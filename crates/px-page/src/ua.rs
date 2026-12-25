@@ -65,6 +65,8 @@ h5 { margin: 1.67em 0; font-size: 0.83em }
 h6 { margin: 2.33em 0; font-size: 0.67em }
 h1, h2, h3, h4, h5, h6, th { font-weight: bold }
 
+/* In the middle, unless what is around it says otherwise. */
+th { text-align: -moz-center-or-inherit }
 center, div[align=center i], div[align=middle i] { text-align: -webkit-center }
 div[align=left i] { text-align: -webkit-left }
 div[align=right i] { text-align: -webkit-right }
