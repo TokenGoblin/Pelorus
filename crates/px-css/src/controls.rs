@@ -31,11 +31,71 @@ use crate::view::{Dom, StyleRoot};
 /// (`border-radius: 50%`) means a circle.
 pub(crate) const CORNERS: crate::paint::CornerKind = crate::paint::CornerKind::Convex(70);
 
-/// Whether a radius is one that our own style sheets give.
+/// Whether a radius is one that our own style sheets give. They say each a little short of
+/// what is meant, so that it is not one that a page would write.
 pub(crate) fn is_own_corner(style: &ComputedValues, r: crate::paint::RadiusLen) -> bool {
     let zoom = style.effective_zoom.value();
-    let near = |px: f32| (r.abs.to_f32_px() - px * zoom).abs() < 0.05;
-    r.pct == 0 && [6.0, 10.0, 14.0].into_iter().any(near)
+    let near = |px: f32| (r.abs.to_f32_px() - px * zoom).abs() < 0.017;
+    // A share is in parts of 2^20.
+    let round = r.abs == Au(0) && (r.pct - 524_078).abs() < 9;
+    round || r.pct == 0 && [3.98, 5.98, 9.98, 13.98].into_iter().any(near)
+}
+
+/// Whether a box still has the background and the border that our own style sheets give it.
+///
+/// Browsers draw a button or a field in their own way only while it has those, and a page that
+/// gives it others has square corners there unless it says how round they are.
+pub(crate) fn keeps_look(style: &ComputedValues) -> bool {
+    let rgba = |c: &style::values::computed::Color| crate::paint::rgba(style.resolve_color(c));
+    let ground = style.get_background();
+    let plain = {
+        use style::values::generics::image::GenericImage::None as Nothing;
+        ground
+            .background_image
+            .0
+            .iter()
+            .all(|i| matches!(i, Nothing))
+    };
+    let fill = rgba(&ground.background_color);
+    let filled = matches!(
+        fill,
+        [255, 255, 255, 255] | [0xec, 0xec, 0xf0, 255] | [_, _, _, 0]
+    );
+    let b = style.get_border();
+    let one = Au::from_f32_px(style.effective_zoom.value());
+    let sides = [
+        (
+            &b.border_top_color,
+            b.border_top_style,
+            b.border_top_width.0,
+        ),
+        (
+            &b.border_right_color,
+            b.border_right_style,
+            b.border_right_width.0,
+        ),
+        (
+            &b.border_bottom_color,
+            b.border_bottom_style,
+            b.border_bottom_width.0,
+        ),
+        (
+            &b.border_left_color,
+            b.border_left_style,
+            b.border_left_width.0,
+        ),
+    ];
+    let bordered = sides.into_iter().all(|(color, line, width)| {
+        let ours = matches!(
+            rgba(color),
+            [0x8a, 0x8a, 0x94, 255] | [0xc9, 0xc9, 0xd2, 255]
+        );
+        line == style::values::computed::BorderStyle::Solid && ours && width <= one + one
+    });
+    // The marks have none, and are ours as long as we draw them.
+    let mark =
+        style.clone_appearance() != Appearance::None && sides.iter().all(|s| s.1.none_or_hidden());
+    plain && filled && (bordered || mark && fill[3] == 0)
 }
 
 /// What the user-agent stylesheet says of form controls, for
@@ -55,18 +115,18 @@ pub const SHEET: &str = "@namespace svg url(http://www.w3.org/2000/svg); \
        word-spacing: normal; text-transform: none; text-indent: 0; text-shadow: none; \
        text-align: start; color: #1b1b1f } \
      input, select, textarea { background: #fff; border: 1px solid #8a8a94; \
-       border-radius: 6px; corner-shape: superellipse(2.125); padding: 2px 3px } \
+       border-radius: 5.98px; corner-shape: superellipse(2.125); padding: 2px 3px } \
      textarea { font-family: monospace; white-space: pre-wrap; vertical-align: text-bottom; \
        resize: both } \
      button, select, input:is([type=submit], [type=reset], [type=button], [type=image], \
        [type=file], [type=checkbox], [type=radio], [type=search]) { box-sizing: border-box } \
      button, input:is([type=submit], [type=reset], [type=button], [type=file]) { \
-       background: #ececf0; border: 1px solid #8a8a94; border-radius: 6px; \
+       background: #ececf0; border: 1px solid #8a8a94; border-radius: 5.98px; \
        corner-shape: superellipse(2.125); padding: 2px 7px; text-align: center } \
      select { padding: 2px 6px } \
      input:is([type=checkbox], [type=radio]) { border: 0; \
-       padding: 0; background: none; border-radius: 4px; margin: 3px 3px 3px 4px } \
-     input[type=radio] { border-radius: 50%; corner-shape: round; margin: 3px 3px 0 5px } \
+       padding: 0; background: none; border-radius: 3.98px; margin: 3px 3px 3px 4px } \
+     input[type=radio] { border-radius: 49.98%; corner-shape: round; margin: 3px 3px 0 5px } \
      input[type=range] { border: 0; padding: 0; background: none; margin: 2px } \
      input[type=color] { box-sizing: border-box; width: 50px; height: 27px; padding: 2px; \
        cursor: pointer } \
@@ -78,7 +138,7 @@ pub const SHEET: &str = "@namespace svg url(http://www.w3.org/2000/svg); \
      ::slider-thumb, ::slider-track, ::slider-fill { appearance: auto; box-sizing: border-box } \
      :focus-visible { outline: 2px solid #0b57d0; outline-offset: 1px } \
      fieldset { display: block; margin: 0 2px; padding: 0.35em 0.75em 0.625em; \
-       border: 1px solid #c9c9d2; border-radius: 10px; corner-shape: superellipse(2.125); \
+       border: 1px solid #c9c9d2; border-radius: 9.98px; corner-shape: superellipse(2.125); \
        min-inline-size: min-content } \
      legend { display: block; padding: 0 2px } \
      option, optgroup, datalist { display: none } \

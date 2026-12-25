@@ -657,12 +657,19 @@ pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
             _ => BackgroundClip::BorderBox,
         }
     };
+    let look = std::cell::OnceCell::new();
+    let keeps_look = || *look.get_or_init(|| crate::controls::keeps_look(style));
     let corner = |r: &style::values::computed::BorderCornerRadius,
                   shape: style::values::computed::corner_shape::CornerShape| {
-        let (x, y) = (radius_len(&r.0.width), radius_len(&r.0.height));
+        let (mut x, mut y) = (radius_len(&r.0.width), radius_len(&r.0.height));
+        let mut own = crate::controls::is_own_corner(style, x);
+        if own && !keeps_look() {
+            own = false;
+            (x, y) = (RadiusLen::default(), RadiusLen::default());
+        }
         let kind = match corner_kind(shape) {
             // Ours are for the corners that we gave it.
-            crate::controls::CORNERS if crate::controls::is_own_corner(style, x) => SQUIRCLE,
+            crate::controls::CORNERS if own => SQUIRCLE,
             crate::controls::CORNERS => CornerKind::ROUND,
             kind => kind,
         };
