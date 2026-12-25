@@ -510,6 +510,97 @@ fn frames_in_frames_end_somewhere() {
 }
 
 #[test]
+fn an_object_has_a_page_or_a_picture_in_it_or_what_is_between_its_tags() {
+    let svg = |color: &str| {
+        format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'>\
+             <rect width='40' height='20' fill='{color}'/></svg>"
+        )
+    };
+    let outer = "<style>body { margin: 0 } object, embed { display: block }</style>\
+         <object data=//b.test/in type=text/html width=100 height=50>\
+           <embed src=//b.test/never></object>\
+         <object data=/red.svg></object><embed src=/blue.svg?x=1.pdf>\
+         <object data=/map.pdf><div style='height:20px;background:lime'>Get it</div></object>\
+         <object data=/lost.png><div style='height:20px;background:red'>None</div></object>\
+         <embed src=/movie.swf><object><div style='height:20px;background:blue'></div></object>";
+    let (red, blue) = (svg("red"), svg("blue"));
+    let answers = [
+        ("a.test/", "", outer),
+        ("a.test/red.svg", "\r\nContent-Type: image/svg+xml", &*red),
+        (
+            "a.test/blue.svg?x=1.pdf",
+            "\r\nContent-Type: image/svg+xml",
+            &*blue,
+        ),
+        ("b.test/in", "", "<body style='background:lime'>"),
+        (
+            "c.test/",
+            "\r\nContent-Security-Policy: object-src 'none'",
+            outer,
+        ),
+        ("c.test/red.svg", "\r\nContent-Type: image/svg+xml", &*red),
+        (
+            "c.test/blue.svg?x=1.pdf",
+            "\r\nContent-Type: image/svg+xml",
+            &*blue,
+        ),
+    ];
+    let (addr, log) = serve(&answers);
+    let mut r = Reader::at(addr, "http://a.test/");
+    assert_eq!(r.shell.frame_count(), 1);
+    assert_eq!((r.colour(99, 49), r.colour(101, 49)), (LIME, WHITE));
+    assert_eq!((r.colour(39, 51), r.colour(41, 51)), (RED, WHITE));
+    assert_eq!((r.colour(39, 71), r.colour(41, 71)), (BLUE, WHITE));
+    assert_eq!([95, 115, 135].map(|y| r.colour(300, y)), [LIME, RED, BLUE]);
+    let asked = log.lock().unwrap().clone();
+    let of = |s: &str| asked.iter().any(|l| l.contains(s));
+    assert!(
+        !of("never") && !of("pdf\"") && !of("map") && !of("swf"),
+        "{asked:?}"
+    );
+    // A site can do without all of it.
+    let mut r = Reader::at(addr, "http://c.test/");
+    assert!(r.framed().is_empty());
+    assert!(!log.lock().unwrap().iter().any(|l| l.contains("c.test/red")));
+    let _ = r.colour(1, 1);
+}
+
+#[test]
+fn a_file_in_a_frame_can_be_saved_from_there() {
+    let kind = "\r\nContent-Type: application/pdf";
+    let (addr, _) = serve(&[
+        (
+            "a.test/",
+            "",
+            "<embed src=/size%20chart.pdf width=600 height=400>",
+        ),
+        ("a.test/size%20chart.pdf", kind, "%PDF-1.4 and so on"),
+    ]);
+    let dir = std::env::temp_dir().join(format!("px-frame-file-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut net = Net::default().with_downloads(Some(dir.clone()));
+    net.connect_to = Some(addr);
+    let (shell, pages) = common::window(net, &[Target::web("http://a.test/")]);
+    let hand = Hand::default();
+    let mut r = Reader { shell, pages, hand };
+    r.settle();
+    let all = r.framed();
+    assert!(
+        all[0].contains("size chart.pdf") && all[0].contains("Save this file"),
+        "{all:?}"
+    );
+    for key in [Key::Tab, Key::Enter] {
+        r.shell.handle(&mut r.hand, Event::Key(KeyEvent::new(key)));
+        r.settle();
+    }
+    let saved = std::fs::read_to_string(dir.join("size chart.pdf"));
+    assert_eq!(saved.unwrap(), "%PDF-1.4 and so on");
+    assert_eq!(r.address(), "http://a.test/", "the page stays");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn what_may_not_be_in_a_frame_is_not() {
     let (addr, log) = serve(&[
         (

@@ -102,6 +102,17 @@ impl Rules {
         self.set.is_empty() || self.allows(url, kind, "", None, true)
     }
 
+    /// Whether the page at `document` may have what is at an address in an `<object>` or an
+    /// `<embed>` (`object-src`). The network is only asked for a picture, or for a page.
+    #[must_use]
+    pub fn allows_embedded(&self, key: &str, document: Option<&str>) -> bool {
+        if document.is_none() || px_websec::data_url::is_data_url(key) {
+            return self.allows_inside(key, RequestKind::Object);
+        }
+        let document = document.unwrap_or_default();
+        self.set.is_empty() || self.allows(key, RequestKind::Object, document, None, true)
+    }
+
     /// Whether what `<meta>` elements say lets the page at `document` ask for `url`. What
     /// the site said with the page is for the network to check.
     #[must_use]

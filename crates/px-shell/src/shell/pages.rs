@@ -155,7 +155,7 @@ pub(super) struct Doc {
     /// The file it is.
     file: Option<PathBuf>,
     /// It is one of ours.
-    own: bool,
+    pub(super) own: bool,
     /// It can be put aside and shown again as it is: all of it is here, and its site did
     /// not ask for it to be forgotten.
     keeps: bool,
@@ -1012,7 +1012,15 @@ impl Shell {
                 refers,
                 ..Trip::from_page(at, page)
             };
-            self.send(into, trip);
+            let d = self.docs.get(&page);
+            if trip.save.is_some() && d.is_some_and(|d| d.inside.is_some()) {
+                // What is in a frame stays there, and the file is for the reader.
+                if d.is_some_and(|d| d.from.as_ref().is_none_or(|f| f.may_save())) {
+                    self.leave(self.root_of(page), trip);
+                }
+            } else {
+                self.send(into, trip);
+            }
             self.point(Cursor::Default);
         }
     }

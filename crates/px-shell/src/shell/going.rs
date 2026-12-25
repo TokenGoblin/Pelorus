@@ -102,8 +102,10 @@ impl Shell {
     /// the web, where its scripts can't go by themselves: they could carry off what is in it.
     pub(super) fn pressed_target(&mut self, page: DocId, href: &str) -> Option<Target> {
         self.link_target(page, href).or_else(|| {
-            let from = self.place_of(page)?.loc;
-            matches!(from, Location::File(_)).then_some(())?;
+            // Something that is said in a frame in place of a page is nowhere.
+            let ours = self.docs.get(&page).is_some_and(|d| d.own);
+            let from = self.place_of(page).map(|at| at.loc);
+            (ours || matches!(from, Some(Location::File(_)))).then_some(())?;
             px_net::browse::resolve(href.trim(), href).map(|u| Target::web(&u))
         })
     }

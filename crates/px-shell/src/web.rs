@@ -474,6 +474,12 @@ impl Net {
             return Step::Nothing;
         }
         let Some(shown) = shown_as(doc.content_type.as_deref()) else {
+            if ask.frame.is_some() {
+                let kind = doc.content_type.as_deref();
+                let name = file_name(&Disposition::default(), &doc.url, kind);
+                let page = px_pages::file_in_frame(&name, &doc.url);
+                return Step::Page(Box::new(Arrived::failed(&page)));
+            }
             let other = doc.content_type.unwrap_or_default();
             return Step::Page(Box::new(failed(
                 &doc.url,

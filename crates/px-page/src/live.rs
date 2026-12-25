@@ -228,8 +228,8 @@ impl Live {
     /// Where the picture is from that an element shows, or is to show.
     pub(crate) fn picture_address(&self, node: NodeId) -> Option<String> {
         let arena = self.doc.as_ref()?.arena.borrow();
-        let all = crate::images::candidates(&arena, node, self.window()).into_iter();
-        let mut keys = all.filter_map(|raw| self.res.key(&raw)).peekable();
+        let all = self.res.pictures_of(&arena, node, self.window());
+        let mut keys = all.into_iter().peekable();
         let first = keys.peek().cloned();
         keys.find(|k| self.res.images.contains_key(k)).or(first)
     }
@@ -247,12 +247,10 @@ impl Live {
                 if !arena.get(id).is_some_and(crate::page::shows_picture) {
                     continue;
                 }
-                for raw in crate::images::candidates(arena, id, window) {
-                    if let Some(key) = self.res.key(&raw) {
-                        let nodes = out.entry(key).or_default();
-                        if !nodes.contains(&id) {
-                            nodes.push(id);
-                        }
+                for key in self.res.pictures_of(arena, id, window) {
+                    let nodes = out.entry(key).or_default();
+                    if !nodes.contains(&id) {
+                        nodes.push(id);
                     }
                 }
             }

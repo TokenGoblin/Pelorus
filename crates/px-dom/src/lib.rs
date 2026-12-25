@@ -58,7 +58,7 @@ pub use editable::{EditingHost, editing_host_of, is_editing_host, is_kept_whole}
 pub use handle::{NodeId, OpaqueNodeId};
 pub use html5ever::{Attribute, QualName, tendril::StrTendril};
 pub use iter::{Ancestors, Children, Descendants};
-pub use make::{HTML, MATHML, SVG, is_named, name_of, qualified};
+pub use make::{Embeds, HTML, MATHML, SVG, is_named, name_of, qualified};
 pub use named::By;
 pub use node::{Node, NodeData};
 pub use range::{BoundaryPoint, Position, Range, RangeId};

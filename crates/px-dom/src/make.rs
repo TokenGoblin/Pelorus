@@ -174,13 +174,74 @@ impl Node {
             .is_some_and(|n| &*n.local == local && &*n.ns == HTML)
     }
 
-    /// Whether a page can be in it: an `iframe`, or a `frame` of a `frameset`.
+    /// Whether a page can be in it: an `iframe`, a `frame` of a `frameset`, or an `object`
+    /// or `embed` that has one.
     pub fn is_frame(&self) -> bool {
-        self.is_html("iframe") || self.is_html("frame")
+        self.is_html("iframe")
+            || self.is_html("frame")
+            || matches!(self.embeds(), Some((Embeds::Page, _)))
+    }
+
+    /// What an `<object>` or an `<embed>` has in it, and the address of that. It goes by what
+    /// the markup says, and else by how the address ends: nobody is asked what it is. `None`
+    /// for what needs a program of its own, in whose place an `<object>` has what is
+    /// between its tags.
+    pub fn embeds(&self) -> Option<(Embeds, &str)> {
+        let name = match () {
+            () if self.is_html("object") => "data",
+            () if self.is_html("embed") => "src",
+            () => return None,
+        };
+        let address = self.attribute(name)?.trim();
+        let kind = self.attribute("type").unwrap_or_default();
+        let kind = kind.split(';').next().unwrap_or_default().trim();
+        let kind = kind.to_ascii_lowercase();
+        let is = match kind.as_str() {
+            "" => by_ending(address, self.first_child().is_none())?,
+            "text/html" | "application/xhtml+xml" => Embeds::Page,
+            k if k.starts_with("image/") => Embeds::Picture,
+            // It is not shown, but it can be saved from there, unless the page has something to
+            // say in its place.
+            "application/pdf" if self.first_child().is_none() => Embeds::Page,
+            _ => return None,
+        };
+        (!address.is_empty()).then_some((is, address))
     }
 
     pub fn is_element(&self) -> bool {
         self.element_name().is_some()
+    }
+}
+
+/// What an `<object>` or an `<embed>` has in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Embeds {
+    Picture,
+    Page,
+}
+
+fn by_ending(address: &str, bare: bool) -> Option<Embeds> {
+    let start = |s: &str| address.get(..s.len()).unwrap_or_default();
+    if start("data:").eq_ignore_ascii_case("data:") {
+        let picture = start("data:image/").eq_ignore_ascii_case("data:image/");
+        return picture.then_some(Embeds::Picture);
+    }
+    let path = address.split(['?', '#']).next().unwrap_or_default();
+    // Without the name of the host, which has an ending of its own.
+    let path = path.split_once("//").map_or(path, |(_, rest)| {
+        rest.split_once('/').map_or("", |(_, path)| path)
+    });
+    let file = path.rsplit('/').next().unwrap_or_default();
+    let Some((_, ending)) = file.rsplit_once('.') else {
+        return Some(Embeds::Page);
+    };
+    match ending.to_ascii_lowercase().as_str() {
+        "svg" | "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif" | "bmp" | "ico" => {
+            Some(Embeds::Picture)
+        }
+        "pdf" if bare => Some(Embeds::Page),
+        "html" | "htm" | "xhtml" | "php" | "asp" | "aspx" | "jsp" => Some(Embeds::Page),
+        _ => None,
     }
 }
 

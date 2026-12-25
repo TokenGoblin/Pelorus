@@ -18,6 +18,7 @@ use px_script::{Fired, Target};
 use px_websec::reference::resolve;
 
 use crate::live::{Live, P};
+use crate::page::Resources;
 use crate::view::View;
 
 /// One of them.
@@ -110,18 +111,30 @@ pub(crate) fn is_still(arena: &Arena, node: NodeId) -> bool {
     arena.attribute(node, "scrolling").is_some_and(is)
 }
 
+/// Whether it is between the tags of an `<object>` that has a page itself.
+fn is_instead(arena: &Arena, node: NodeId) -> bool {
+    let embeds = arena.get(node).is_some_and(|n| n.embeds().is_some());
+    embeds
+        && arena.ancestors(node).any(|up| {
+            let up = arena.get(up).and_then(|n| n.embeds());
+            matches!(up, Some((px_dom::Embeds::Page, _)))
+        })
+}
+
 /// What the markup says of a frame.
-fn said_of(arena: &Arena, node: NodeId, base: Option<&str>) -> FrameSaid {
+fn said_of(arena: &Arena, node: NodeId, res: &Resources) -> FrameSaid {
     let attr = |n: &str| arena.attribute(node, n);
     let short = |n: &str| ShortText::truncated(attr(n).unwrap_or_default().to_owned());
+    let embeds = arena.get(node).and_then(|n| n.embeds());
     let address = || {
-        let src = attr("src")?.trim();
+        let src = embeds.map(|e| e.1).or_else(|| attr("src"))?.trim();
         // Everything else has nothing that could be loaded into it.
-        let url = resolve(base?, src).filter(|_| !src.is_empty())?;
+        let url = resolve(res.base.as_deref()?, src).filter(|_| !src.is_empty())?;
         let web = url.starts_with("http:") || url.starts_with("https:");
-        UrlText::new(url).ok().filter(|_| web)
+        let may = embeds.is_none() || res.may_embed(&url);
+        UrlText::new(url).ok().filter(|_| web && may)
     };
-    let inside = match attr("srcdoc") {
+    let inside = match attr("srcdoc").filter(|_| embeds.is_none()) {
         Some(text) => LongText::new(text.to_owned()).map_or(Inside::Nothing, Inside::Written),
         None => address().map_or(Inside::Nothing, Inside::Address),
     };
@@ -148,6 +161,7 @@ impl Live {
         let now: Vec<NodeId> = arena
             .with_shadows(arena.document())
             .filter(|n| arena.get(*n).is_some_and(|n| n.is_frame()))
+            .filter(|n| !is_instead(&arena, *n))
             .take(MAX_FRAMES)
             .collect();
         let frames = &mut self.frames;
@@ -164,7 +178,7 @@ impl Live {
         frames.own.retain(|n| now.contains(n));
         let mut told = Vec::new();
         for node in now {
-            let mut said = said_of(&arena, node, self.res.base.as_deref());
+            let mut said = said_of(&arena, node, &self.res);
             if frames.own.contains(&node) {
                 if said.inside == Inside::Nothing {
                     said.inside = Inside::Own;

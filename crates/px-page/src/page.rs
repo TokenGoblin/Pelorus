@@ -383,6 +383,26 @@ impl Resources {
         is_inside(key) || self.own_pictures.contains(key)
     }
 
+    /// The keys of the pictures that an element may show, the best first. What an `<object>`
+    /// or an `<embed>` has in it is what a site may forbid by itself.
+    pub(crate) fn pictures_of(
+        &self,
+        arena: &px_dom::Arena,
+        id: px_dom::NodeId,
+        window: (u32, u32),
+    ) -> Vec<String> {
+        let embeds = arena.get(id).is_some_and(|n| n.embeds().is_some());
+        let all = crate::images::candidates(arena, id, window).into_iter();
+        all.filter_map(|raw| self.key(&raw))
+            .filter(|key| !embeds || self.may_embed(key))
+            .collect()
+    }
+
+    /// Whether the site lets the page have what is at an address in an `<object>`.
+    pub(crate) fn may_embed(&self, key: &str) -> bool {
+        self.rules.allows_embedded(key, self.at.as_deref())
+    }
+
     /// Where the address in a `<use>` leads: only to the page or to what is of its origin
     /// (SVG 2 section 5.6), and what is written into an address is of none.
     fn icons(&self, raw: &str) -> Option<Icons> {
@@ -1105,6 +1125,7 @@ fn layout_inner(
 /// An element that shows the picture its `src` names: `<img>`, or a button that is one.
 pub(crate) fn is_picture(node: &px_dom::Node) -> bool {
     node.element_name().is_some_and(|q| &*q.local == "img")
+        || matches!(node.embeds(), Some((px_dom::Embeds::Picture, _)))
         || px_dom::form::kind_of(node) == Some(px_dom::form::Kind::Image)
 }
 
@@ -1209,10 +1230,7 @@ fn image_tables(
         if !shows_picture(node) {
             continue;
         }
-        let keys: Vec<String> = crate::images::candidates(arena, id, window)
-            .into_iter()
-            .filter_map(|raw| res.key(&raw))
-            .collect();
+        let keys = res.pictures_of(arena, id, window);
         // One that is on its way has its room already, and one that nothing is said in the
         // place of has a box all the same (HTML section 15.4.2).
         if node.is_html("img") && !is_told_in_words(node, &keys, res) {
@@ -1314,9 +1332,7 @@ pub(crate) fn plan_of(doc: &Document, res: &Resources) -> (Vec<String>, Vec<Font
         let is_img = arena.get(id).is_some_and(shows_picture);
         if is_img
             && !(doc.scripting && crate::images::is_lazy(arena, id))
-            && let Some(key) = crate::images::candidates(arena, id, crate::images::PLAN)
-                .into_iter()
-                .find_map(|raw| res.key(&raw))
+            && let Some(key) = (res.pictures_of(arena, id, crate::images::PLAN).into_iter()).next()
         {
             wanted.add(key);
         }

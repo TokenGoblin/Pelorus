@@ -78,6 +78,18 @@ pub fn note(title: &str, text: &str) -> String {
     )
 }
 
+/// What stands in a frame that has a file in it which is not shown here, such as a PDF: what it
+/// is called, and a link that saves it.
+#[must_use]
+pub fn file_in_frame(name: &str, address: &str) -> String {
+    let link = format!(
+        "</p>\n  <p><a href=\"{}\" download>Save this file</a></p>\n</main>",
+        escape_html(address)
+    );
+    let text = format!("It cannot be shown inside this page: {name}");
+    note("A file", &text).replace("</p>\n</main>", &link)
+}
+
 /// The page that says who can be asked about `words`: each with a name and the address that
 /// asks. All of it is escaped. Nothing is sent before one is picked (ADR 113).
 #[must_use]
@@ -181,6 +193,14 @@ mod error_page_tests {
         let dark = super::in_window(new, true, true);
         assert!(dark.contains("@media all") && !dark.contains("prefers-color-scheme"));
         assert!(dark.contains("keeps nothing") && !dark.contains("Nothing else is on"));
+    }
+
+    #[test]
+    fn a_file_in_a_frame_has_a_link() {
+        let p = super::file_in_frame("a<b.pdf", "https://x.test/a.pdf?a=\"&b");
+        assert!(p.contains(": a&lt;b.pdf</p>"));
+        assert!(p.contains("<a href=\"https://x.test/a.pdf?a=&quot;&amp;b\" download>"));
+        assert_eq!(p.matches("</main>").count(), 1);
     }
 
     #[test]
