@@ -12,6 +12,8 @@ use crate::arrive::Arrived;
 /// Pages compiled into the binary.
 pub const BUILTIN: &[(&str, &str)] = &[
     (NEW_TAB, px_pages::NEW_TAB),
+    ("privacy", px_pages::PRIVACY),
+    ("version", px_pages::VERSION),
     // What the tests look at.
     #[cfg(any(test, feature = "testing"))]
     ("welcome", include_str!("builtin/welcome.html")),
@@ -320,6 +322,12 @@ impl Location {
     #[must_use]
     pub fn new_tab() -> Location {
         Location::About(NEW_TAB.into())
+    }
+
+    /// What is kept and what is sent.
+    #[must_use]
+    pub fn privacy() -> Location {
+        Location::About("privacy".into())
     }
 
     /// Where words are that are no address, until the reader says who to ask about them.

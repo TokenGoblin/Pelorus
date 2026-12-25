@@ -321,6 +321,7 @@ impl Shell {
             MenuItem::Gap,
             trackers,
             row(px_brand::ui::SETTINGS, Command::Settings),
+            row(px_brand::ui::PRIVACY, Command::Privacy),
         ]
     }
 

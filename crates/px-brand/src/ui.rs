@@ -344,6 +344,8 @@ pub const REOPEN_TAB: &str = "Reopen closed tab";
 pub const NEW_WINDOW: &str = "New window";
 /// Another window, which keeps nothing once it is closed, whatever is chosen in Settings.
 pub const PRIVATE_WINDOW: &str = "New private window";
+/// The page that says what is kept, what is sent and what others can see (ADR 123).
+pub const PRIVACY: &str = "Privacy";
 pub const NO_WINDOW: &str = "Another window could not be opened";
 pub const CLOSE_TAB: &str = "Close tab";
 // What is only a sign on the screen, for those who hear it.

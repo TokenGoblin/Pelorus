@@ -1106,6 +1106,7 @@ impl Shell {
             AppRequest::ReopenTab => self.reopen_tab(),
             AppRequest::NewWindow => self.open_window(What::Nothing),
             AppRequest::PrivateWindow => self.open_window(What::Private),
+            AppRequest::Privacy => self.open_tab(Location::privacy().into()),
             AppRequest::NewTab => self.open_tab(Location::new_tab().into()),
             AppRequest::Tab { tab, act } => self.act_on_tab(tab, act),
             AppRequest::CloseTab(id) => {

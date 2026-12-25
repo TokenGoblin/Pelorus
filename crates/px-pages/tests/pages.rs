@@ -169,14 +169,17 @@ fn version_page_charts_every_progress_row() {
 }
 
 #[test]
-fn privacy_page_states_the_invariants() {
+fn privacy_page_says_what_is_kept_and_what_is_not_covered() {
     let html = page("privacy").expect("page").to_ascii_lowercase();
     for needle in [
-        "no telemetry",
-        "partitioned",
-        "no jit",
-        "sandbox",
-        "quiet by default",
+        "nothing goes to its makers",
+        "kept apart",
+        "forgotten when you close it",
+        "goes by a list",
+        "what others can still see",
+        "network address",
+        "microsoft",
+        "nobody outside the project has checked it",
     ] {
         assert!(html.contains(needle), "privacy page lacks {needle:?}");
     }

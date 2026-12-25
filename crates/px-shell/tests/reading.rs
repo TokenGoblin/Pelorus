@@ -394,15 +394,15 @@ fn the_menu_opens_runs_and_closes() {
     // Beside it closes it and does nothing else.
     press(&mut p, Point { x: 85, y: 102 });
     assert_eq!(p.s.tab_titles(), ["menu"]);
-    // By the keyboard: the last thing but two that can be taken is the size.
+    // By the keyboard: the last thing but three that can be taken is the size.
     press(&mut p, button);
-    for _ in 0..3 {
+    for _ in 0..4 {
         p.key(Key::Up, false, false);
     }
     p.key(Key::Right, false, false);
     assert_eq!(p.s.zoom(), 110);
     p.key(Key::Left, false, false);
-    for _ in 0..6 {
+    for _ in 0..7 {
         p.key(Key::Down, false, false);
     }
     p.key(Key::Enter, false, false);

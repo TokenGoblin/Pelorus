@@ -38,6 +38,8 @@ pub enum Command {
     ZoomOut,
     ZoomReset,
     Settings,
+    /// Say what is kept, what is sent and what others can see.
+    Privacy,
     Downloads,
     /// Put the page on paper, in a file.
     Paper,

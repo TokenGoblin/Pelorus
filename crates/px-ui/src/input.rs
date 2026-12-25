@@ -317,6 +317,8 @@ pub enum AppRequest {
     NewWindow,
     /// Open one that keeps nothing.
     PrivateWindow,
+    /// Show the page that says what is kept and what is sent.
+    Privacy,
     CloseTab(TabId),
     ActivateTab(TabId),
     /// The strip already shows the new order; the browser should record it.

@@ -27,8 +27,6 @@ h1 { margin: 0; font-size: 30px; line-height: 1.2; font-weight: 400; }
 .card { box-sizing: border-box; width: 336px; padding: 20px 22px 22px; border: 1px solid var(--line); border-radius: 16px; corner-shape: squircle; background: var(--panel); }
 .card h2 { margin: 0 0 8px; font-size: 17px; line-height: 1.3; font-weight: 400; }
 .card p { margin: 0; color: var(--muted); font-size: 14px; }
-.chip { display: inline-block; margin: 0 0 14px; padding: 2px 12px 2px 12px; border: 1px solid var(--line); border-radius: 11px; corner-shape: squircle; background: var(--tint); font-size: 12px; line-height: 20px; color: var(--teal); }
-.chip.pending { background: transparent; color: var(--muted); }
 .limits { margin: 32px 0 0; padding: 20px 22px; border: 1px solid var(--line); border-radius: 16px; corner-shape: squircle; }
 .limits h2 { margin: 0 0 8px; font-size: 17px; line-height: 1.3; font-weight: 400; }
 .limits p { margin: 0 0 8px; color: var(--muted); font-size: 14px; }
@@ -40,43 +38,44 @@ nav a { color: var(--blue); text-decoration: none; margin-right: 20px; }
 <body>
 <main>
   <h1>Privacy</h1>
-  <p class="lede">What this browser does and does not do. Each line is a rule the build is held to, and each can be checked.</p>
+  <p class="lede">What this browser keeps, what it sends, and what others can still see.</p>
   <div class="cards">
     <section class="card">
-      <div class="chip">Compiled out</div>
-      <h2>No telemetry</h2>
-      <p>No telemetry, crash reporting, safe-browsing beacon or captive-portal probe is compiled in. There is no first-run call home.</p>
+      <h2>Nothing goes to its makers</h2>
+      <p>No reports of how you use it or of crashes, no account, and nothing is asked for when it starts. It does not look for a newer version of itself yet.</p>
     </section>
     <section class="card">
-      <div class="chip">Design rule</div>
-      <h2>Pages and patches only</h2>
-      <p>Traffic is a page you asked for, and a signed update check, weekly by default. The check carries no identifiers.</p>
+      <h2>Sites are kept apart</h2>
+      <p>What a site keeps here is filed under the site in the address bar. A company that is inside two sites gets two files, and cannot tell by them that both are you.</p>
     </section>
     <section class="card">
-      <div class="chip">Design rule</div>
-      <h2>State is partitioned</h2>
-      <p>Cookies, cache, storage, connections, DNS and TLS sessions are kept apart for each top-level site. A site cannot follow you to another through them.</p>
+      <h2>Forgotten when you close it</h2>
+      <p>Cookies, history and open tabs are gone after the last window, unless you turn on the switch for them in Settings. Bookmarks, settings and files you save stay on this computer.</p>
     </section>
     <section class="card">
-      <div class="chip">Design rule</div>
-      <h2>No JIT</h2>
-      <p>JavaScript runs in an interpreter. There is no compiler to attack. Script-heavy pages run slower, and that is accepted.</p>
+      <h2>Trackers are not loaded</h2>
+      <p>Companies known for following people from site to site are not contacted, and links lose the marks that say who sent you. It goes by a list, so one that is not on it gets through.</p>
     </section>
     <section class="card">
-      <div class="chip pending" data-field="sandbox-status">Status not reported yet</div>
-      <h2>Pages run in a sandbox</h2>
-      <p>Page processes reach files, network and clipboard only through the browser process. If the sandbox cannot be applied, the browser does not start.</p>
+      <h2>Sites are told less</h2>
+      <p>To every site your language is English, your time zone is UTC and your window is light, whatever is so. Another site hears which site you came from, and not which page.</p>
     </section>
     <section class="card">
-      <div class="chip">Design rule</div>
-      <h2>Quiet by default</h2>
-      <p>No feed, no onboarding, no promotions, no badges. Notifications are asked for only after you have used a site.</p>
+      <h2>Pages are shut in</h2>
+      <p>What sites send is read by separate programs that cannot open your files. If this computer cannot shut them in, no page is shown.</p>
     </section>
   </div>
   <section class="limits">
-    <h2>What this does not cover</h2>
-    <p>It does not defend against someone with administrator access to this computer, someone with physical access to it, or an attacker holding a complete chain of unreported flaws.</p>
-    <p>It makes no claim about blocking advertising or malware in general.</p>
+    <h2>What others can still see</h2>
+    <p>Every site sees your network address and how large your window is. With other small things that can be enough to know you again.</p>
+    <p>Whoever runs your network can see which sites you go to, and on a page that is not encrypted also what is on it. The address bar says when one is not.</p>
+    <p>On Windows, the system now and then asks Microsoft for a certificate that vouches for a site. Microsoft learns that this computer needed that certificate, and not for which site.</p>
+    <p>A search service sees what you search for. You pick which one is asked.</p>
+  </section>
+  <section class="limits">
+    <h2>What it cannot do</h2>
+    <p>It does not protect you from somebody who controls this computer or can unlock it. What stays on the computer is not encrypted by this browser.</p>
+    <p>It is an early version, and nobody outside the project has checked it. If your safety depends on not being found, do not rely on it alone.</p>
   </section>
   <nav><a href="about:newtab">New tab</a><a href="about:version">About</a></nav>
 </main>

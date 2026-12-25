@@ -476,6 +476,15 @@ fn the_tabs_of_the_last_time_come_back_when_that_is_turned_on() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn the_menu_has_a_page_that_says_what_is_kept() {
+    let mut w = window(serve(), None);
+    w.s.apply(px_ui::input::AppRequest::Privacy);
+    w.settle();
+    assert_eq!(w.s.tab_titles(), ["Page one", "Privacy"]);
+    assert_eq!(w.s.address_text(), "privacy");
+}
+
 /// Where nothing is open an address is written at once, and one of ours says what the window
 /// keeps (ADR 112).
 #[test]
