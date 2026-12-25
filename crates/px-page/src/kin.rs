@@ -156,16 +156,19 @@ pub(crate) fn blank(
     inner.ready = true;
     inner.asked = true;
     let depth = u8::try_from(around.len()).unwrap_or(u8::MAX);
-    let name = live.doc.as_ref().and_then(|d| {
+    let (name, still) = live.doc.as_ref().map_or((None, false), |d| {
         let arena = d.arena.borrow();
-        arena.attribute(frame, "name").map(str::to_owned)
+        let name = arena.attribute(frame, "name").map(str::to_owned);
+        (name, crate::frames::is_still(&arena, frame))
     });
+    inner.res.still = still;
     let within = Within {
         name: ShortText::truncated(name.unwrap_or_default()),
         depth,
         safe: own.safe,
         written: true,
         of: None,
+        still,
     };
     let place = Place {
         address: "about:blank",

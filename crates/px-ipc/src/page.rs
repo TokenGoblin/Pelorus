@@ -325,6 +325,8 @@ pub struct Within {
     /// The page around it, and the frame there, when that is of its own origin and in its
     /// process: the two may do with each other what they like.
     pub of: Option<(PageId, FrameNo)>,
+    /// It is not to scroll (`scrolling=no`).
+    pub still: bool,
 }
 
 /// A frame of a page, by the number its process gave it.
@@ -388,6 +390,8 @@ pub struct FrameSaid {
     pub policy: ShortText,
     /// `name`.
     pub name: ShortText,
+    /// `scrolling=no`.
+    pub still: bool,
 }
 
 /// Whole pixels of a page area: x, y, width and height.

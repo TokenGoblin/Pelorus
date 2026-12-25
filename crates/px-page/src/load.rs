@@ -480,6 +480,7 @@ impl Load {
             false,
             matches!(opening.shown, Shown::Page | Shown::Work { .. }),
         );
+        live.res.still = opening.within.as_ref().is_some_and(|w| w.still);
         match opening.base {
             Base::None => scripting = false,
             Base::Web(url) => {

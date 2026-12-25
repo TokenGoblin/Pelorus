@@ -241,6 +241,8 @@ pub struct Resources {
     pub base: Option<String>,
     /// The address of a web page itself, whatever its references are relative to.
     pub at: Option<String>,
+    /// It is in a frame that is not to scroll (`scrolling=no`).
+    pub still: bool,
     pub fetched: HashMap<String, String>,
     /// Where each of those was in the end, and whether it is of the page's own origin, so
     /// that its scripts may read it. None is known of a file.
@@ -1040,13 +1042,16 @@ fn layout_inner(
         };
         // One that is only looked at once has no next time.
         let keep = used.asked || used.now.is_some();
-        let (tree, memo) = lay((keep, before)).ok_or("layout failed")?;
+        let (mut tree, memo) = lay((keep, before)).ok_or("layout failed")?;
         #[cfg(feature = "checked")]
         if before.is_some()
             && let Some((fresh, _)) = lay((false, None))
             && let Some(what) = tree.unlike(&fresh)
         {
             panic!("laid out with a past: {what}");
+        }
+        if page.still {
+            tree.hold_still();
         }
         let sizes = px_layout::block::containers(&arena, &style_root, &tree, zoom);
         if engine.style.set_containers(sizes.into()) && round < MAX_ROUNDS {
@@ -2422,6 +2427,11 @@ impl Laid {
         put(self.moves(), space, to, at);
     }
 
+    /// Whether the reader can scroll a space across and down.
+    pub(crate) fn by_hand(&self, space: SpaceId) -> (bool, bool) {
+        self.moves().by_hand(space)
+    }
+
     /// The scroll position of a scrolling space.
     #[must_use]
     pub fn position(&self, space: SpaceId, at: &Positions, view: (i32, i32)) -> (i32, i32) {
@@ -2438,7 +2448,7 @@ impl Laid {
     pub fn main_scroller(&self, view: (i32, i32)) -> SpaceId {
         let size = view_size(view.0, view.1);
         let tree = self.moves();
-        if tree.limit(SpaceId::DOCUMENT, size).1 > 0 {
+        if tree.by_hand(SpaceId::DOCUMENT).1 && tree.limit(SpaceId::DOCUMENT, size).1 > 0 {
             return SpaceId::DOCUMENT;
         }
         (0..tree.spaces().len())

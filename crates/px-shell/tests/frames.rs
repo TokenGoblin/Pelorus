@@ -303,6 +303,34 @@ fn the_wheel_goes_on_where_a_frame_ends() {
 }
 
 #[test]
+fn a_page_that_is_held_still_stays_where_it_is() {
+    let tall = "<div style='height:3000px'></div>";
+    let frame =
+        |rest: &str| format!("<iframe {rest} width=300 height=200 style='display:block'></iframe>");
+    let own = page(&format!(
+        "{}{}{tall}<script>onkeydown = () => document.body.style.overflow = 'hidden'</script>",
+        frame("scrolling=no src=//b.test/"),
+        frame("scrolling=no srcdoc='<div style=height:900px></div>'"),
+    ));
+    let (addr, _) = serve(&[("a.test/", "", &own), ("b.test/", "", &page(tall))]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    // What is in those frames does not move, so the page does.
+    r.wheel(10, 10, 30);
+    assert_eq!(r.shell.scroll(), 30);
+    r.wheel(10, 250, 30);
+    assert_eq!(r.shell.scroll(), 60);
+    // As when it opens something in front of itself.
+    r.click(350, 100);
+    for key in [Key::Char('a'), Key::End, Key::PageDown] {
+        let key = Event::Key(KeyEvent::new(key));
+        r.shell.handle(&mut r.hand, key);
+        r.settle();
+    }
+    r.wheel(350, 100, 30);
+    assert_eq!(r.shell.scroll(), 60);
+}
+
+#[test]
 fn what_is_typed_goes_where_the_reader_pressed() {
     let field = "<input style='display:block;margin:0;width:200px;height:20px'>";
     let (addr, _) = serve(&[

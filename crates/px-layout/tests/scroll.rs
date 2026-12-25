@@ -216,6 +216,17 @@ fn scroll_the_overflow_of_body_is_the_windows() {
 }
 
 #[test]
+fn scroll_a_page_that_a_script_holds_still_keeps_what_it_can_do_itself() {
+    // As behind a menu or a cart that is open.
+    for at in ["html", "body"] {
+        let css = format!("{at} {{ overflow: hidden }} #a {{ height: 1500px }}");
+        let p = page("<div id=a></div>", &css);
+        assert_eq!(p.tree.scroll().by_hand(SpaceId::DOCUMENT), (false, false));
+        assert_eq!(p.document().1, 1500);
+    }
+}
+
+#[test]
 fn scroll_a_sticky_box_stops_at_the_edge_and_leaves_with_its_parent() {
     let p = page(
         "<div id=sec><div id=head></div><div id=text></div></div><div id=rest></div>",

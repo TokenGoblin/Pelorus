@@ -385,6 +385,7 @@ fn act<R: std::io::Read, W: std::io::Write>(
                         sandbox: None,
                         policy: ShortText::truncated(String::new()),
                         name: ShortText::truncated("a".to_string()),
+                        still: true,
                     }),
                 })?;
                 c.send(&FromPage::Over {

@@ -646,7 +646,7 @@ impl Shell {
         let Some(n) = self.nest(page, frame) else {
             return;
         };
-        let name = n.said.name.clone();
+        let (name, still) = (n.said.name.clone(), n.said.still);
         let of = near.then(|| (page.page(), frame));
         let Some(coming) = &mut n.coming else { return };
         coming.doc = Some(id);
@@ -670,6 +670,7 @@ impl Shell {
             safe,
             written,
             of,
+            still,
         });
         let url = arrived.final_url.clone();
         let at = url.map(|u| Target::from(Target::web(&u).loc));
