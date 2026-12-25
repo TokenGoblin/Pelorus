@@ -55,7 +55,7 @@ use px_paint::raster::Canvas;
 use px_ui::geom::{Point, Rect, Size};
 use px_ui::input::{AppRequest, CursorShape};
 use px_ui::paint;
-use px_ui::places::PlacesTab;
+use px_ui::places::{Past, PlacesTab};
 use px_ui::platform::PlatformWindow;
 use px_ui::settings::{Setting, SettingRow};
 use px_ui::tabs::{Tab, TabId};
@@ -1096,9 +1096,13 @@ impl Shell {
                 }
                 self.show_places(tab);
             }
-            AppRequest::ForgetHistory => {
-                self.library.forget_history(&self.net);
-                self.forget_closed(None);
+            AppRequest::ForgetHistory(past) => {
+                for url in self.library.forget_history(&self.net, past) {
+                    self.forget_closed(Some(&url));
+                }
+                if past == Past::All {
+                    self.forget_closed(None);
+                }
                 self.show_places(PlacesTab::History);
             }
             AppRequest::ImportBookmarks => self.choose_bookmarks(),
@@ -1614,7 +1618,7 @@ mod tests {
 
         // What is forgotten in the history does not come back this way.
         s.apply(AppRequest::CloseTab(s.tabs[1].id));
-        s.apply(AppRequest::ForgetHistory);
+        s.apply(AppRequest::ForgetHistory(Past::All));
         again(&mut s, &mut w);
         assert_eq!(s.tabs.len(), 2);
         std::fs::remove_file(&p).unwrap();

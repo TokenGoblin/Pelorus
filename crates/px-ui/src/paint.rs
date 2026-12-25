@@ -570,6 +570,9 @@ fn paint_places(p: &mut Painter, chrome: &Chrome) {
     for (at, line) in &l.about {
         p.text(line, small, at.x, *at, rgb(c.muted, 255));
     }
+    for (at, age) in &l.ages {
+        p.text(age.words(), small, at.x, *at, rgb(c.muted, 255));
+    }
     for r in &l.rows {
         let Some(place) = places.view().list.get(r.index) else {
             continue;

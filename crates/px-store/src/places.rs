@@ -317,6 +317,12 @@ impl History {
         self.list.retain(|v| v.url != url);
     }
 
+    /// Forget those last seen at `since` or later, and say which they were.
+    pub fn forget_since(&mut self, since: u64) -> Vec<String> {
+        let gone = self.list.extract_if(.., |v| v.last >= since);
+        gone.map(|v| v.url).collect()
+    }
+
     pub fn clear(&mut self) {
         self.list.clear();
     }

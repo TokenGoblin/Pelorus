@@ -477,10 +477,21 @@ impl Teller<'_> {
         if !l.rows.is_empty() {
             self.put(panel, list, Kind::List, name(view.tab), l.panel);
         }
+        let mut ages = l.ages.iter().enumerate().peekable();
         for r in &l.rows {
             let Some(place) = view.list.get(r.index) else {
                 continue;
             };
+            // Read out where it stands: before the first that it is about.
+            if let Some((i, (at, age))) = ages.next_if(|(_, (at, _))| at.y < r.row.y) {
+                self.put(
+                    list,
+                    own(PLACES, 9 + index(i)),
+                    Kind::Heading(3),
+                    age.words(),
+                    *at,
+                );
+            }
             let id = own(PLACES, 16 + index(r.index) * 2);
             let t = self.put(list, id, Kind::Item, place.name(), r.row);
             t.about.clone_from(&place.url);

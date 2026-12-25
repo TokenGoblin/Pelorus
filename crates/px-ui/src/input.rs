@@ -346,7 +346,8 @@ pub enum AppRequest {
         tab: PlacesTab,
         url: String,
     },
-    ForgetHistory,
+    /// Forget what is no longer ago than this.
+    ForgetHistory(crate::places::Past),
     /// Let the reader pick a file with bookmarks in it.
     ImportBookmarks,
     /// Have the bookmarks as they were before the last import.

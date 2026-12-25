@@ -131,6 +131,14 @@ pub const HISTORY: &str = "History";
 pub const ADD_BOOKMARK: &str = "Bookmark this page";
 pub const REMOVE_BOOKMARK: &str = "Remove bookmark";
 pub const FORGET_ALL: &str = "Forget all";
+/// How far back a button goes, and how long ago a visit was (ADR 107).
+pub const FORGET_HOUR: &str = "Forget last hour";
+pub const FORGET_DAY: &str = "Forget last 24 hours";
+pub const FORGET_WEEK: &str = "Forget last 7 days";
+pub const WITHIN_AN_HOUR: &str = "In the last hour";
+pub const WITHIN_A_DAY: &str = "In the last 24 hours";
+pub const WITHIN_A_WEEK: &str = "In the last 7 days";
+pub const LONGER_AGO: &str = "Longer ago";
 /// Bookmarks from and for another browser (ADR 106).
 pub const IMPORT_BOOKMARKS: &str = "Bring in from a file";
 pub const UNDO_IMPORT: &str = "Take them out again";

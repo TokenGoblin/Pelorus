@@ -19,7 +19,7 @@ use px_ui::address::UrlDisplay;
 use px_ui::geom::{Point, Scale, Size};
 use px_ui::input::{Button, Event, Key, KeyEvent, PointerEvent, PointerKind};
 use px_ui::paint::paint_preview;
-use px_ui::places::{FootAct, Place, PlacesTab, PlacesView};
+use px_ui::places::{FootAct, Past, Place, PlacesTab, PlacesView};
 use px_ui::saying::{Said, Wanted};
 use px_ui::tabs::{Tab, TabId};
 use px_ui::theme::Theme;
@@ -190,8 +190,35 @@ fn bookmarks() -> Chrome {
             place("https://bread.example/sourdough", "Sourdough for beginners"),
             place("https://trains.example/", ""),
         ],
+        ages: Vec::new(),
         about: px_brand::ui::brought(2, 1, 3),
         foot: vec![FootAct::Undo, FootAct::Export],
+    };
+    c.set_places(view, &n);
+    c
+}
+
+/// The history, by how long ago (ADR 107).
+fn history() -> Chrome {
+    let n = Noto::load();
+    let mut c = base();
+    let place = |url: &str, title: &str| Place {
+        url: url.into(),
+        title: title.into(),
+    };
+    let view = PlacesView {
+        tab: PlacesTab::History,
+        list: vec![
+            place("https://news.example/world/today", "World news today"),
+            place("https://bread.example/sourdough", "Sourdough for beginners"),
+            place("https://trains.example/", "Trains"),
+            place("https://maps.example/", "Maps"),
+        ],
+        ages: vec![(0, Past::Hour), (2, Past::Day), (3, Past::All)],
+        about: px_brand::ui::HISTORY_PASSING.into(),
+        foot: [Past::All, Past::Day, Past::Hour]
+            .map(FootAct::Forget)
+            .into(),
     };
     c.set_places(view, &n);
     c
@@ -253,6 +280,11 @@ const SCENES: &[Scene] = &[
         id: "chrome-dark-bookmarks",
         theme: Theme::Dark,
         build: bookmarks,
+    },
+    Scene {
+        id: "chrome-light-history",
+        theme: Theme::Light,
+        build: history,
     },
 ];
 

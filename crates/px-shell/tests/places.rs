@@ -19,7 +19,7 @@ use px_ui::input::{
     AppRequest, Button, CursorShape, Event, Key, KeyEvent, Modifiers, PointerEvent, PointerKind,
 };
 use px_ui::picker::PickerAct;
-use px_ui::places::{FootAct, PlacesTab};
+use px_ui::places::{FootAct, Past, PlacesTab};
 use px_ui::platform::{PlatformError, PlatformWindow};
 use px_ui::settings::Setting;
 use px_ui::theme::Theme;
@@ -199,7 +199,7 @@ fn history_is_the_windows_own_until_it_is_turned_on() {
     assert_eq!(w.list(), ["Page one", "Page kept"]);
     let file = dir.join(px_brand::CONFIG_DIR).join("history");
     assert!(file.exists());
-    w.s.apply(AppRequest::ForgetHistory);
+    w.s.apply(AppRequest::ForgetHistory(Past::All));
     assert!(w.list().is_empty());
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
     w.go("/more");

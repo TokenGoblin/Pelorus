@@ -7,13 +7,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use px_brand::ui as say;
 use px_store::places::{Bookmarks, Brought, History};
-use px_ui::places::{FootAct, OFFERED, Place, PlacesTab, PlacesView};
+use px_ui::places::{FootAct, OFFERED, Past, Place, PlacesTab, PlacesView};
 use px_ui::text::sanitize;
 
 use crate::web::Net;
 
 /// How long visits may wait to be written. The last ones are when the window closes.
 const WRITE_EVERY: Duration = Duration::from_secs(30);
+
+const HOUR: u64 = 60 * 60;
 
 /// Both lists.
 #[derive(Default)]
@@ -159,16 +161,25 @@ impl Library {
         }
     }
 
-    pub(crate) fn forget_history(&mut self, net: &Net) {
+    /// Forget every address that the reader was at no longer ago than this, and say which.
+    pub(crate) fn forget_history(&mut self, net: &Net, past: Past) -> Vec<String> {
         self.load(net);
-        self.history.clear();
+        let since = match past {
+            Past::Hour => now().saturating_sub(HOUR),
+            Past::Day => now().saturating_sub(24 * HOUR),
+            Past::Week => now().saturating_sub(7 * 24 * HOUR),
+            Past::All => 0,
+        };
+        let gone = self.history.forget_since(since);
         self.unwritten = None;
         net.save_history(&self.history);
+        gone
     }
 
     /// One of the lists as the panel shows it.
     pub(crate) fn view(&mut self, net: &Net, tab: PlacesTab) -> PlacesView {
         self.load(net);
+        let mut ages: Vec<(usize, Past)> = Vec::new();
         let (list, about, foot) = match tab {
             PlacesTab::Bookmarks => {
                 let list: Vec<Place> = self
@@ -206,13 +217,27 @@ impl Library {
                     say::HISTORY_PASSING
                 };
                 let list: Vec<Place> = all.map(|v| place(&v.url, &v.title)).collect();
-                let foot = (!list.is_empty()).then_some(FootAct::ForgetAll);
-                (list, about, foot.into_iter().collect())
+                let now = now();
+                for (i, v) in self.history.list().iter().rev().enumerate() {
+                    // A clock that was put right does not make what is under a line newer.
+                    let age = Past::of(now.saturating_sub(v.last));
+                    if ages.last().is_none_or(|(_, last)| age > *last) {
+                        ages.push((i, age));
+                    }
+                }
+                let foot = [Past::All, Past::Day, Past::Hour].map(FootAct::Forget);
+                let foot = if list.is_empty() {
+                    Vec::new()
+                } else {
+                    foot.to_vec()
+                };
+                (list, about, foot)
             }
         };
         PlacesView {
             tab,
             list,
+            ages,
             about: about.to_string(),
             foot,
         }
@@ -311,6 +336,41 @@ mod tests {
         assert_eq!(find("www.rust-l"), ["https://www.rust-lang.example/"]);
         assert_eq!(find("NEWS rust"), ["https://news.example/rust"]);
         assert!(find("nothing").is_empty() && find("  ").is_empty());
+    }
+
+    #[test]
+    fn history_is_shown_and_forgotten_by_how_long_ago() {
+        const DAY: u64 = 24 * HOUR;
+        let net = Net::default();
+        let mut l = Library::default();
+        for (url, ago) in [
+            ("https://a.example/", 30 * DAY),
+            ("https://b.example/", 3 * DAY),
+            // The clock was wrong for this one.
+            ("https://c.example/", 20 * DAY),
+            ("https://d.example/", 5 * HOUR),
+            ("https://e.example/", 60),
+            // And here it was ahead.
+            ("https://f.example/", 0),
+        ] {
+            l.history
+                .visit(url, "", now() + u64::from(ago == 0) * 900 - ago);
+        }
+        let v = l.view(&net, PlacesTab::History);
+        assert_eq!(
+            v.ages,
+            [(0, Past::Hour), (2, Past::Day), (3, Past::All)],
+            "what stands under one is never newer than it says"
+        );
+        assert_eq!(
+            l.forget_history(&net, Past::Hour),
+            ["https://e.example/", "https://f.example/"]
+        );
+        assert_eq!(l.forget_history(&net, Past::Day), ["https://d.example/"]);
+        assert_eq!(l.view(&net, PlacesTab::History).list.len(), 3);
+        assert_eq!(l.forget_history(&net, Past::All).len(), 3);
+        let v = l.view(&net, PlacesTab::History);
+        assert!(v.list.is_empty() && v.ages.is_empty() && v.foot.is_empty());
     }
 
     #[test]
