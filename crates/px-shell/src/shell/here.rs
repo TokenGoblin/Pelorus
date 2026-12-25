@@ -25,7 +25,7 @@ impl Shell {
     /// Open the menu for what `doc` has at a point of the window.
     pub(super) fn open_here(&mut self, doc: DocId, what: Beneath, at: Point) {
         // Only what a link can go to, whole, so that what is copied is what is opened.
-        let mut whole = |a: Option<UrlText>| address_of(&self.link_target(doc, a?.as_str())?);
+        let mut whole = |a: Option<UrlText>| address_of(&self.pressed_target(doc, a?.as_str())?);
         let pressed = Pressed {
             doc,
             link: whole(what.link),

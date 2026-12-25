@@ -969,7 +969,7 @@ impl Shell {
         save: Option<ShortText>,
         beside: Option<bool>,
     ) {
-        if let Some(at) = self.link_target(page, href) {
+        if let Some(at) = self.pressed_target(page, href) {
             if self.docs.get(&page).is_some_and(|d| d.own)
                 && let Location::Web(url) = &at.loc
                 && let Some(who) = crate::search::asked_by(url)

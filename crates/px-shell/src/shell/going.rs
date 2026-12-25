@@ -97,6 +97,16 @@ impl Shell {
         at.resolve(self.docs.get(&page)?.base.as_deref(), href)
     }
 
+    /// Where a link goes that the reader has pressed. From a file of this computer that may be
+    /// the web, where its scripts can't go by themselves: they could carry off what is in it.
+    pub(super) fn pressed_target(&mut self, page: DocId, href: &str) -> Option<Target> {
+        self.link_target(page, href).or_else(|| {
+            let from = self.place_of(page)?.loc;
+            matches!(from, Location::File(_)).then_some(())?;
+            px_net::browse::resolve(href.trim(), href).map(|u| Target::web(&u))
+        })
+    }
+
     /// Whether a page that does something by itself is not getting in the way.
     fn may_go(&self, page: DocId) -> Option<usize> {
         let tab = self.tab_of(page)?;
