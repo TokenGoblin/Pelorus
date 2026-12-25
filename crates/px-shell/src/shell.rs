@@ -1010,7 +1010,7 @@ impl Shell {
             let Some(tab) = tab else { continue };
             match step {
                 Step::Page(page) => {
-                    self.arrive(tab, page);
+                    self.arrive(tab, *page);
                     changed = true;
                 }
                 Step::Saving(_) | Step::Nothing => {

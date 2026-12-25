@@ -106,7 +106,10 @@ impl Net {
     /// there is somewhere to.
     pub fn serve(&self, ask: &Ask, how: How, cancel: &Cancel, tell: &Tell, wants: &Wants) {
         let Some(session) = self.session_for(how) else {
-            tell(Step::Page(failed(&ask.url, &LoadError::Setup.reason())));
+            tell(Step::Page(Box::new(failed(
+                &ask.url,
+                &LoadError::Setup.reason(),
+            ))));
             return;
         };
         let mut loader = self.loader(session, cancel);
@@ -170,7 +173,7 @@ impl Net {
         let out = Arc::clone(&page);
         let tell: Tell = Arc::new(move |step| {
             if let Step::Page(a) = step {
-                *out.lock().unwrap_or_else(PoisonError::into_inner) = Some(a);
+                *out.lock().unwrap_or_else(PoisonError::into_inner) = Some(*a);
             }
         });
         let (_, wants) = std::sync::mpsc::sync_channel(0);
@@ -464,15 +467,15 @@ impl Net {
                     Some(plain) => px_pages::error_page_with_plain(url, &e.reason(), &plain),
                     None => px_pages::error_page(url, &e.reason()),
                 };
-                return Step::Page(Arrived::failed(&page));
+                return Step::Page(Box::new(Arrived::failed(&page)));
             }
         };
         let Some(shown) = shown_as(doc.content_type.as_deref()) else {
             let other = doc.content_type.unwrap_or_default();
-            return Step::Page(failed(
+            return Step::Page(Box::new(failed(
                 &doc.url,
                 &format!("This kind of content ({other}) cannot be shown."),
-            ));
+            )));
         };
         if matches!(doc.status, 204 | 205) {
             return Step::Nothing;
@@ -483,17 +486,17 @@ impl Net {
             } else {
                 "The site sent an empty page.".to_string()
             };
-            return Step::Page(Arrived {
+            return Step::Page(Box::new(Arrived {
                 asks: doc.asks,
                 ..failed(&doc.url, &reason)
-            });
+            }));
         }
         // A file in a tab is called by the last part of its address.
         let name = match shown {
             Shown::Page | Shown::Work { .. } => String::new(),
             Shown::Text | Shown::Picture => file_name(&Disposition::default(), &doc.url, None),
         };
-        Step::Page(Arrived::web(doc, shown, &name))
+        Step::Page(Box::new(Arrived::web(doc, shown, &name)))
     }
 }
 

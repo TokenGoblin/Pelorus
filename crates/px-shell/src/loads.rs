@@ -27,7 +27,7 @@ use crate::web::{Net, Want, Wants};
 /// Something a load has to say.
 pub enum Step {
     /// The page, or one that says why there is none.
-    Page(Arrived),
+    Page(Box<Arrived>),
     /// What the references of the page are relative to, when it says that itself.
     Base(String),
     /// Something the page needed, or that it cannot have it.
@@ -172,7 +172,7 @@ impl Loads {
             .spawn(work);
         if started.is_err() {
             let page = crate::web::failed(url, "The computer has no room for another page.");
-            let _ = self.out.send((id, Step::Page(page)));
+            let _ = self.out.send((id, Step::Page(Box::new(page))));
         }
         id
     }

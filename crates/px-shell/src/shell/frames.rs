@@ -645,7 +645,7 @@ impl Shell {
             return Some(step);
         };
         match step {
-            Step::Page(arrived) => self.arrive_in(page, frame, arrived),
+            Step::Page(arrived) => self.arrive_in(page, frame, *arrived),
             Step::Nothing | Step::Saving(_) => {
                 self.forget_coming(page, frame);
                 self.tell_framed(page, frame);
