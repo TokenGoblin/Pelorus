@@ -94,6 +94,9 @@ const EXPECTED_FAILURES: &[(&str, &str)] = &[];
 ///
 /// 157 once tables lay out (`phase6/tables`): a flex test whose items are
 /// `display: table` elements stopped being laid out as plain blocks.
+///
+/// 182 once rows go by `direction`, and what is out of the flow is where it would be in the
+/// text around it, found by comparing the pictures of these pages with their references'.
 const MATCH_FLOOR: usize = 182;
 
 /// The corpus size this suite is pinned at (kept pairs in PROVENANCE: 543).

@@ -112,7 +112,10 @@ const EXPECTED_FAILURES: &[(&str, &str)] = &[];
 /// shrink-to-fit width** (the intrinsic figures include the box's margin, border and
 /// padding; only border and padding were subtracted), found while laying out list
 /// markers: three pairs gained, none lost.
-const MATCH_FLOOR: usize = 70;
+///
+/// **167 with `direction: rtl`, baselines and the areas of absolutely positioned boxes**,
+/// found by comparing the pictures of these pages with those of their references.
+const MATCH_FLOOR: usize = 167;
 
 /// The corpus size this suite is pinned at (kept pairs in PROVENANCE: 405).
 const MIN_PAIRS: usize = 400;

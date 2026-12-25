@@ -265,6 +265,8 @@ struct Tables {
     /// The grid area of each grid item, from its container's border box: what a
     /// `position: sticky` item stays inside.
     grid_areas: crate::scroll::GridAreas,
+    /// Where the tracks of each grid are.
+    grid_tracks: std::collections::BTreeMap<FragmentId, GridTracks>,
     /// Which floats this fragment must clear, if any (§9.5.2).
     clear_sides: Vec<Option<crate::float::ClearSide>>,
     /// Whether this fragment is a float, and if so which edge it takes.
@@ -432,6 +434,7 @@ impl Tables {
             self_collapsing: vec![false],
             collapsed_margins: vec![(Au(0), Au(0))],
             grid_areas: crate::scroll::GridAreas::new(),
+            grid_tracks: std::collections::BTreeMap::new(),
             clear_sides: vec![None],
             float_sides: vec![None],
             inline_runs: vec![None],
@@ -725,6 +728,17 @@ impl Bounds {
     }
 }
 
+/// Where the tracks of a grid are, for what is not one of its items.
+#[derive(Clone, Debug)]
+struct GridTracks {
+    /// Where each row starts and ends, from the top of the padding box.
+    rows: Vec<(Au, Au)>,
+    /// The padding above them.
+    above: Au,
+    /// How far right and down it can be scrolled to because of them, from its border box.
+    ends: (Au, Au),
+}
+
 /// An absolutely positioned box's containing block and its resolved insets.
 ///
 /// §10.1 and §10.3.7. Kept until after layout because two of the four numbers it
@@ -762,6 +776,9 @@ struct AbsolutePlacement {
     late: Option<style::servo_arc::Arc<ComputedValues>>,
     /// Where it would be in a flex or a grid container, along each axis.
     rests: [Rest; 2],
+    /// The part of the grid that is its containing block, if it names one, and whether it is
+    /// itself a child of that.
+    area: Option<(grid::AsideArea, bool)>,
 }
 
 impl AbsolutePlacement {
@@ -978,6 +995,8 @@ fn lay_out(
     // fragment index. A `BTreeMap`, so nothing here depends on hash order.
     let mut grids: std::collections::BTreeMap<usize, grid::Container> =
         std::collections::BTreeMap::new();
+    // Of each grid that something is positioned in, what that needs of it.
+    let mut areas: Map<usize, grid::Areas> = Map::default();
     // Tables between their `Children` and `Exit` visits, and the sizes their
     // cells are forced to (CSS 2.1 chapter 17; see `crate::table`).
     let mut tstate = crate::table::State::new();
@@ -1091,6 +1110,11 @@ fn lay_out(
                             .copied()
                             .unwrap_or(Au(0))
                     };
+                    // One that is out of the flow may be in a part of the grid that is
+                    // its containing block (css-grid-1 section 9.1).
+                    let area = areas.get(&containing_block.index()).filter(|_| absolute);
+                    let area = area.and_then(|a| a.area(&style));
+                    let containing = area.map_or(containing, |a| a.width);
                     // A grid item is laid out against its grid area, not its
                     // parent's content box (css-grid-1 section 6): the grid decided
                     // its inline size and margins before the item was visited.
@@ -1154,6 +1178,15 @@ fn lay_out(
                             .map(|h| {
                                 let e = tables.edges.get(containing_block.index());
                                 h + e.map_or(Au(0), |e| e.padding.block_sum())
+                            })
+                            .and_then(|h| match area.filter(|a| !a.is_whole()) {
+                                // Rows are known when everything in them is.
+                                Some(a) => {
+                                    let rows = tables.grid_tracks.get(&containing_block)?;
+                                    let (top, bottom) = a.along(&rows.rows, rows.above, h);
+                                    Some(bottom - top)
+                                }
+                                None => Some(h),
                             })
                     } else {
                         tables.percent_basis.get(parent.index()).copied().flatten()
@@ -1393,6 +1426,7 @@ fn lay_out(
                         ),
                         late: None,
                         rests: [Rest::default(); 2],
+                        area: area.map(|a| (a, containing_block == parent)),
                         block_bounds: block_bounds(&style, None, Au(0)),
                     });
                     let inherited = if absolute || side.is_some() || inline_block {
@@ -1553,6 +1587,8 @@ fn lay_out(
                             item: flex.is_item(node),
                             clamp: clamp_of(dom, arena, node, &style),
                             around: [around(blocks.absolute), around(blocks.fixed)],
+                            areas: [blocks.absolute, blocks.fixed]
+                                .map(|b| areas.get(&b.index()).map_or(0, grid::Areas::mark)),
                         };
                         if keep {
                             made.enter(fragment, entry);
@@ -1762,7 +1798,7 @@ fn lay_out(
                         let known = container.known(&items, node, &relay);
                         if !known.is_empty() {
                             let mut sized = container.clone();
-                            for placed in sized.finish(&known, (Au(0), Au(0))).1 {
+                            for placed in sized.finish(&known, (Au(0), Au(0))).placed {
                                 if let Some(Content::Block(n)) = items.get(placed.slot) {
                                     relay.state(*n, placed.stated);
                                     if let Some(rows) = placed.rows {
@@ -1770,6 +1806,11 @@ fn lay_out(
                                     }
                                 }
                             }
+                        }
+                        if blocks.absolute == fragment || blocks.fixed == fragment {
+                            let padding = tables.edges[fragment.index()].padding;
+                            let padding = (padding.inline_start, padding.inline_end);
+                            areas.insert(fragment.index(), grid::Areas::of(&container, padding));
                         }
                         grids.insert(fragment.index(), container);
                     }
@@ -2891,6 +2932,7 @@ fn lay_out(
                 e
             },
             grid_areas: &tables.grid_areas,
+            grid_ends: &|f| tables.grid_tracks.get(&f).map(|t| t.ends),
         };
         crate::scroll::build(&tree, &inputs)
     })?;
@@ -3048,13 +3090,29 @@ fn place_absolute(tree: &mut FragmentTree, tables: &Tables, viewport_block: Opti
             .unwrap_or(Edges::ZERO);
 
         // The containing block's padding box, in absolute coordinates (§10.1).
-        let origin_inline = container.inline_offset + container_edges.border.inline_start;
-        let origin_block = container.block_offset + container_edges.border.block_start;
-        let padding_inline = container.size.inline - container_edges.border.inline_sum();
-        let padding_block = match viewport_block {
+        let mut origin_inline = container.inline_offset + container_edges.border.inline_start;
+        let mut origin_block = container.block_offset + container_edges.border.block_start;
+        let mut padding_inline = container.size.inline - container_edges.border.inline_sum();
+        let mut padding_block = match viewport_block {
             Some(h) if Some(placement.containing_block) == tree.root() => h,
             _ => container.size.block - container_edges.border.block_sum(),
         };
+        // Or the part of a grid that it names, which is also where it would be in that.
+        let mut rests = placement.rests;
+        if let Some((area, own)) = placement.area {
+            let had = tables.grid_tracks.get(&placement.containing_block);
+            let (rows, above) = had.map_or((&[][..], Au(0)), |t| (&t.rows, t.above));
+            let (top, bottom) = area.along(rows, above, padding_block);
+            origin_inline += area.left;
+            padding_inline = area.width;
+            origin_block += top;
+            padding_block = bottom - top;
+            if own {
+                rests[0].room = padding_inline;
+                rests[1].room = padding_block;
+            }
+        }
+        let own = placement.area.is_some_and(|(_, own)| own);
 
         let mut margin = tables
             .edges
@@ -3127,9 +3185,10 @@ fn place_absolute(tree: &mut FragmentTree, tables: &Tables, viewport_block: Opti
                 origin_inline + padding_inline - right - margin.inline_end - size.inline
             }
             (None, None) => {
-                let [rest, _] = placement.rests;
-                let own = size.inline + margin.inline_sum();
-                rest.at(current_inline, own, origin_inline + margin.inline_start)
+                let [rest, _] = rests;
+                let long = size.inline + margin.inline_sum();
+                let edge = origin_inline + margin.inline_start;
+                rest.at(if own { edge } else { current_inline }, long, edge)
             }
         };
         let target_block = match (top, bottom) {
@@ -3138,9 +3197,10 @@ fn place_absolute(tree: &mut FragmentTree, tables: &Tables, viewport_block: Opti
                 origin_block + padding_block - bottom - margin.block_end - size.block
             }
             (None, None) => {
-                let [_, rest] = placement.rests;
-                let own = size.block + margin.block_sum();
-                rest.at(current_block, own, origin_block + margin.block_start)
+                let [_, rest] = rests;
+                let long = size.block + margin.block_sum();
+                let edge = origin_block + margin.block_start;
+                rest.at(if own { edge } else { current_block }, long, edge)
             }
         };
 
@@ -3493,7 +3553,8 @@ fn place_asides(
             Some(crate::prose::caret_in(&text.cells, aside.offset).unwrap_or(edge))
         };
         let x = x.map_or(edge.0, |x| {
-            let x = at.0 + frag.inline_offset + x;
+            let (left, _) = at;
+            let x = left + frag.inline_offset + x;
             if rtl { x - edge.1 } else { x }
         });
         if let Some(f) = tree.get_mut(id) {
@@ -3757,7 +3818,7 @@ fn exit_grid(
             height,
             margin: (kid_edges.margin.block_start, kid_edges.margin.block_end),
             border_padding: kid_edges.block_surround(),
-            first: None,
+            first: first_baseline(tree, tables, kid),
         };
         let who = node.map(Who::Element);
         let who = who.or_else(|| owner.map(|o| Who::Text(o, slot)));
@@ -3782,7 +3843,13 @@ fn exit_grid(
         relay.note_shares(node, width, shares);
     }
 
-    let (content, placed) = container.finish(&facts, origin);
+    let grid::Finished {
+        height: content,
+        placed,
+        rows,
+        ends,
+        first,
+    } = container.finish(&facts, origin);
     let at = |slot: usize| slots.get(slot).copied().flatten();
     let mut again = Vec::new();
     for p in &placed {
@@ -3821,8 +3888,23 @@ fn exit_grid(
     }
     children.extend(out_of_flow);
     tree.set_children(fragment, &children);
+    let above = edges.padding.block_start;
+    let rows = rows
+        .iter()
+        .map(|(top, bottom)| (above + *top, above + *bottom));
+    let (right, bottom) = ends;
+    let tracks = GridTracks {
+        rows: rows.collect(),
+        above,
+        ends: (
+            origin_inline + right + edges.padding.inline_end,
+            origin_block + bottom + edges.padding.block_end,
+        ),
+    };
+    tables.grid_tracks.insert(fragment, tracks);
     if let Some(f) = tree.get_mut(fragment) {
         f.size.block = content + edges.block_surround();
+        f.baseline = first.map_or(Au(0), |b| origin_block + b);
     }
     if let Some(slot) = tables.collapsed_margins.get_mut(fragment.index()) {
         *slot = (edges.margin.block_start, edges.margin.block_end);

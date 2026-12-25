@@ -1623,11 +1623,6 @@ sites showed, none of it fixed here:
   containing height, flex stretch of an image item and `<img>` as a grid item are
   not specialised. A broken image with `width`/`height` attributes and `alt`
   shows only the alt text, not a sized box.
-- **WPT image tests.** `grid-abspos-staticpos-align-self-img-001` passes only
-  because the render corpus renders vendored WPT pages without pictures: with its
-  `colors-8x16.png` loaded the test and reference differ, because `align-self` for
-  an absolutely positioned grid child is not implemented. Revisit when that lands,
-  then let WPT pages load pictures (`px-paint/examples/render_pages.rs`, `own`).
 - **`px-paint` still has its own PNG decoder** next to `px-image` (ADR 042).
 
 ## Layout of real pages (phase7/layout-real-sites)
@@ -1955,7 +1950,9 @@ that sites miss most first:
 - Anchors are not read, and `text-wrap: pretty` is `wrap`.
 - `subgrid` (px-layout `grid/sub`): one in another one gets its lines, but counts as a whole
   for the size of the tracks two further out. A gutter that is a share of the height is
-  nothing. Nothing in a grid goes by its baseline, here or elsewhere.
+  nothing. What is in it does not share a baseline with what is beside it.
+- Grid (px-layout `grid`): `last baseline` is `end`; the width of an item that comes from its
+  height does not count for the columns a second time.
 - Columns (px-layout `multicol`): a box with a border, a background or room around what is in
   it is never cut, `column-fill` and `orphans`/`widows` are not
   read, and `column-span: all` only counts for a child of the box with the columns.

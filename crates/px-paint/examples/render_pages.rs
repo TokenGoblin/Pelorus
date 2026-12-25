@@ -304,15 +304,7 @@ fn render(root: &Path, path: &Path, dark: bool) -> Result<px_paint::Canvas, Stri
     let style_root = engine
         .style_document_with(&mut arena, &forms, px_css::controls::Attention::default())
         .ok_or("style resolve failed")?;
-    // Only the corpus' own pages get pictures. A vendored WPT page that names an
-    // image (`grid-abspos-staticpos-align-self-img-001`) tests the layout mode
-    // around it, which does not place those boxes yet; it rendered picture-less
-    // (test and reference alike) before pictures existed, and still does.
-    let (mut images, sizes, ratio_only) = if own {
-        pictures(path, &arena, &style_root)
-    } else {
-        Default::default()
-    };
+    let (mut images, sizes, ratio_only) = pictures(path, &arena, &style_root);
     let mut controls = px_layout::control::naturals(&forms);
     controls.retain(|n, _| !sizes.contains_key(n));
     images.controls = forms

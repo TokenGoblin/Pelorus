@@ -75,6 +75,16 @@ impl TrackSpec {
             fit_content: None,
         }
     }
+
+    /// Whether some of it is a share of the container.
+    pub(crate) fn is_share(&self) -> bool {
+        let share = |l: &LengthPercentage| resolve(l, None).is_none();
+        let sides = [&self.min, &self.max];
+        let sides = sides
+            .iter()
+            .any(|b| matches!(b, Breadth::Len(l) if share(l)));
+        sides || self.fit_content.as_ref().is_some_and(share)
+    }
 }
 
 fn breadth(b: &TrackBreadth<LengthPercentage>) -> Breadth {
@@ -283,6 +293,8 @@ pub(crate) enum Align {
     Start,
     End,
     Center,
+    /// Where the first baseline is that of others of the row; the start where there is none.
+    Baseline,
 }
 
 /// An alignment with its `safe` flag.
@@ -305,16 +317,34 @@ pub(super) fn self_align(flags: AlignFlags) -> Option<Aligned<Align>> {
         | AlignFlags::SELF_END
         | AlignFlags::RIGHT
         | AlignFlags::LAST_BASELINE => Align::End,
-        // Baseline alignment needs baselines, which need fonts (Phase 9). Its
-        // fallback alignment is `start`.
+        AlignFlags::BASELINE => Align::Baseline,
         _ => Align::Start,
     };
     Some(Aligned { value, safe })
 }
 
-fn content(flags: AlignFlags) -> Aligned<Content> {
+/// The same along the lines of text, where the start is on the side that `around`, the
+/// container, is read from: whether it and the item itself (`own`) are read from the right.
+pub(super) fn justified(flags: AlignFlags, around: bool, own: bool) -> Option<Aligned<Align>> {
+    let mut to = self_align(flags)?;
+    let value = match flags.value() {
+        AlignFlags::LEFT if around => Align::End,
+        AlignFlags::RIGHT if around => Align::Start,
+        AlignFlags::SELF_START if around != own => Align::End,
+        AlignFlags::SELF_END if around != own => Align::Start,
+        // Nothing here has lines from top to bottom, which would share one.
+        AlignFlags::BASELINE => Align::Start,
+        _ => to.value,
+    };
+    to.value = value;
+    Some(to)
+}
+
+fn content(flags: AlignFlags, rtl: bool) -> Aligned<Content> {
     let safe = flags.contains(AlignFlags::SAFE);
     let value = match flags.value() {
+        AlignFlags::LEFT if rtl => Content::End,
+        AlignFlags::RIGHT if rtl => Content::Start,
         AlignFlags::NORMAL | AlignFlags::AUTO => Content::Normal,
         AlignFlags::STRETCH => Content::Stretch,
         AlignFlags::CENTER => Content::Center,
@@ -345,8 +375,15 @@ pub(crate) struct ContainerStyle {
     pub row_gap: Option<LengthPercentage>,
     pub justify_content: Aligned<Content>,
     pub align_content: Aligned<Content>,
-    pub justify_items: Aligned<Align>,
+    pub justify_items: AlignFlags,
     pub align_items: Aligned<Align>,
+    /// Its first column is on the right.
+    pub rtl: bool,
+}
+
+/// Whether what is in a box is read from the right.
+pub(crate) fn is_rtl(style: &ComputedValues) -> bool {
+    style.clone_direction() == style::computed_values::direction::T::Rtl
 }
 
 fn raw_list(component: GridTemplateComponent<LengthPercentage, i32>) -> RawList {
@@ -406,6 +443,16 @@ pub(super) fn gap(
 }
 
 impl ContainerStyle {
+    /// Where an item goes along the lines of text that says this itself.
+    fn justify(&self, own: AlignFlags, rtl: bool) -> Aligned<Align> {
+        justified(own, self.rtl, rtl)
+            .or_else(|| justified(self.justify_items, self.rtl, rtl))
+            .unwrap_or(Aligned {
+                value: Align::Normal,
+                safe: false,
+            })
+    }
+
     /// The explicit grid of an axis whose lines are lent.
     pub(crate) fn lent(&self, count: i32, rows: bool) -> Explicit {
         names_only(if rows { &self.rows } else { &self.columns }, count)
@@ -447,10 +494,11 @@ impl ContainerStyle {
             dense: flow.contains(style::values::specified::GridAutoFlow::DENSE),
             column_gap: gap(style.clone_column_gap()),
             row_gap: gap(style.clone_row_gap()),
-            justify_content: content(style.clone_justify_content().primary()),
-            align_content: content(style.clone_align_content().primary()),
-            justify_items: items(style.clone_justify_items().computed.0.0),
+            justify_content: content(style.clone_justify_content().primary(), is_rtl(style)),
+            align_content: content(style.clone_align_content().primary(), false),
+            justify_items: style.clone_justify_items().computed.0.0,
             align_items: items(style.clone_align_items().0),
+            rtl: is_rtl(style),
         }
     }
 
@@ -534,7 +582,7 @@ pub(crate) struct ItemStyle {
     pub margin_auto_block: (bool, bool),
 }
 
-fn line(l: &style::values::computed::GridLine) -> Line {
+pub(super) fn line(l: &style::values::computed::GridLine) -> Line {
     let name = l.ident.0.to_string();
     let name = if name.is_empty() { None } else { Some(name) };
     if l.is_span {
@@ -556,7 +604,7 @@ impl ItemStyle {
             columns: (Line::Auto, Line::Auto),
             rows: (Line::Auto, Line::Auto),
             order: 0,
-            justify: container.justify_items,
+            justify: container.justify(AlignFlags::AUTO, container.rtl),
             align: container.align_items,
             width: SizeKind::Auto,
             height: SizeKind::Auto,
@@ -587,7 +635,7 @@ impl ItemStyle {
                 line(&style.clone_grid_row_end()),
             ),
             order: style.clone_order(),
-            justify: self_align(style.clone_justify_self().0).unwrap_or(container.justify_items),
+            justify: container.justify(style.clone_justify_self().0, is_rtl(style)),
             align: self_align(style.clone_align_self().0).unwrap_or(container.align_items),
             width: size_kind(&style.clone_width()),
             height: size_kind(&style.clone_height()),
@@ -600,7 +648,10 @@ impl ItemStyle {
             // `clip` item keeps its content-based automatic minimum size.
             scrolls: !matches!(style.clone_overflow_x(), Overflow::Visible | Overflow::Clip)
                 || !matches!(style.clone_overflow_y(), Overflow::Visible | Overflow::Clip),
-            margin_auto_inline: (auto(&margin.margin_left), auto(&margin.margin_right)),
+            margin_auto_inline: crate::grid::from_start(
+                (auto(&margin.margin_left), auto(&margin.margin_right)),
+                container.rtl,
+            ),
             margin_auto_block: (auto(&margin.margin_top), auto(&margin.margin_bottom)),
         }
     }

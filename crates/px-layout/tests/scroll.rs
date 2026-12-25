@@ -187,6 +187,19 @@ fn scroll_a_box_scrolls_what_is_in_it() {
     assert_eq!(p.document(), (800, 910));
 }
 
+/// css-overflow-3 section 2.2: one can scroll to the end of the tracks of a grid, with
+/// nothing in them too.
+#[test]
+fn scroll_a_grid_goes_to_the_end_of_its_tracks() {
+    let p = page(
+        "<div id=box><div id=in></div></div>",
+        "#box { display: grid; grid: 150px / 180px; overflow: auto; width: 100px;
+                height: 100px; padding: 7px }
+         #in { width: 10px; height: 10px }",
+    );
+    assert_eq!(p.limit("box"), (7 + 180 + 7 - 114, 7 + 150 + 7 - 114));
+}
+
 #[test]
 fn scroll_overflow_hidden_and_clip_are_not_for_the_reader() {
     let p = page(

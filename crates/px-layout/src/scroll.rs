@@ -504,6 +504,9 @@ pub(crate) struct Inputs<'a, 'd> {
     /// The edges of a box, with its block-axis margins as they collapsed.
     pub edges: &'a dyn Fn(FragmentId) -> Edges,
     pub grid_areas: &'a GridAreas,
+    /// How far right and down the tracks of a grid go, from its border box: one scrolls to
+    /// their ends, whatever is in them.
+    pub grid_ends: &'a dyn Fn(FragmentId) -> Option<(Au, Au)>,
 }
 
 /// Sort the fragments of a finished tree into spaces.
@@ -692,6 +695,17 @@ impl Facts {
                     right,
                     bottom,
                 };
+            }
+            if fact.clips.is_some()
+                && let Some((right, bottom)) = (inputs.grid_ends)(*f)
+                && let Some(to) = self.of.get_mut(f.index())
+            {
+                let ends = (
+                    fragment.inline_offset + right,
+                    fragment.block_offset + bottom,
+                );
+                let had = to.inside.unwrap_or(ends);
+                to.inside = Some((had.0.max(ends.0), had.1.max(ends.1)));
             }
             let mut reach = (own.right, own.bottom);
             let mut flow = reach;
