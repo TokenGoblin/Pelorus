@@ -8,7 +8,7 @@
 //! from. That module carries the reasoning; the short version is that it
 //! refuses ambiguous framing rather than resolving it, because a client that
 //! resolves an ambiguity differently from an upstream cache is one half of a
-//! response-splitting bug. [`http2`] and [`hpack`] do the same for servers that take many
+//! response-splitting bug. What it lets pass is in ADR 115. [`http2`] and [`hpack`] do the same for servers that take many
 //! requests at once (ADR 088).
 
 pub mod apart;

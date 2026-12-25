@@ -179,6 +179,8 @@ enum At {
         stays: bool,
         /// It is no answer but the beginning of a talk (101).
         talks: bool,
+        /// It is a page or a picture, and nothing runs that is in it but what a page says.
+        seen: bool,
     },
     /// Both sides say what they like, until one of them is done.
     Talk,
@@ -187,6 +189,9 @@ enum At {
         /// Held until it is whole, when codings are to be undone.
         held: Option<(Vec<u8>, Vec<String>)>,
         stays: bool,
+        /// The end of what has come, of something that is only looked at (`Chosen::seen`): it
+        /// may end otherwise than was said.
+        tail: Option<Vec<u8>>,
     },
     /// Not to be used any more.
     Over,
@@ -426,10 +431,17 @@ impl Talk {
             if handshaking {
                 return Err(FetchError::Io(ErrorKind::UnexpectedEof.into()));
             }
-            // An end that TLS did not announce may be somebody else's doing.
             tls.read_tls(&mut std::io::empty())
                 .map_err(FetchError::Io)?;
-            read_all(tls, &mut self.raw)?;
+            // An end that TLS did not announce may be somebody else's doing. Many servers just
+            // never do, and what is only looked at is shown then, as everywhere (ADR 115).
+            let seen = matches!(&self.at, At::Body { tail: Some(_), .. });
+            match read_all(tls, &mut self.raw) {
+                Err(FetchError::Io(e)) if seen && e.kind() == ErrorKind::UnexpectedEof => {}
+                other => {
+                    other?;
+                }
+            }
         }
         Ok(())
     }
@@ -440,6 +452,7 @@ impl Talk {
             codings,
             stays,
             talks,
+            seen,
         } = std::mem::replace(&mut self.at, At::Over)
         else {
             return Err(out_of_turn());
@@ -459,6 +472,7 @@ impl Talk {
             rest,
             held: undo.then(|| (Vec::new(), codings)),
             stays,
+            tail: (decode && seen).then(Vec::new),
         };
         Ok(())
     }
@@ -500,7 +514,10 @@ impl Talk {
                 return Err(too_large("interim responses"));
             }
         };
+        let kind = head.header("content-type").unwrap_or_default();
+        let kind = kind.trim_start().to_ascii_lowercase();
         self.at = At::Chosen {
+            seen: ["text/html", "image/"].iter().any(|k| kind.starts_with(k)),
             framing: if *bodiless {
                 Framing::Empty
             } else {
@@ -525,7 +542,13 @@ impl Talk {
     }
 
     fn body(&mut self, out: &mut Take<'_>) -> Result<Turn, FetchError> {
-        let At::Body { rest, held, stays } = &mut self.at else {
+        let At::Body {
+            rest,
+            held,
+            stays,
+            tail,
+        } = &mut self.at
+        else {
             return Err(out_of_turn());
         };
         let (piece, whole) = match rest {
@@ -543,6 +566,11 @@ impl Talk {
             }
             Rest::All => (std::mem::take(&mut self.raw), self.ended),
         };
+        if let Some(tail) = tail {
+            tail.extend_from_slice(&piece);
+            let from = tail.len().saturating_sub(LAST_TAG.len() + 16);
+            tail.drain(..from);
+        }
         match held {
             Some((body, _)) => {
                 if body.len().saturating_add(piece.len()) > http1::MAX_BODY_BYTES {
@@ -553,8 +581,12 @@ impl Talk {
             None if !piece.is_empty() => out(Out::Body(piece))?,
             None => {}
         }
-        if !whole {
-            return if self.ended { Err(CUT) } else { Ok(Turn::More) };
+        if !whole && !self.ended {
+            return Ok(Turn::More);
+        }
+        // A page is whole when its last tag is there, however long it was said to be.
+        if !whole && !tail.as_deref().is_some_and(ends_a_page) {
+            return Err(CUT);
         }
         if let Some((body, codings)) = held.take() {
             let fields = codings.iter().map(String::as_str);
@@ -570,6 +602,15 @@ impl Talk {
         self.at = if reusable { At::Idle } else { At::Over };
         Ok(Turn::Done { reusable })
     }
+}
+
+const LAST_TAG: &[u8] = b"</html>";
+
+fn ends_a_page(tail: &[u8]) -> bool {
+    let tail = tail.trim_ascii_end();
+    let from = tail.len().saturating_sub(LAST_TAG.len());
+    let last = tail.get(from..).unwrap_or_default();
+    last.eq_ignore_ascii_case(LAST_TAG)
 }
 
 /// Everything that has been unsealed. Whether that is all there will be.

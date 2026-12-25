@@ -19,18 +19,25 @@
 //! of caches and CDNs, and a client that resolves an ambiguous framing
 //! *differently from them* is the other half of a response-splitting bug.
 //!
-//! So this parser does not resolve ambiguity. It refuses it. Where the
-//! specification says "prefer this one", the safer reading is that a message
-//! which needs the tiebreak was not written by anyone honest:
+//! So what could be read in two ways is not read in either:
 //!
-//! - `Content-Length` **and** `Transfer-Encoding` together — rejected, not
-//!   resolved in favour of `Transfer-Encoding` as RFC 9112 §6.1 permits.
-//! - Two `Content-Length` headers that disagree — rejected. Two that agree are
-//!   also rejected, because nothing legitimate emits them.
+//! - Two `Content-Length`s that disagree — rejected. Two that agree say one thing.
 //! - A `Content-Length` that is not purely digits — no `+`, no whitespace, no
 //!   hex — rejected before it reaches an integer parse.
 //! - `Transfer-Encoding` whose final coding is not `chunked` — rejected. This
 //!   is the shape that makes a body's end undefined.
+//! - A line that says something of either and is no header, or goes on on the
+//!   next one — rejected.
+//!
+//! And what the standard has one reading for, but others are known to have got
+//! wrong, is read that way and is **the last on its connection** (ADR 115):
+//! `Content-Length` and `Transfer-Encoding` together, which is `chunked`, and a
+//! space before the colon of either. Whoever reads it otherwise, there is no
+//! next answer that could be mistaken for a part of this one, or the other way
+//! round.
+//!
+//! A server that gets a line wrong that has nothing to do with this is heard on
+//! the others, as every browser does. That line counts for nothing.
 //!
 //! # Bounds
 //!
@@ -46,22 +53,22 @@ use std::fmt;
 const MAX_STATUS_LINE: usize = 8 * 1024;
 
 /// Longest single header line accepted, in bytes.
-pub(crate) const MAX_HEADER_LINE: usize = 16 * 1024;
+pub(crate) const MAX_HEADER_LINE: usize = 64 * 1024;
 
 /// Most header fields accepted in one response.
 ///
 /// A bound on count as well as on size: ten thousand one-byte headers cost
 /// little on the wire and a great deal in a map.
-pub(crate) const MAX_HEADERS: usize = 128;
+pub(crate) const MAX_HEADERS: usize = 256;
+
+/// Most bytes of all of them together.
+pub(crate) const MAX_HEAD: usize = 256 * 1024;
 
 /// Largest body this parser will accumulate, in bytes.
 ///
 /// Not a protocol limit — a bound on what one response can make us hold. A body
 /// that is saved is not held: `crate::transport` writes it out as it comes.
 pub const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
-
-/// Largest single chunk accepted in a chunked body, in bytes.
-const MAX_CHUNK_BYTES: usize = 8 * 1024 * 1024;
 
 /// What can be wrong with a response.
 ///
@@ -90,9 +97,7 @@ pub enum Http1Error {
 /// The specific framing ambiguity a response contained.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ambiguity {
-    /// Both `Content-Length` and `Transfer-Encoding` were present.
-    LengthAndTransferEncoding,
-    /// More than one `Content-Length` header.
+    /// More than one `Content-Length`, and not the same.
     RepeatedContentLength,
     /// A `Content-Length` that was not purely decimal digits.
     MalformedContentLength,
@@ -166,7 +171,8 @@ pub struct ResponseHead {
     pub framing: Framing,
     /// Whether the server leaves the connection open after this message (RFC 9112
     /// section 9.3): HTTP/1.1 without `Connection: close`. An HTTP/1.0 server that
-    /// offers to keep one is not taken up on it.
+    /// offers to keep one is not taken up on it, and neither is one that says where
+    /// the message ends in a way that somebody else may have read differently.
     pub persistent: bool,
 }
 
@@ -201,6 +207,9 @@ pub fn parse_response_head(bytes: &[u8]) -> Result<(ResponseHead, usize), Http1E
     let current = line.starts_with(b"HTTP/1.1 ");
 
     let mut headers: Vec<Header> = Vec::new();
+    let mut odd = false;
+    // Whether the line before was one that counts for nothing.
+    let mut skipped = false;
     loop {
         let (line, consumed) = read_line(
             bytes.get(offset..).ok_or(Http1Error::Truncated)?,
@@ -219,10 +228,36 @@ pub fn parse_response_head(bytes: &[u8]) -> Result<(ResponseHead, usize), Http1E
                 what: "header count",
             });
         }
-        headers.push(parse_header(line)?);
+        if offset > MAX_HEAD {
+            return Err(Http1Error::TooLarge {
+                what: "header block",
+            });
+        }
+        // One that goes on on the next line, as they once could (RFC 9112, 5.2).
+        if matches!(line.first(), Some(b' ' | b'\t')) {
+            if skipped {
+                continue;
+            }
+            if let Some(last) = headers.last_mut() {
+                if frames(last.name.as_bytes()) {
+                    return Err(Http1Error::BadHeader);
+                }
+                let more = text_of(trim(line).to_vec());
+                last.value = format!("{} {more}", last.value).trim().to_owned();
+            }
+            continue;
+        }
+        let read = parse_header(line)?;
+        skipped = read.is_none();
+        if let Some((header, spaced)) = read {
+            odd |= spaced && frames(header.name.as_bytes());
+            headers.push(header);
+        }
     }
 
     let framing = determine_framing(status, &headers)?;
+    let has = |name: &str| headers.iter().any(|h| h.name == name);
+    odd |= has("transfer-encoding") && (has("content-length") || framing != Framing::Chunked);
     let close = headers
         .iter()
         .filter(|h| h.name == "connection")
@@ -233,7 +268,7 @@ pub fn parse_response_head(bytes: &[u8]) -> Result<(ResponseHead, usize), Http1E
             status,
             headers,
             framing,
-            persistent: current && !close,
+            persistent: current && !close && !odd,
         },
         offset,
     ))
@@ -291,40 +326,48 @@ fn parse_status_line(line: &[u8]) -> Result<u16, Http1Error> {
     Ok(status)
 }
 
-/// `name: value`, with the name lowercased and the value trimmed.
-fn parse_header(line: &[u8]) -> Result<Header, Http1Error> {
-    // Obsolete line folding: a header continued onto the next line by leading
-    // whitespace. RFC 9112 deprecates it, and it is a classic way to disagree
-    // with an upstream parser about where a field ends.
-    if matches!(line.first(), Some(b' ' | b'\t')) {
+/// Whether what is said here is about where a message ends.
+fn frames(name: &[u8]) -> bool {
+    let begins = |with: &[u8]| {
+        let start = name.get(..with.len());
+        start.is_some_and(|s| s.eq_ignore_ascii_case(with))
+    };
+    begins(b"content-length") || begins(b"transfer-encoding")
+}
+
+/// The text of a value. Most is ASCII and what is not should be UTF-8. What is neither is taken
+/// for the letters that such servers mean (ISO 8859-1), and each byte is one of those.
+pub(crate) fn text_of(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes)
+        .unwrap_or_else(|e| e.as_bytes().iter().map(|b| char::from(*b)).collect())
+}
+
+/// `name: value`, with the name lowercased and the value trimmed, and whether there was a space
+/// before the colon. `None` for a line that is no such thing and counts for nothing.
+fn parse_header(line: &[u8]) -> Result<Option<(Header, bool)>, Http1Error> {
+    let bad = |name: &[u8]| {
+        if frames(trim(name)) {
+            Err(Http1Error::BadHeader)
+        } else {
+            Ok(None)
+        }
+    };
+    // What is there of these is never within a line, unless one was to be put into another.
+    if line.iter().any(|b| matches!(b, b'\0' | b'\r')) {
         return Err(Http1Error::BadHeader);
     }
-
-    let colon = line
-        .iter()
-        .position(|byte| *byte == b':')
-        .ok_or(Http1Error::BadHeader)?;
-    let name = line.get(..colon).ok_or(Http1Error::BadHeader)?;
-    let value = line
-        .get(colon.saturating_add(1)..)
-        .ok_or(Http1Error::BadHeader)?;
-
+    let Some(colon) = line.iter().position(|byte| *byte == b':') else {
+        return bad(line);
+    };
+    let (given, value) = line.split_at_checked(colon).unwrap_or_default();
+    let name = trim(given);
     if name.is_empty() || !name.iter().all(|byte| is_token_byte(*byte)) {
-        return Err(Http1Error::BadHeader);
+        return bad(name);
     }
-
-    // A value may not contain a control character. NUL, CR and LF inside a
-    // value are the response-splitting primitive.
-    if value
-        .iter()
-        .any(|byte| *byte < 0x20 && *byte != b'\t' || *byte == 0x7f)
-    {
-        return Err(Http1Error::BadHeader);
-    }
-
-    let name = String::from_utf8(name.to_ascii_lowercase()).map_err(|_| Http1Error::BadHeader)?;
-    let value = String::from_utf8(trim(value).to_vec()).map_err(|_| Http1Error::BadHeader)?;
-    Ok(Header { name, value })
+    let value = text_of(trim(value.get(1..).unwrap_or_default()).to_vec());
+    let spaced = name.len() != given.len();
+    let name = text_of(name.to_ascii_lowercase());
+    Ok(Some((Header { name, value }, spaced)))
 }
 
 /// RFC 9110 token characters. Anything else in a field name is not a name.
@@ -370,67 +413,50 @@ pub(crate) fn determine_framing(status: u16, headers: &[Header]) -> Result<Frami
         return Ok(Framing::Empty);
     }
 
-    let lengths: Vec<&Header> = headers
-        .iter()
-        .filter(|header| header.name == "content-length")
-        .collect();
-    let encodings: Vec<&Header> = headers
-        .iter()
-        .filter(|header| header.name == "transfer-encoding")
-        .collect();
+    let said = |name: &'static str| {
+        let of = headers.iter().filter(move |h| h.name == name);
+        let words = of.flat_map(|h| h.value.split(','));
+        words.map(|w| w.trim_matches([' ', '\t']))
+    };
 
-    if !lengths.is_empty() && !encodings.is_empty() {
-        return Err(Http1Error::AmbiguousFraming(
-            Ambiguity::LengthAndTransferEncoding,
-        ));
+    // `identity` said that there is no coding, when there was such a word (RFC 2616, 3.6).
+    let mut codings = said("transfer-encoding")
+        .filter(|c| !c.is_empty() && !c.eq_ignore_ascii_case("identity"))
+        .peekable();
+    if codings.peek().is_some() {
+        // The final coding must be chunked, or the body has no defined end. It goes before a
+        // length that is said as well (RFC 9112, 6.3).
+        return if codings
+            .last()
+            .is_some_and(|c| c.eq_ignore_ascii_case("chunked"))
+        {
+            Ok(Framing::Chunked)
+        } else {
+            Err(Http1Error::AmbiguousFraming(
+                Ambiguity::TransferEncodingNotChunked,
+            ))
+        };
     }
 
-    if !encodings.is_empty() {
-        // The final coding must be chunked, or the body has no defined end.
-        let last = encodings.last().ok_or(Http1Error::AmbiguousFraming(
-            Ambiguity::TransferEncodingNotChunked,
-        ))?;
-        let final_coding = last
-            .value
-            .rsplit(',')
-            .next()
-            .unwrap_or_default()
-            .trim()
-            .to_ascii_lowercase();
-        if final_coding != "chunked" {
+    let mut length = None;
+    for value in said("content-length") {
+        // Purely digits. `str::parse` accepts a leading `+`, and a value
+        // that differs from what an upstream cache read is the whole bug.
+        if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
             return Err(Http1Error::AmbiguousFraming(
-                Ambiguity::TransferEncodingNotChunked,
+                Ambiguity::MalformedContentLength,
             ));
         }
-        return Ok(Framing::Chunked);
-    }
-
-    match lengths.len() {
-        0 => Ok(Framing::UntilClose),
-        1 => {
-            let value = lengths
-                .first()
-                .ok_or(Http1Error::AmbiguousFraming(
-                    Ambiguity::MalformedContentLength,
-                ))?
-                .value
-                .as_str();
-            // Purely digits. `str::parse` accepts a leading `+`, and a value
-            // that differs from what an upstream cache read is the whole bug.
-            if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
-                return Err(Http1Error::AmbiguousFraming(
-                    Ambiguity::MalformedContentLength,
-                ));
-            }
-            let length: u64 = value.parse().map_err(|_| Http1Error::TooLarge {
-                what: "content-length",
-            })?;
-            Ok(Framing::Length(length))
+        let this: u64 = value.parse().map_err(|_| Http1Error::TooLarge {
+            what: "content-length",
+        })?;
+        if length.replace(this).is_some_and(|before| before != this) {
+            return Err(Http1Error::AmbiguousFraming(
+                Ambiguity::RepeatedContentLength,
+            ));
         }
-        _ => Err(Http1Error::AmbiguousFraming(
-            Ambiguity::RepeatedContentLength,
-        )),
     }
+    Ok(length.map_or(Framing::UntilClose, Framing::Length))
 }
 
 /// Decode a chunked body.
@@ -439,61 +465,11 @@ pub(crate) fn determine_framing(status: u16, headers: &[Header]) -> Result<Frami
 /// trailer section is parsed and discarded: a trailer that redefined framing
 /// would be a way to disagree with an upstream, so nothing in it is honoured.
 pub fn decode_chunked(bytes: &[u8]) -> Result<(Vec<u8>, usize), Http1Error> {
-    let mut body: Vec<u8> = Vec::new();
-    let mut offset = 0usize;
-
-    loop {
-        let remaining = bytes.get(offset..).ok_or(Http1Error::Truncated)?;
-        let (line, consumed) = read_line(remaining, MAX_HEADER_LINE, "chunk size line")?;
-        offset = offset.checked_add(consumed).ok_or(Http1Error::TooLarge {
-            what: "chunked body",
-        })?;
-
-        // A chunk extension is permitted after a semicolon and is ignored, but
-        // the size itself must be clean hexadecimal — no sign, no whitespace,
-        // no `0x`.
-        let size_field = line.split(|byte| *byte == b';').next().unwrap_or_default();
-        let size = parse_chunk_size(size_field)?;
-
-        if size == 0 {
-            // Trailers run to the blank line. Read and discard them.
-            loop {
-                let remaining = bytes.get(offset..).ok_or(Http1Error::Truncated)?;
-                let (trailer, consumed) = read_line(remaining, MAX_HEADER_LINE, "trailer")?;
-                offset = offset.checked_add(consumed).ok_or(Http1Error::TooLarge {
-                    what: "chunked body",
-                })?;
-                if trailer.is_empty() {
-                    return Ok((body, offset));
-                }
-            }
-        }
-
-        if size > MAX_CHUNK_BYTES {
-            return Err(Http1Error::TooLarge { what: "chunk" });
-        }
-        if body.len().saturating_add(size) > MAX_BODY_BYTES {
-            return Err(Http1Error::TooLarge { what: "body" });
-        }
-
-        let chunk = bytes
-            .get(offset..offset.saturating_add(size))
-            .ok_or(Http1Error::Truncated)?;
-        body.extend_from_slice(chunk);
-        offset = offset.checked_add(size).ok_or(Http1Error::TooLarge {
-            what: "chunked body",
-        })?;
-
-        // Each chunk is followed by CRLF, which must be there and must be
-        // empty. A non-empty line here means the declared size was wrong.
-        let remaining = bytes.get(offset..).ok_or(Http1Error::Truncated)?;
-        let (terminator, consumed) = read_line(remaining, 2, "chunk terminator")?;
-        if !terminator.is_empty() {
-            return Err(Http1Error::AmbiguousFraming(Ambiguity::MalformedChunkSize));
-        }
-        offset = offset.checked_add(consumed).ok_or(Http1Error::TooLarge {
-            what: "chunked body",
-        })?;
+    let mut decoder = ChunkedDecoder::new();
+    if decoder.push(bytes)? {
+        Ok(decoder.take())
+    } else {
+        Err(Http1Error::Truncated)
     }
 }
 
@@ -548,28 +524,43 @@ mod tests {
 
     // ---- framing ambiguity is refused, not resolved -----------------------
 
+    /// RFC 9112, 6.3, says which one counts. Whoever goes by the other finds nothing after it.
     #[test]
-    fn content_length_with_transfer_encoding_is_refused() {
-        let error =
-            head("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n")
-                .expect_err("both framings present");
-        assert_eq!(
-            error,
-            Http1Error::AmbiguousFraming(Ambiguity::LengthAndTransferEncoding),
-            "RFC 9112 permits preferring Transfer-Encoding; an upstream that \
-             prefers differently is the other half of a desync"
-        );
+    fn what_others_may_read_differently_is_the_last_on_its_connection() {
+        for said in [
+            "Content-Length: 5\r\nTransfer-Encoding: chunked",
+            "Transfer-Encoding: chunked\r\nContent-Length: nothing",
+            "Transfer-Encoding : chunked",
+        ] {
+            let parsed = head(&format!("HTTP/1.1 200 OK\r\n{said}\r\n\r\n")).expect(said);
+            assert_eq!(parsed.framing, Framing::Chunked, "{said}");
+            assert!(!parsed.persistent, "{said}");
+        }
+        let plain = head("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n");
+        assert!(plain.expect("valid").persistent);
+        let old = "HTTP/1.1 200 OK\r\nTransfer-Encoding: identity\r\nContent-Length : 5\r\n\r\n";
+        let old = head(old).expect("valid");
+        assert_eq!((old.framing, old.persistent), (Framing::Length(5), false));
     }
 
     #[test]
-    fn repeated_content_length_is_refused_even_when_the_values_agree() {
-        let error = head("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 5\r\n\r\n")
-            .expect_err("two content-lengths");
-        assert_eq!(
-            error,
-            Http1Error::AmbiguousFraming(Ambiguity::RepeatedContentLength),
-            "nothing legitimate emits two, so agreement is not evidence of honesty"
-        );
+    fn a_length_that_is_said_twice_has_to_be_the_same() {
+        for said in ["5\r\nContent-Length: 5", "5, 5"] {
+            let raw = format!("HTTP/1.1 200 OK\r\nContent-Length: {said}\r\n\r\n");
+            assert_eq!(head(&raw).expect(said).framing, Framing::Length(5));
+        }
+        for said in [
+            "5\r\nContent-Length: 6",
+            "5, 6",
+            "5,",
+            "5\r\nContent-Length: x",
+        ] {
+            let raw = format!("HTTP/1.1 200 OK\r\nContent-Length: {said}\r\n\r\n");
+            assert!(
+                matches!(head(&raw), Err(Http1Error::AmbiguousFraming(_))),
+                "{said}"
+            );
+        }
     }
 
     /// `str::parse` accepts a leading `+`. An upstream using a stricter parser
@@ -596,6 +587,7 @@ mod tests {
 
     #[test]
     fn transfer_encoding_not_ending_in_chunked_is_refused() {
+        assert!(head("HTTP/1.1 200 OK\r\nTransfer-Encoding: \u{b}chunked\r\n\r\n").is_err());
         let error = head("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked, gzip\r\n\r\n")
             .expect_err("chunked is not final");
         assert_eq!(
@@ -635,40 +627,53 @@ mod tests {
 
     // ---- header and status line hygiene -----------------------------------
 
-    /// Obsolete line folding lets a field continue onto the next line, which
-    /// is a way to disagree with an upstream about where a field ends.
+    /// One wrong line is not a reason to show nothing of a shop.
     #[test]
-    fn folded_headers_are_refused() {
-        let error =
-            head("HTTP/1.1 200 OK\r\nX-A: b\r\n  continued\r\n\r\n").expect_err("folded header");
-        assert_eq!(error, Http1Error::BadHeader);
+    fn a_line_that_is_no_header_counts_for_nothing() {
+        let raw = "HTTP/1.1 200 OK\r\n folded\r\nX A: b\r\n of that\r\n: b\r\nX(A): b\r\n\
+                   No colon\r\nX-B: \u{1}b\r\nX-C : c\r\nX-A: b\r\n\t and more \r\n\r\nrest";
+        let (parsed, len) = parse_response_head(raw.as_bytes()).expect("the rest of it");
+        let all = parsed.headers.iter();
+        let all: Vec<_> = all.map(|h| (h.name.as_str(), h.value.as_str())).collect();
+        assert_eq!(
+            all,
+            [("x-b", "\u{1}b"), ("x-c", "c"), ("x-a", "b and more")]
+        );
+        assert_eq!(raw.get(len..), Some("rest"));
+        assert!(parsed.persistent);
     }
 
-    /// A control character in a value is the response-splitting primitive.
+    /// But for what says where the answer ends.
     #[test]
-    fn control_characters_in_a_header_value_are_refused() {
+    fn a_wrong_line_about_the_length_is_refused() {
+        for said in [
+            "Content-Length: 5\r\n 6",
+            "Transfer-Encoding:\r\n chunked",
+            "Content-Length 5",
+            "Content-Length\u{b}: 5",
+        ] {
+            let raw = format!("HTTP/1.1 200 OK\r\n{said}\r\n\r\n");
+            assert_eq!(head(&raw), Err(Http1Error::BadHeader), "{said:?}");
+        }
+    }
+
+    /// These are how one header is put into another.
+    #[test]
+    fn the_end_of_a_line_within_one_is_refused() {
         for raw in [
             "HTTP/1.1 200 OK\r\nX-A: b\u{0}c\r\n\r\n",
             "HTTP/1.1 200 OK\r\nX-A: b\rc\r\n\r\n",
-            "HTTP/1.1 200 OK\r\nX-A: b\u{7f}c\r\n\r\n",
         ] {
-            assert_eq!(
-                head(raw),
-                Err(Http1Error::BadHeader),
-                "a control character in a value must be refused"
-            );
+            assert_eq!(head(raw), Err(Http1Error::BadHeader));
         }
     }
 
     #[test]
-    fn a_header_name_outside_the_token_set_is_refused() {
-        for raw in [
-            "HTTP/1.1 200 OK\r\nX A: b\r\n\r\n",
-            "HTTP/1.1 200 OK\r\n: b\r\n\r\n",
-            "HTTP/1.1 200 OK\r\nX(A): b\r\n\r\n",
-        ] {
-            assert_eq!(head(raw), Err(Http1Error::BadHeader));
-        }
+    fn a_value_need_not_be_utf8() {
+        let raw = b"HTTP/1.1 200 OK\r\nX-A: caf\xe9\r\nX-B: caf\xc3\xa9\r\n\r\n";
+        let (parsed, _) = parse_response_head(raw).expect("valid");
+        assert_eq!(parsed.header("x-a"), Some("caf\u{e9}"));
+        assert_eq!(parsed.header("x-b"), Some("caf\u{e9}"));
     }
 
     #[test]
@@ -794,6 +799,10 @@ pub struct ChunkedDecoder {
     body: Vec<u8>,
     /// How much of the input has been decoded and will never be re-scanned.
     consumed: usize,
+    /// How much of the chunk that it is in has not come.
+    left: usize,
+    /// The line end after that chunk has not come.
+    ends: bool,
     complete: bool,
 }
 
@@ -827,6 +836,30 @@ impl ChunkedDecoder {
             let rest = input.get(self.consumed..).unwrap_or_default();
             if rest.is_empty() {
                 return Ok(false);
+            }
+
+            if self.left > 0 {
+                let now = rest.get(..self.left).unwrap_or(rest);
+                if self.body.len().saturating_add(now.len()) > MAX_BODY_BYTES {
+                    return Err(Http1Error::TooLarge { what: "body" });
+                }
+                self.body.extend_from_slice(now);
+                self.left = self.left.saturating_sub(now.len());
+                self.consumed = self.consumed.saturating_add(now.len());
+                continue;
+            }
+            if self.ends {
+                // Each chunk is followed by CRLF, which must be there and must be
+                // empty. A non-empty line here means the declared size was wrong.
+                let used = match rest {
+                    [b'\n', ..] => 1,
+                    [b'\r', b'\n', ..] => 2,
+                    [b'\r'] => return Ok(false),
+                    _ => return Err(Http1Error::AmbiguousFraming(Ambiguity::MalformedChunkSize)),
+                };
+                self.ends = false;
+                self.consumed = self.consumed.saturating_add(used);
+                continue;
             }
 
             // A chunk size line that has not fully arrived is not an error —
@@ -864,37 +897,9 @@ impl ChunkedDecoder {
                 }
             }
 
-            if size > MAX_CHUNK_BYTES {
-                return Err(Http1Error::TooLarge { what: "chunk" });
-            }
-            if self.body.len().saturating_add(size) > MAX_BODY_BYTES {
-                return Err(Http1Error::TooLarge { what: "body" });
-            }
-
-            // The chunk, its trailing CRLF, and the size line must all be
-            // present before anything is consumed — otherwise a partially
-            // arrived chunk would be counted twice.
-            let data_at = self.consumed.saturating_add(header_len);
-            let data_end = data_at.checked_add(size).ok_or(Http1Error::TooLarge {
-                what: "chunked body",
-            })?;
-            let Some(chunk) = input.get(data_at..data_end) else {
-                return Ok(false);
-            };
-            let after = input.get(data_end..).unwrap_or_default();
-            let (terminator, term_len) = match read_line(after, 2, "chunk terminator") {
-                Ok(pair) => pair,
-                Err(Http1Error::Truncated) => return Ok(false),
-                Err(error) => return Err(error),
-            };
-            if !terminator.is_empty() {
-                return Err(Http1Error::AmbiguousFraming(Ambiguity::MalformedChunkSize));
-            }
-
-            self.body.extend_from_slice(chunk);
-            self.consumed = data_end.checked_add(term_len).ok_or(Http1Error::TooLarge {
-                what: "chunked body",
-            })?;
+            self.left = size;
+            self.ends = true;
+            self.consumed = self.consumed.saturating_add(header_len);
         }
     }
 
@@ -954,7 +959,7 @@ mod incremental_tests {
     #[test]
     fn the_two_decoders_agree() {
         for message in [
-            &b"5\r\nhello\r\n0\r\n\r\n"[..],
+            &b"5  \r\nhello\n0\r\n\r\n"[..],
             &b"5;ext=1\r\nhello\r\n0\r\n\r\n"[..],
             &b"5\r\nhello\r\n0\r\nX-T: v\r\n\r\n"[..],
             &b"1\r\na\r\n1\r\nb\r\n1\r\nc\r\n0\r\n\r\n"[..],
@@ -978,15 +983,14 @@ mod incremental_tests {
         assert!(decoder.push(b"zz\r\n").is_err());
     }
 
-    /// A declared chunk larger than the limit is refused before the bytes are
-    /// accumulated, not after.
+    /// A declared chunk is not an allocation, and as large as it says: what is saved can be.
     #[test]
-    fn an_enormous_declared_chunk_is_refused_before_accumulating() {
+    fn a_chunk_is_taken_as_it_comes() {
         let mut decoder = ChunkedDecoder::new();
-        let error = decoder.push(b"ffffffff\r\n").expect_err("declared 4 GiB");
-        assert!(
-            matches!(error, Http1Error::TooLarge { .. }),
-            "got {error:?}"
-        );
+        assert_eq!(decoder.push(b"ffffffff\r\nab"), Ok(false));
+        assert_eq!(decoder.take(), (b"ab".to_vec(), 12));
+        assert_eq!(decoder.push(b"cd"), Ok(false));
+        assert_eq!(decoder.take(), (b"cd".to_vec(), 2));
+        assert!(decoder.push(&vec![0; MAX_BODY_BYTES + 1]).is_err());
     }
 }

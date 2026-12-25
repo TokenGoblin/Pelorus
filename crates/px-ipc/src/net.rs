@@ -45,9 +45,12 @@ pub const MAX_ROOTS: usize = 32;
 /// Longest name of a server.
 pub const MAX_NAME_BYTES: usize = 255;
 /// Longest name of a header, and longest value.
-pub const MAX_HEADER_BYTES: usize = 16 << 10;
+pub const MAX_HEADER_BYTES: usize = 64 << 10;
 /// Most headers of one answer.
-pub const MAX_HEADERS: usize = 128;
+pub const MAX_HEADERS: usize = 256;
+/// Most bytes of one answer's head, as it goes between the two. The reader takes a quarter of that
+/// from a server, and a letter can be longer here than there.
+pub const MAX_HEAD_BYTES: usize = 1 << 20;
 /// Longest reason why TLS failed.
 pub const MAX_WHY_BYTES: usize = 512;
 
@@ -232,7 +235,7 @@ impl Message for ToNet {
 
 impl Message for FromNet {
     const TAG: u8 = 0xD2;
-    const MAX_BYTES: usize = 2 * MAX_HEADERS * (MAX_HEADER_BYTES + 8) + 64;
+    const MAX_BYTES: usize = MAX_HEAD_BYTES;
 }
 
 #[cfg(test)]
@@ -266,10 +269,13 @@ mod tests {
         };
         let frame = encode_frame(&roots).expect("encode");
         assert_eq!(decode_frame::<ToNet>(&frame).expect("decode"), roots);
-        let whole = head(MAX_HEADERS, MAX_HEADER_BYTES);
-        let frame = encode_frame(&whole).expect("encode");
-        assert_eq!(decode_frame::<FromNet>(&frame).expect("decode"), whole);
-        assert!(whole.size() > 2 * MAX_HEADERS * MAX_HEADER_BYTES);
+        // As much as a reader takes, each letter as long as can be.
+        for (n, len) in [(4, MAX_HEADER_BYTES), (MAX_HEADERS, 1 << 10)] {
+            let whole = head(n, len);
+            let frame = encode_frame(&whole).expect("encode");
+            assert_eq!(decode_frame::<FromNet>(&frame).expect("decode"), whole);
+            assert!(whole.size() > 512 << 10);
+        }
         let body = FromNet::Body {
             line: LineId(u32::MAX),
             bytes: Raw::new(vec![1; MAX_PIECE_BYTES]).expect("a piece"),
@@ -285,7 +291,7 @@ mod tests {
         let mut frame = encode_frame(&head(MAX_HEADERS, 0)).expect("encode");
         let at = frame
             .windows(2)
-            .position(|w| w == [0x80, 0x01])
+            .position(|w| w == [0x80, 0x02])
             .expect("the count");
         frame[at] = 0x81;
         frame.splice(at + 2..at + 2, [0, 0]);

@@ -33,7 +33,9 @@ fuzz_target!(|data: &[u8]| {
         // A length is what the header says in digits, and nothing a parser that is
         // more or less strict would read otherwise.
         if let px_net::http1::Framing::Length(length) = head.framing {
+            // One that is said several times is the same each time.
             let said = head.header("content-length").unwrap_or_default();
+            let said = said.split(',').next().unwrap_or_default().trim();
             assert!(
                 said.trim_start_matches('0') == length.to_string().trim_start_matches('0'),
                 "read {length} from {said:?}"

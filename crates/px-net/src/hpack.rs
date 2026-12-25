@@ -328,7 +328,7 @@ impl<'a> Bytes<'a> {
             unpack(now, most)?
         };
         // A value in another writing than ours is kept as well as can be, as elsewhere here.
-        String::from_utf8(bytes).map_err(|_| Bad::Malformed)
+        Ok(crate::http1::text_of(bytes))
     }
 }
 
@@ -598,11 +598,12 @@ mod tests {
             "202020",             // three of them
             "0001618100",         // letters that end in noughts
             "00016185ffffffffff", // and in too many ones
-            "000161 01ff",        // no writing that we know
         ] {
             assert_eq!(bad(block), Err(Bad::Malformed), "{block}");
         }
         assert_eq!(bad("ffffffffffffffffff"), Err(Bad::TooLarge));
+        // No writing that we know is taken for the one that it was before there was one for all.
+        assert_eq!(bad("00016101ff"), Ok(vec![("a".into(), "\u{ff}".into())]));
         // A few bytes that would unpack to very many.
         let mut bomb = Encoder::default().write([("x", "y".repeat(3000).as_str())].into_iter());
         bomb.extend([0xbe; 100]);
