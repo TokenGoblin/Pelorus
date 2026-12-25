@@ -118,7 +118,7 @@ impl NetProcess {
         let mut said = Channel::new(BufReader::new(from), std::io::sink());
         let up = said.recv::<FromNet>();
         // The kernel is asked, not the process, before anything goes in.
-        let confined = !cfg!(target_os = "linux") || child.verify_stage_two().is_ok();
+        let confined = child.verify_stage_two().is_ok();
         let why = match up {
             Ok(FromNet::Up) if confined => None,
             Ok(FromNet::Up) => Some(Lost::Unconfined),

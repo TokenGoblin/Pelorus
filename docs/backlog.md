@@ -1297,17 +1297,13 @@ built"). Left:
     aborts itself and cannot be denied by number. The user-namespace rung (separate PID
     namespace) would close it and is not applied. The suite prints `KNOWN GAP` there.
 - **Not done:**
-  - **Windows.** Creation-time profile written, unrun (ADR 048: job limits, low integrity,
-    mitigation policies; no AppContainer, so file reads and network are NOT blocked). There is
-    no stage two and no escape suite on Windows; the
-    Phase 17 gate ("fails every attempt on both OSes") is NOT met. `enter_content_profile`
-    refuses there, so the content binary does not call it on Windows.
+  - **Windows** has a second stage since ADR 122 (2026-12-25): the process opens no file, no
+    pipe and no registry key and reaches no network, and a suite of its own tries
+    (`sandbox_escape_windows`). What the process may ask of Windows with what it holds is
+    not narrowed any further than the switched-off window system does.
   - **An allow list.** The gate wants one; the profile is still two deny lists
     (`docs/research/phase-17-syscall-audit.md` says how far it is and what the measured set
     suggests).
-  - **The broker does not yet call `verify_stage_two` on spawn** (`ContentProcess` now
-    exposes it); wiring waits for the broker to drive `RunScript`. Until it does, nothing
-    refuses a content process whose stage two failed except that the process exits.
   - **Landlock is best effort for the content process** (no Landlock on the kernel: stage two
     is seccomp alone, still verified by the filter count). The ladder floor is unchanged.
   - The user-namespace rung (mount/PID/network isolation) and cgroup membership are still
@@ -1821,8 +1817,6 @@ Ctrl+Shift+O, Ctrl+H; ADR 056). Not done:
 - **Pixels go through the pipe.** A page that changes everywhere sends about 2.5 MB for
   each frame of a 1000 by 640 window, copied four times. Measure on a real display before
   choosing shared memory.
-- **Windows has no second stage** (ADR 048), so the check before the first page is Linux
-  only.
 - **The seccomp list was written for script.** Drawing pages passes under it as it is; it
   has not been made narrower for what pages do not need.
 - **A page that is slow holds its own frame.** Scrolling is drawn by the process, so a

@@ -53,10 +53,10 @@ certainly be one of them.
 
 ## Not built
 
-- AppContainer / restricted SIDs (file read, network), decision 1 in ADR 048.
-- Windows stage two (`enter_content_profile` still refuses) and the Windows
-  escape suite (`sandbox_escape_*`, probe bodies) and runaway-tab test
-  (`sandbox_memory_*`): Linux-only today.
+- A profile for the AppContainer. Reading and the network are taken away by a token with a
+  restricting SID in a container without one, and a second stage, since ADR 122 (2026-12-25),
+  which run in CI with an escape suite.
+- The runaway-tab test (`sandbox_memory_*`) is Linux-only.
 - Prohibit-dynamic-code and control-flow-guard mitigations.
 - GPU profile (`verify_gpu_profile` still refuses on Windows).
 

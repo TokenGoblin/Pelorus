@@ -170,7 +170,9 @@ write to the store.
 there and back, that a computer that knows no better changes nothing and is asked once), by
 the tests in `tls.rs` that a wrong name and an unknown authority are refused, and on Windows by
 the workflow `window`, which takes a root out of the store of the machine and sees it come
-back.
+back. The machines it runs on forbid Windows to ask for roots, by the policy
+`DisableRootAutoUpdate`. With that in place nothing came back, as said above, so the workflow
+takes it off first.
 
 ## Not decided here
 

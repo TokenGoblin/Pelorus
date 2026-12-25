@@ -135,7 +135,7 @@ impl Guests {
         let mut said = Channel::new(BufReader::new(from), std::io::sink());
         let up = said.recv::<FromMcp>();
         // The kernel is asked, not the process, before anything goes in.
-        let confined = !cfg!(target_os = "linux") || child.verify_stage_two().is_ok();
+        let confined = child.verify_stage_two().is_ok();
         let why = match up {
             Ok(FromMcp::Up) if confined => None,
             Ok(FromMcp::Up) => Some(Lost::Unconfined),

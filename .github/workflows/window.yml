@@ -27,14 +27,16 @@ jobs:
         shell: bash
         run: cargo test --locked --release -p px-shell --features testing --test window -- --nocapture
       # Windows gets the roots it trusts one at a time, when they are needed. One is taken out
-      # to see that the browser has it get that (ADR 030).
+      # to see that the browser has it get that (ADR 030). These machines are set up never to
+      # ask for one, which the computer of a reader is not, so that is taken off first.
       - name: Ask Windows for a root
         shell: pwsh
         run: |
           $root = 'CABD2A79A1076A31F21D253635CB039D4329A5E8'
-          Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\AuthRoot |
-            Where-Object Thumbprint -eq $root | Remove-Item
+          reg delete HKLM\SOFTWARE\Policies\Microsoft\SystemCertificates\AuthRoot /v DisableRootAutoUpdate /f
+          foreach ($store in 'Root', 'AuthRoot') { certutil -delstore $store $root }
           cargo test --locked -p px-sandbox --test roots_windows -- --include-ignored --nocapture --test-threads=1
+          exit $LASTEXITCODE
       - name: Keep what was on the screen
         if: always()
         uses: actions/upload-artifact@v4

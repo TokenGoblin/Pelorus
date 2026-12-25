@@ -30,9 +30,7 @@ const MAX_REQUEST: usize = 64 << 20;
 fn main() -> ExitCode {
     // Before the channel is read and before there is a thread, this takes away its own
     // ability to open, connect, execute or enumerate. The window does not trust that it
-    // happened: it asks the kernel. Windows has no second stage yet (ADR 048), and there
-    // the process keeps the profile it was made with.
-    #[cfg(target_os = "linux")]
+    // happened: it asks the kernel.
     if let Err(error) = px_sandbox::enter_content_profile() {
         eprintln!("px-net: {error}");
         return ExitCode::FAILURE;

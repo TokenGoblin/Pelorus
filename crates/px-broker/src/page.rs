@@ -10,8 +10,7 @@
 //! exchange every content process opens with, answered from the capability table. Then
 //! the *kernel* is asked whether the process has shut itself in
 //! ([`px_sandbox::SandboxedChild::verify_stage_two`]), and only when it says so does
-//! anything of a page go down the pipe. On Windows there is no second stage yet, and the
-//! process has the profile it was created with (ADR 048).
+//! anything of a page go down the pipe.
 //!
 //! # What it can do to the broker
 //!
@@ -334,7 +333,7 @@ impl Life {
                 return Lost::Protocol;
             }
         }
-        if cfg!(target_os = "linux") && !self.is_confined() {
+        if !self.is_confined() {
             return Lost::Unconfined;
         }
         let generics = px_ipc::gpu::Bounded::truncated(self.faces.generics());

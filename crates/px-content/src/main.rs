@@ -39,10 +39,6 @@ fn main() -> ExitCode {
     // asks the kernel (`SandboxedChild::verify_stage_two`). If it cannot be
     // applied the process exits rather than serve, and does so before it has
     // read a byte a page could have influenced.
-    //
-    // Linux only: the Windows content process keeps its creation-time profile
-    // and has no stage two yet (`enter_content_profile` refuses there).
-    #[cfg(target_os = "linux")]
     if let Err(error) = px_sandbox::enter_content_profile() {
         eprintln!("px-content: {error}");
         return ExitCode::FAILURE;

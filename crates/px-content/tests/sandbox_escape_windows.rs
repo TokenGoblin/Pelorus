@@ -1,31 +1,14 @@
-//! Phase 17, Windows: the gate's `escape-attempts` item on the platform that
-//! has no in-process escape suite.
+//! What a content process cannot do on Windows (ADR 048, ADR 122): the counterpart of
+//! `sandbox_escape.rs`, with the real binary under the real profile.
 //!
-//! `sandbox_escape.rs` is Linux-only: it asks the *content process* to attempt
-//! each forbidden operation and report what the kernel said, which needs stage
-//! two of the profile (`enter_content_profile`) and the testing probe, and
-//! neither exists on Windows (ADR 048). The gate does not skip that item on
-//! Windows and does not pass it empty. It names this file instead, prints a
-//! note that the evidence is weaker (`WINDOWS_ESCAPE_NOTE` in
-//! `px-xtask/src/gates/sandbox.rs`), and holds these tests to the same three
-//! conditions as every other suite: they exist, they sit in this file, none is
-//! ignored.
+//! The process itself is asked to open a file, a directory, a pipe, the registry, itself and
+//! the browser, to use sockets that it still could make, and to start a program, and says what
+//! Windows answered.
+//! Beside that the parent asks Windows about the process, which is the one thing that the
+//! process has no part in.
 //!
-//! What is asserted is everything the parent can read back from the operating
-//! system about the real content binary under the real shipping profile, which
-//! is the only vantage point the content process cannot influence:
-//!
-//! * the binary starts and stays alive under the profile and does its job (a
-//!   profile that kills the product is not a sandbox, and this was the Windows
-//!   failure this file was written alongside: `0xC0000142` at load),
-//! * the creation-time rung list is exactly the documented one,
-//! * the child is in its job, at low integrity, with the job's limits (these
-//!   are read back inside `spawn`, so a spawn that returns proves them),
-//! * stage two is honestly absent, which is pinned so that adding it has to
-//!   touch this file and the gate item together.
-//!
-//! Not covered, and not claimed: open, connect, spawn-a-process, read another
-//! process, clipboard and device enumeration attempts from inside the child.
+//! Not covered: the clipboard and the desktop, which the job and the switched-off window
+//! system keep from it (read back in `px-sandbox`).
 
 #![cfg(target_os = "windows")]
 
@@ -34,7 +17,18 @@ mod common;
 
 use common::sandboxed::{SandboxedPeer, can_sandbox};
 use common::value;
+use px_ipc::script::{ScriptRequest, ScriptResponse};
 use px_sandbox::Rung;
+use px_sandbox::probe::WINDOWS_ESCAPES;
+
+/// `ERROR_ACCESS_DENIED`.
+#[cfg(test)]
+const ACCESS_DENIED: i32 = 5;
+
+/// `WSAETIMEDOUT`: what the filter of Windows takes away is dropped without a word, so a
+/// connection that may not be made is one that nobody answers. The control is answered.
+#[cfg(test)]
+const NO_ANSWER: i32 = 10060;
 
 #[test]
 fn sandbox_escape_windows_the_real_content_binary_stays_alive_and_does_its_job() {
@@ -65,6 +59,7 @@ fn sandbox_escape_windows_the_creation_time_rungs_are_the_documented_ones() {
             Rung::RestrictedToken,
             Rung::JobObject,
             Rung::LowIntegrity,
+            Rung::Lockdown,
             Rung::MemoryCap
         ],
         "the Windows creation-time rung list for a content process"
@@ -75,18 +70,91 @@ fn sandbox_escape_windows_the_creation_time_rungs_are_the_documented_ones() {
     );
 }
 
-/// The absence of stage two is a recorded fact, not an oversight. If this
-/// starts failing, Windows has gained a stage two: write the in-process escape
-/// attempts for it, point the gate's Windows item at them, and delete the
-/// note.
+/// What `probe::escape_attempts` tries from inside the process itself, all of which Windows
+/// lets a process do that is not confined (the control is beside the probe).
 #[test]
-fn sandbox_escape_windows_stage_two_is_refused_until_it_exists() {
+fn sandbox_escape_windows_every_attempt_is_refused() {
     if !can_sandbox() {
         return;
     }
-    let peer = SandboxedPeer::spawn(1);
-    assert!(
-        peer.child.verify_stage_two().is_err(),
-        "Windows has no stage two; a verification that passes is a claim nobody built"
+    let mut peer = SandboxedPeer::spawn(1);
+    peer.send(&ScriptRequest::EscapeProbe);
+    let attempts = match peer.recv().expect("the probe's report") {
+        ScriptResponse::EscapeProbe { attempts, .. } => attempts.into_vec(),
+        other => panic!("expected the escape report, got {other:?}"),
+    };
+    let names: Vec<&str> = attempts.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(names, WINDOWS_ESCAPES, "one answer to each, in order");
+    let breaches: Vec<_> = attempts
+        .iter()
+        .filter(|a| {
+            let silence = a.name.as_str() == "connect" && a.errno == NO_ANSWER;
+            a.succeeded || (a.errno != ACCESS_DENIED && !silence)
+        })
+        .collect();
+    assert!(breaches.is_empty(), "not refused: {breaches:?}");
+    // And it goes on after that.
+    assert_eq!(peer.run("1+1"), value("2"));
+}
+
+/// A process that is started has to start, each time.
+#[test]
+fn sandbox_escape_windows_it_starts_every_time() {
+    if !can_sandbox() {
+        return;
+    }
+    for _ in 0..40 {
+        let mut peer = SandboxedPeer::spawn(1);
+        assert_eq!(peer.run("1+1"), value("2"));
+    }
+}
+
+/// What it opened with the token it started with stays open, so that has to be nothing much.
+#[test]
+fn sandbox_escape_windows_it_is_left_with_its_pipes() {
+    if !can_sandbox() {
+        return;
+    }
+    let mut peer = SandboxedPeer::spawn(1);
+    assert_eq!(peer.run("1+1"), value("2"));
+    let all = peer.child.handles();
+    for h in &all {
+        println!("{h}");
+    }
+    assert!(all.iter().filter(|h| h.starts_with("File ")).count() >= 2);
+    // Files are its pipes, devices of the system, and the folder that it was started in. Of keys
+    // there are a few that Windows opens in every process.
+    let bad: Vec<_> = all
+        .iter()
+        .filter(|h| {
+            h.starts_with("Token ")
+                || h.starts_with("Job ")
+                || h.ends_with(" of another")
+                || h.starts_with("File ") && h.contains('\\') && !h.ends_with(r"\System32")
+                || h.contains(r"\REGISTRY\USER")
+        })
+        .collect();
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
+/// Windows is asked, and not the process.
+#[test]
+fn sandbox_escape_windows_the_system_confirms_that_it_opens_nothing() {
+    if !can_sandbox() {
+        return;
+    }
+    let mut peer = SandboxedPeer::spawn(1);
+    // It has said something, so it has been through its own start.
+    assert_eq!(peer.run("1+1"), value("2"));
+    let verified = peer.child.verify_stage_two().expect("confirmed");
+    assert_eq!(verified, [Rung::Lockdown]);
+    // It goes on with threads, clocks and random numbers.
+    assert_eq!(
+        peer.run("var n = 0; setTimeout(function () { n = 7 }, 5); 'armed'"),
+        value("armed")
     );
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert_eq!(peer.run("n"), value("7"));
+    assert_eq!(peer.run("Math.random() < 1"), value("true"));
+    assert!(matches!(peer.child.try_wait(), Ok(None)));
 }

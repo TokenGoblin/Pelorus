@@ -47,25 +47,25 @@
 //!
 //! # What this is not
 //!
-//! Not an AppContainer and not a restricted-SID set. A low-integrity process
-//! can still *read* what the user's DACLs allow, so file read isolation on
-//! Windows is not claimed. ADR 048 records why and what choosing AppContainer
-//! would cost. Nothing here has been run on Windows by the author; see
-//! `docs/research/phase-17-windows-unverified.md`.
+//! Not what keeps a process from reading and from the network. That is the token that it is made
+//! with and takes to itself, in an AppContainer that nothing has to be installed for: see
+//! [`lockdown`] (ADR 122).
 
 use std::ffi::{OsStr, c_void};
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE, HANDLE_FLAG_INHERIT,
-    SetHandleInformation, WAIT_OBJECT_0,
+    CloseHandle, DuplicateHandle, HANDLE, HANDLE_FLAG_INHERIT, SetHandleInformation, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Security::{
     CreateRestrictedToken, DISABLE_MAX_PRIVILEGE, GetSidSubAuthority, GetSidSubAuthorityCount,
     GetTokenInformation, SECURITY_ATTRIBUTES, SID, SID_AND_ATTRIBUTES, SID_IDENTIFIER_AUTHORITY,
     SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE,
     TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenIntegrityLevel,
+};
+use windows_sys::Win32::Storage::FileSystem::{
+    FILE_APPEND_DATA, FILE_TYPE_DISK, FILE_TYPE_PIPE, FILE_WRITE_DATA, GetFileType, SYNCHRONIZE,
 };
 use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE};
 use windows_sys::Win32::System::JobObjects::{
@@ -80,8 +80,9 @@ use windows_sys::Win32::System::JobObjects::{
     SetInformationJobObject, TerminateJobObject,
 };
 use windows_sys::Win32::System::Pipes::CreatePipe;
+use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows_sys::Win32::System::Threading::{
-    CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, DETACHED_PROCESS,
+    CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, DETACHED_PROCESS,
     DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
     GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList, OpenProcessToken,
     PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
@@ -91,6 +92,8 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use crate::{Capabilities, MemoryLimit, Policy, PolicyError, Restriction, Rung};
+
+pub(crate) mod lockdown;
 
 /// `GetExitCodeProcess` reports this while the process is still running.
 const STILL_RUNNING: u32 = 259;
@@ -141,7 +144,8 @@ const MITIGATIONS: u64 = 0x1 // DEP_ENABLE
     | 1 << 32 // EXTENSION_POINT_DISABLE_ALWAYS_ON
     | 1 << 48 // FONT_DISABLE_ALWAYS_ON
     | 1 << 52 // IMAGE_LOAD_NO_REMOTE_ALWAYS_ON
-    | 1 << 56; // IMAGE_LOAD_NO_LOW_LABEL_ALWAYS_ON
+    | 1 << 56 // IMAGE_LOAD_NO_LOW_LABEL_ALWAYS_ON
+    | 1 << 60; // IMAGE_LOAD_PREFER_SYSTEM32_ALWAYS_ON
 
 /// `PROCESS_CREATION_CHILD_PROCESS_RESTRICTED`: the process may not create
 /// child processes. Belt and braces with the job's active-process limit.
@@ -239,6 +243,11 @@ pub(crate) fn detect(caps: &mut Capabilities) {
             caps.deny(Rung::JobObject, Restriction::NotSupported);
             caps.deny(Rung::MemoryCap, Restriction::NotSupported);
         }
+    }
+
+    match open_own_token().map(|token| lockdown::tokens(&token)) {
+        Some(Ok(_)) => caps.offer(Rung::Lockdown),
+        _ => caps.deny(Rung::Lockdown, Restriction::Inconclusive),
     }
 
     match open_own_token().and_then(|token| restrict(&token).ok()) {
@@ -384,19 +393,24 @@ fn verify_limits(job: &OwnedHandle, memory: MemoryLimit) -> Result<(), PolicyErr
 }
 
 /// Lower a token's integrity level to Low.
-///
-/// The label SID is built by hand (S-1-16-4096: revision 1, one sub-authority,
-/// identifier authority 16, RID 0x1000) rather than allocated by an API, so
-/// there is nothing to free. Lowering needs only `TOKEN_ADJUST_DEFAULT`;
-/// raising would need a privilege the token no longer has.
 fn lower_integrity(token: &OwnedHandle) -> Result<(), PolicyError> {
+    lower_integrity_to(token, LOW_INTEGRITY_RID)
+}
+
+/// Lower a token's integrity level.
+///
+/// The label SID is built by hand (S-1-16-4096 for Low: revision 1, one
+/// sub-authority, identifier authority 16, RID 0x1000) rather than allocated by
+/// an API, so there is nothing to free. Lowering needs only `TOKEN_ADJUST_DEFAULT`;
+/// raising would need a privilege the token no longer has.
+fn lower_integrity_to(token: &OwnedHandle, rid: u32) -> Result<(), PolicyError> {
     let mut sid = SID {
         Revision: 1,
         SubAuthorityCount: 1,
         IdentifierAuthority: SID_IDENTIFIER_AUTHORITY {
             Value: [0, 0, 0, 0, 0, 16],
         },
-        SubAuthority: [LOW_INTEGRITY_RID],
+        SubAuthority: [rid],
     };
     let label = TOKEN_MANDATORY_LABEL {
         Label: SID_AND_ATTRIBUTES {
@@ -629,18 +643,30 @@ fn make_uninheritable(handle: &OwnedHandle) -> Result<(), PolicyError> {
     Ok(())
 }
 
-/// An inheritable duplicate of this process's stderr.
+/// An inheritable duplicate of this process's stderr, to write to and no more.
 ///
 /// stderr is inherited on purpose: a content process's diagnostics should
-/// reach the terminal without the broker relaying them. It has to be
+/// reach a log without the broker relaying them. It has to be
 /// duplicated as inheritable because the handle list is exhaustive — a handle
 /// not named in it is not inherited, whatever its own flags say.
+///
+/// Only a pipe or a file, for a console could be read and be sent commands of its own. And a
+/// "handle" that says there is none is the number that also means this process itself: a
+/// duplicate of that would be the whole browser.
 fn inheritable_stderr() -> Option<OwnedHandle> {
     // SAFETY: GetStdHandle takes a documented constant and returns a handle
     // this process already owns. It is not ours to close, which is why it is
     // duplicated rather than wrapped in an OwnedHandle.
     let stderr = unsafe { GetStdHandle(STD_ERROR_HANDLE) };
-    if stderr.is_null() {
+    if stderr.is_null() || stderr.addr().cast_signed() < 0 {
+        return None;
+    }
+    // SAFETY: `stderr` is a handle and none of the numbers that stand for one. If it is not one
+    // of a file the answer is that it is of no known type.
+    if !matches!(
+        unsafe { GetFileType(stderr) },
+        FILE_TYPE_PIPE | FILE_TYPE_DISK
+    ) {
         return None;
     }
 
@@ -648,17 +674,17 @@ fn inheritable_stderr() -> Option<OwnedHandle> {
     // SAFETY: source and target process are both the current process, whose
     // pseudo-handle is always valid. `stderr` is a live handle this process
     // owns. `duplicate` is live and aligned and written only on success.
-    // DUPLICATE_SAME_ACCESS with inherit = TRUE is the documented way to get
-    // an inheritable copy carrying the original's access rights.
+    // With inherit = TRUE the copy is inheritable, and it has the access named here and none
+    // of the original's besides.
     let ok = unsafe {
         DuplicateHandle(
             GetCurrentProcess(),
             stderr,
             GetCurrentProcess(),
             &mut duplicate,
-            0,
+            FILE_WRITE_DATA | FILE_APPEND_DATA | SYNCHRONIZE,
             1,
-            DUPLICATE_SAME_ACCESS,
+            0,
         )
     };
     if ok == 0 {
@@ -777,6 +803,8 @@ impl Drop for AttributeList {
 /// A content process created under a policy.
 pub(crate) struct Child {
     process: OwnedHandle,
+    /// The one that it began with, to ask what it still has.
+    thread: Option<OwnedHandle>,
     /// Held so the job outlives the process it confines. The job carries
     /// kill-on-close, so dropping the last handle to it ends the process
     /// tree: the broker cannot leak a running content process by forgetting it.
@@ -806,8 +834,7 @@ pub(crate) fn spawn(executable: &Path, policy: &Policy) -> Result<Spawned, Polic
             "this process's token could not be opened",
         )
     })?;
-    let restricted = restrict(&token)?;
-    lower_integrity(&restricted)?;
+    let tokens = lockdown::tokens(&token)?;
     let job = create_job().ok_or_else(|| {
         failed(
             Rung::JobObject,
@@ -886,29 +913,37 @@ pub(crate) fn spawn(executable: &Path, policy: &Policy) -> Result<Spawned, Polic
     // developer or CI machine routinely carries tokens.
     let environment: [u16; 2] = [0, 0];
 
+    // Where it is does not matter to it, and it keeps the folder open that it starts in: one
+    // of Windows, and not the one that the browser was started in.
+    let folder = system_folder()
+        .ok_or_else(|| failed(Rung::RestrictedToken, "Windows does not say where it is"))?;
+
     // SAFETY: as for STARTUPINFOEXW — four integers and handles, all written
     // by the call on success.
     let mut information: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
 
-    // SAFETY: `restricted` is a live primary token derived from this process's
+    // SAFETY: `tokens.process` is a live primary token derived from this process's
     // own. `command_line` is a NUL-terminated mutable UTF-16 buffer outliving
     // the call. `startup` is a correctly sized STARTUPINFOEXW whose attribute
     // list, handle array, job array and stdio handles are all locals of this
     // function and so outlive the call. `environment` is the double-NUL block
-    // CREATE_UNICODE_ENVIRONMENT expects. bInheritHandles is TRUE, which the
+    // CREATE_UNICODE_ENVIRONMENT expects, and `folder` ends with a NUL. bInheritHandles is TRUE, which the
     // handle list requires to mean anything, and that list restricts
     // inheritance to `inherited`. `information` is live and written on success.
     let ok = unsafe {
         CreateProcessAsUserW(
-            restricted.raw(),
+            tokens.process.raw(),
             std::ptr::null(),
             command_line.as_mut_ptr(),
             std::ptr::null(),
             std::ptr::null(),
             1,
-            EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | NO_CONSOLE,
+            EXTENDED_STARTUPINFO_PRESENT
+                | CREATE_UNICODE_ENVIRONMENT
+                | CREATE_SUSPENDED
+                | NO_CONSOLE,
             environment.as_ptr().cast::<c_void>(),
-            std::ptr::null(),
+            folder.as_ptr(),
             std::ptr::addr_of!(startup).cast::<STARTUPINFOW>(),
             &mut information,
         )
@@ -926,12 +961,12 @@ pub(crate) fn spawn(executable: &Path, policy: &Policy) -> Result<Spawned, Polic
             "process creation reported success but returned no handle",
         )
     })?;
-    // The initial thread handle is not needed; closing it leaves the process
-    // running.
-    let _thread = OwnedHandle::from_nullable(information.hThread);
+    // It waits until it is told to start.
+    let thread = OwnedHandle::from_nullable(information.hThread);
 
     let mut child = Child {
         process,
+        thread,
         job,
         pid: information.dwProcessId,
         exited: None,
@@ -941,7 +976,14 @@ pub(crate) fn spawn(executable: &Path, policy: &Policy) -> Result<Spawned, Polic
     // wrong the child is ended before it can be used (invariant 8); dropping it
     // would also end it, via kill-on-close, but a kill that is explicit cannot
     // be lost by a later edit to Drop.
-    if let Err(error) = child.verify(policy) {
+    let verified = child.verify(policy).and_then(|()| match &child.thread {
+        Some(thread) => {
+            lockdown::load_alone(&child.process)?;
+            lockdown::begin(thread, &tokens)
+        }
+        None => Err(failed(Rung::Lockdown, "the process has no thread")),
+    });
+    if let Err(error) = verified {
         let _ = child.kill();
         return Err(error);
     }
@@ -951,7 +993,8 @@ pub(crate) fn spawn(executable: &Path, policy: &Policy) -> Result<Spawned, Polic
         stdin: stdin.write,
         stdout: stdout.read,
         // Everything here was set at creation and confirmed by a readback from
-        // the OS: the token is the one the process was made with (its
+        // the OS (that the first thread has taken off what it started with is asked later, by
+        // `verify_lockdown`): the token is the one the process was made with (its
         // integrity level read from the child's own token), and the job's
         // limits were read back from the job. Mitigation policies are not
         // listed: they cannot be read back from outside the process.
@@ -959,6 +1002,7 @@ pub(crate) fn spawn(executable: &Path, policy: &Policy) -> Result<Spawned, Polic
             Rung::RestrictedToken,
             Rung::JobObject,
             Rung::LowIntegrity,
+            Rung::Lockdown,
             Rung::MemoryCap,
         ],
     })
@@ -986,11 +1030,31 @@ impl Child {
                 "the child's token is not at low integrity",
             ));
         }
-        Ok(())
+        lockdown::verify_made(&open_process_token(&self.process, Rung::Lockdown)?)
+    }
+
+    /// Confirm, from the OS's own account, that this process can open nothing any more.
+    pub(crate) fn verify_lockdown(&self) -> Result<Vec<Rung>, PolicyError> {
+        let thread = self.thread.as_ref();
+        let thread = thread.ok_or_else(|| failed(Rung::Lockdown, "the process has no thread"))?;
+        lockdown::verify_thread(thread)?;
+        lockdown::verify_made(&open_process_token(&self.process, Rung::Lockdown)?)?;
+        if integrity_rid(&self.process)? != lockdown::UNTRUSTED_RID {
+            return Err(failed(
+                Rung::Lockdown,
+                "the process is not at the lowest integrity",
+            ));
+        }
+        Ok(vec![Rung::Lockdown])
     }
 
     pub(crate) fn id(&self) -> u32 {
         self.pid
+    }
+
+    #[cfg(feature = "testing")]
+    pub(crate) fn handles(&self) -> Vec<String> {
+        crate::probe::handles_of(self.process.raw())
     }
 
     pub(crate) fn try_wait(&mut self) -> std::io::Result<Option<i32>> {
@@ -1049,6 +1113,15 @@ impl Child {
     }
 }
 
+/// `C:\Windows\System32`, or wherever that is, with a NUL.
+fn system_folder() -> Option<Vec<u16>> {
+    let mut path = vec![0u16; 300];
+    // SAFETY: `path` has the length that is said.
+    let len = unsafe { GetSystemDirectoryW(path.as_mut_ptr(), 300) };
+    // One that does not fit says how long it would be.
+    (1..300).contains(&len).then_some(path)
+}
+
 /// Turn a pipe end into a `File`, which owns and closes it.
 ///
 /// `File` is the transport `px-broker` sees, so nothing outside this crate
@@ -1064,6 +1137,7 @@ pub(crate) fn into_file(handle: OwnedHandle) -> std::fs::File {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows_sys::Win32::Foundation::DUPLICATE_SAME_ACCESS;
 
     fn spawn_cmd() -> Result<Spawned, PolicyError> {
         spawn(
@@ -1376,10 +1450,11 @@ mod tests {
             ("fonts", 48),
             ("remote images", 52),
             ("low-label images", 56),
+            ("images of Windows first", 60),
         ] {
             assert_ne!(MITIGATIONS & (1u64 << bit), 0, "{name} (bit {bit})");
         }
-        assert_eq!(MITIGATIONS.count_ones(), 12);
+        assert_eq!(MITIGATIONS.count_ones(), 13);
     }
 
     /// The profile must not kill the program it confines. Every other test in

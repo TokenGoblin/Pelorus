@@ -128,6 +128,15 @@ impl Reaper {
         }
     }
 
+    /// Whether the system says that the process has shut itself in.
+    fn is_confined(&self) -> bool {
+        match self {
+            Self::Child(child) => child.verify_stage_two().is_ok(),
+            #[cfg(test)]
+            Self::None => true,
+        }
+    }
+
     fn id(&self) -> Option<u32> {
         match self {
             Self::Child(child) => Some(child.id()),
@@ -270,6 +279,10 @@ impl ScriptSession {
             let frame =
                 px_ipc::encode_frame(&decision.response).map_err(|_| DeathCause::Protocol)?;
             self.send_frame(frame)?;
+        }
+        // It has said something, so it has been through its own start.
+        if !self.reaper.is_confined() {
+            return Err(DeathCause::Protocol);
         }
         let init = ScriptRequest::Init { seed: fresh_seed() };
         let frame = px_ipc::encode_frame(&init).map_err(|_| DeathCause::Protocol)?;

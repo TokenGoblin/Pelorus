@@ -71,6 +71,9 @@ pub fn host_triple(rustc_vv: &str) -> Option<&str> {
 /// that timestamp with a hash of the content, which is what makes a Windows
 /// build reproducible at all. There is no equivalent to disable on ELF: the GNU
 /// and LLVM linkers are already deterministic.
+///
+/// These flags take the place of those in `.cargo/config.toml`, so what is said there of
+/// Windows, that a program brings the C runtime along, is said here again.
 pub fn remap_flags(dest: &Path, cargo_home: &Path, home: &Path, host: &str) -> String {
     let mut f = format!(
         "--remap-path-prefix={}=/home --remap-path-prefix={}=/cargo --remap-path-prefix={}=/src",
@@ -79,7 +82,7 @@ pub fn remap_flags(dest: &Path, cargo_home: &Path, home: &Path, host: &str) -> S
         dest.display()
     );
     if host.ends_with("windows-msvc") {
-        f.push_str(" -C link-arg=/Brepro");
+        f.push_str(" -C link-arg=/Brepro -C target-feature=+crt-static");
     }
     f
 }
@@ -451,7 +454,7 @@ mod tests {
             Path::new("h"),
             "x86_64-pc-windows-msvc",
         );
-        assert!(msvc.ends_with(" -C link-arg=/Brepro"));
+        assert!(msvc.ends_with(" -C link-arg=/Brepro -C target-feature=+crt-static"));
         let gnu = remap_flags(
             Path::new("d"),
             Path::new("c"),

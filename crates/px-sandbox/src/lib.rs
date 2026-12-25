@@ -73,6 +73,11 @@ pub enum Rung {
     /// the Windows [`FLOOR`]; reported in [`SandboxedChild::applied`] only after
     /// the parent read the level back from the child's own token.
     LowIntegrity,
+    /// Windows: the token of the process opens nothing, and its first thread has taken off the
+    /// one that it started with (ADR 122). In the Windows [`FLOOR`]; it is there from the
+    /// creation on, and holds once the process has called [`enter_content_profile`], which
+    /// [`SandboxedChild::verify_stage_two`] asks Windows about.
+    Lockdown,
     /// Linux: a hard address-space limit (`RLIMIT_AS`), applied at creation and
     /// read back from the kernel by the parent (Phase 17, ADR 043). It is not in
     /// [`FLOOR`]: a machine that cannot cap memory still sandboxes. It is
@@ -96,6 +101,7 @@ impl Rung {
             Self::RestrictedToken => "restricted token",
             Self::JobObject => "job object",
             Self::LowIntegrity => "low integrity level",
+            Self::Lockdown => "token that opens nothing",
             Self::MemoryCap => {
                 if cfg!(target_os = "windows") {
                     "commit limit"
@@ -122,7 +128,12 @@ impl fmt::Display for Rung {
 pub const FLOOR: &[Rung] = if cfg!(target_os = "linux") {
     &[Rung::NoNewPrivs, Rung::Seccomp]
 } else if cfg!(target_os = "windows") {
-    &[Rung::RestrictedToken, Rung::JobObject, Rung::LowIntegrity]
+    &[
+        Rung::RestrictedToken,
+        Rung::JobObject,
+        Rung::LowIntegrity,
+        Rung::Lockdown,
+    ]
 } else {
     // An unknown platform has no floor we can verify, so nothing clears it.
     // Fail closed by construction rather than by remembering to.
@@ -626,7 +637,16 @@ impl SandboxedChild {
     /// process is never used until its profile exists: the session renders in
     /// software instead.
     pub fn verify_gpu_profile(&self) -> Result<Vec<Rung>, PolicyError> {
+        if cfg!(target_os = "windows") {
+            return Err(NO_GPU_PROFILE);
+        }
         self.verify_stage_two()
+    }
+
+    /// Every handle that it has, for a test that looks at what a process is left with.
+    #[cfg(all(target_os = "windows", feature = "testing"))]
+    pub fn handles(&self) -> Vec<String> {
+        self.inner.handles()
     }
 
     /// Ask the kernel whether this child has entered stage two (ADR 035, ADR
@@ -639,12 +659,13 @@ impl SandboxedChild {
         {
             gpu_linux::verify_pid(self.id())
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "windows")]
         {
-            Err(PolicyError::Failed {
-                rung: FLOOR[0],
-                detail: "the GPU profile has no implementation on this platform yet",
-            })
+            self.inner.verify_lockdown()
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+        {
+            Err(NO_GPU_PROFILE)
         }
     }
 
@@ -659,6 +680,11 @@ impl SandboxedChild {
         self.inner.kill()
     }
 }
+
+const NO_GPU_PROFILE: PolicyError = PolicyError::Failed {
+    rung: FLOOR[0],
+    detail: "the GPU profile has no implementation on this platform yet",
+};
 
 /// What a process that entered the GPU profile reports about itself.
 ///
@@ -700,10 +726,7 @@ pub fn enter_gpu_profile(read_only: &[std::path::PathBuf]) -> Result<GpuProfile,
     #[cfg(not(target_os = "linux"))]
     {
         let _ = read_only;
-        Err(PolicyError::Failed {
-            rung: FLOOR[0],
-            detail: "the GPU profile has no implementation on this platform yet",
-        })
+        Err(NO_GPU_PROFILE)
     }
 }
 
@@ -717,11 +740,22 @@ pub fn enter_gpu_profile(read_only: &[std::path::PathBuf]) -> Result<GpuProfile,
 /// use threads, clocks, memory and its pipes freely; it may not open, create,
 /// connect, execute or enumerate anything.
 ///
-/// Fails closed; the caller must exit rather than serve. Windows refuses (no
-/// stage two exists there yet), so callers apply it on Linux only and the
-/// Windows content process keeps the creation-time profile alone.
+/// On Windows it takes off the token that it was started with, and is left with one that
+/// opens nothing (ADR 122).
+///
+/// Fails closed; the caller must exit rather than serve.
 pub fn enter_content_profile() -> Result<GpuProfile, PolicyError> {
-    enter_gpu_profile(&[])
+    #[cfg(target_os = "windows")]
+    {
+        Ok(GpuProfile {
+            applied: windows::lockdown::enter()?,
+            landlock_abi: 0,
+        })
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        enter_gpu_profile(&[])
+    }
 }
 
 /// Spawn a content process under a sandbox policy.
