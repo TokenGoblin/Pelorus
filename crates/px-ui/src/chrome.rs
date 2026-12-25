@@ -23,7 +23,7 @@ use crate::picker::{Picker, PickerPart, PickerView};
 use crate::places::{Offers, Place, Places, PlacesPart, PlacesTab, PlacesView};
 use crate::saying::{Said, Saying, SayingPart};
 use crate::settings::{SettingPart, SettingRow, Settings};
-use crate::shortcuts::{self, Command, OwnText, keys_of};
+use crate::shortcuts::{self, Command, OwnText, TabAct, keys_of};
 use crate::tabs::{Tab, TabId, TabStrip};
 use crate::tell::Use;
 use crate::text::{AU_PER_PX, TextShaper};
@@ -938,6 +938,18 @@ impl Chrome {
                     self.focus = None;
                     return consumed(Vec::new());
                 }
+                Key::Enter | Key::Char(' ') | Key::Down if stop == Stop::ActiveTab => {
+                    let at = self.tabs.active_index();
+                    let place = at.and_then(|i| self.layout().tabs.get(i).map(|t| t.rect));
+                    if let (Some(i), Some(r)) = (at, place) {
+                        let under = Point {
+                            x: r.x,
+                            y: r.bottom(),
+                        };
+                        self.open_tab_menu(i, under);
+                    }
+                    return consumed(Vec::new());
+                }
                 Key::Enter | Key::Char(' ') => return consumed(self.activate_stop(stop)),
                 Key::Left if stop == Stop::ActiveTab => {
                     return consumed(self.tabs.select_relative(-1));
@@ -1023,6 +1035,7 @@ impl Chrome {
             Command::Bookmark => vec![Effect::App(AppRequest::ToggleBookmark)],
             Command::Here(what) => vec![Effect::App(AppRequest::Here(what))],
             Command::Own(what) => self.do_own(what),
+            Command::Tab(tab, act) => vec![Effect::App(AppRequest::Tab { tab, act })],
             Command::Trackers => vec![Effect::App(AppRequest::ToggleTrackers)],
             Command::Bookmarks => self.toggle_places(PlacesTab::Bookmarks),
             Command::History => self.toggle_places(PlacesTab::History),
@@ -1066,6 +1079,43 @@ impl Chrome {
             items.push(row(ui::PASTE_AND_GO, OwnText::PasteAndGo, true));
         }
         items.push(row(ui::SELECT_ALL, OwnText::SelectAll, true));
+        self.open_menu_at(items, p);
+    }
+
+    /// The menu of a tab, at a point of the window (ADR 120).
+    fn open_tab_menu(&mut self, i: usize, p: Point) {
+        use px_brand::ui;
+        let all = self.tabs.tabs();
+        let Some(id) = all.get(i).map(|t| t.id) else {
+            return;
+        };
+        let (several, last) = (all.len() > 1, i + 1 == all.len());
+        let active = self.tabs.active_index() == Some(i);
+        let primary = self.config.primary;
+        // The keys do it to the tab in front.
+        let row = |label: &str, like: Option<Command>, act: TabAct, enabled: bool| MenuItem::Row {
+            label: label.to_string(),
+            keys: like
+                .filter(|_| active)
+                .map_or(String::new(), |c| keys_of(c, primary)),
+            command: Command::Tab(id, act),
+            enabled,
+        };
+        let items = vec![
+            row(ui::RELOAD, Some(Command::Reload), TabAct::Reload, true),
+            row(ui::DUPLICATE_TAB, None, TabAct::Duplicate, true),
+            MenuItem::Gap,
+            row(ui::CLOSE_TAB, Some(Command::CloseTab), TabAct::Close, true),
+            row(ui::CLOSE_OTHER_TABS, None, TabAct::CloseOthers, several),
+            row(ui::CLOSE_TABS_AFTER, None, TabAct::CloseAfter, !last),
+            MenuItem::Gap,
+            MenuItem::Row {
+                label: ui::REOPEN_TAB.to_string(),
+                keys: keys_of(Command::ReopenTab, primary),
+                command: Command::ReopenTab,
+                enabled: true,
+            },
+        ];
         self.open_menu_at(items, p);
     }
 
@@ -1484,6 +1534,9 @@ impl Chrome {
                             e.extend(self.address.focus());
                         }
                         self.open_own_menu(ev.pos);
+                    }
+                    Region::Tab(i) | Region::Close(i) if button == Button::Secondary => {
+                        self.open_tab_menu(i, ev.pos);
                     }
                     Region::Tab(_) | Region::Close(_) | Region::NewTab => {
                         self.capture = Capture::Strip;
@@ -2080,6 +2133,48 @@ mod tests {
         let p = c.layout().field.center();
         c.event(ptr(p.x, p.y, PointerKind::Down(Button::Primary)), &m);
         assert!(c.focus_stop().is_none());
+    }
+
+    #[test]
+    fn a_tab_has_a_menu_of_its_own() {
+        let (mut c, m) = (chrome(), Mono);
+        let rows = |c: &Chrome| -> Vec<(Command, bool, String)> {
+            let of = |i: &MenuItem| match i {
+                MenuItem::Row {
+                    command,
+                    enabled,
+                    keys,
+                    ..
+                } => Some((*command, *enabled, keys.clone())),
+                _ => None,
+            };
+            c.menu().unwrap().rows().filter_map(|r| of(r.0)).collect()
+        };
+        let all: Vec<TabId> = c.tabs().tabs().iter().map(|t| t.id).collect();
+        let (active, last) = (c.tabs().active_index().unwrap(), all.len() - 1);
+        assert!(active < last, "one behind the one in front");
+        let p = c.layout().tabs[last].rect.center();
+        c.event(ptr(p.x, p.y, PointerKind::Down(Button::Secondary)), &m);
+        assert_eq!(c.tabs().active_index(), Some(active), "it stays behind");
+        let seen = rows(&c);
+        let of = |act| Command::Tab(all[last], act);
+        assert_eq!(seen[0], (of(TabAct::Reload), true, String::new()));
+        assert_eq!(seen[4], (of(TabAct::CloseAfter), false, String::new()));
+        assert!(!seen[5].2.is_empty());
+        c.event(key(Key::Down), &m);
+        c.event(key(Key::Down), &m);
+        let o = c.event(key(Key::Enter), &m);
+        let (tab, act) = (all[last], TabAct::Duplicate);
+        assert_eq!(apps(&o.effects), vec![AppRequest::Tab { tab, act }]);
+        // The one in front, by the keyboard.
+        c.event(key(Key::F(6)), &m);
+        while c.focus_stop() != Some(Stop::ActiveTab) {
+            c.event(shift_tab(), &m);
+        }
+        c.event(key(Key::Down), &m);
+        let seen = rows(&c);
+        assert_eq!(seen[2].0, Command::Tab(all[active], TabAct::Close));
+        assert!(!seen[2].2.is_empty() && seen[3].1 && seen[4].1);
     }
 
     #[test]

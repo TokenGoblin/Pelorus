@@ -6,6 +6,7 @@
 //! hands everything else to the field or the page.
 
 use crate::input::{Key, KeyEvent, PrimaryModifier};
+use crate::tabs::TabId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -50,6 +51,19 @@ pub enum Command {
     Here(Here),
     /// Something with the text of the field of our own that is typed in.
     Own(OwnText),
+    /// Something with one of the tabs, whichever is in front.
+    Tab(TabId, TabAct),
+}
+
+/// What the menu of a tab does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TabAct {
+    Reload,
+    /// Have another like it beside it.
+    Duplicate,
+    Close,
+    CloseOthers,
+    CloseAfter,
 }
 
 /// What the menu in a field of our own does with its text.
@@ -156,6 +170,9 @@ fn find_step(back: bool) -> Command {
 pub fn keys_of(command: Command, primary: PrimaryModifier) -> String {
     let key = match command {
         Command::NewTab => "T",
+        Command::ReopenTab => "Shift+T",
+        Command::CloseTab => "W",
+        Command::Reload => "R",
         Command::PrivateWindow => "Shift+N",
         Command::Find => "F",
         Command::Downloads => "J",

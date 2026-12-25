@@ -363,6 +363,11 @@ pub enum AppRequest {
     UndoImport,
     /// Put the bookmarks in a file in the downloads folder.
     ExportBookmarks,
+    /// Something with a tab that may not be the one in front.
+    Tab {
+        tab: crate::tabs::TabId,
+        act: crate::shortcuts::TabAct,
+    },
     /// Bookmark the page, or take its bookmark away.
     ToggleBookmark,
     /// Put the page on paper, in a file.

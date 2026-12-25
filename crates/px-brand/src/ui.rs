@@ -334,6 +334,11 @@ pub const RELOAD: &str = "Reload";
 pub const STOP: &str = "Stop loading";
 pub const MORE: &str = "More";
 pub const NEW_TAB: &str = "New tab";
+/// The menu of a tab (ADR 120).
+pub const DUPLICATE_TAB: &str = "Duplicate";
+pub const CLOSE_OTHER_TABS: &str = "Close the other tabs";
+pub const CLOSE_TABS_AFTER: &str = "Close the tabs after it";
+pub const REOPEN_TAB: &str = "Reopen closed tab";
 /// Another window, which keeps nothing once it is closed, whatever is chosen in Settings.
 pub const PRIVATE_WINDOW: &str = "New private window";
 pub const NO_PRIVATE_WINDOW: &str = "Another window could not be opened";

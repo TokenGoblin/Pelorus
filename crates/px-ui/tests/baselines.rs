@@ -270,6 +270,16 @@ fn downloads() -> Chrome {
     c
 }
 
+/// The menu of a tab behind the one in front (ADR 120).
+fn tab_menu() -> Chrome {
+    let n = Noto::load();
+    let mut c = base();
+    let p = c.layout().tabs[1].rect.center();
+    let down = PointerKind::Down(Button::Secondary);
+    c.event(Event::Pointer(PointerEvent::new(p.x, p.y, down)), &n);
+    c
+}
+
 /// The history, by how long ago (ADR 107).
 fn history() -> Chrome {
     let n = Noto::load();
@@ -367,6 +377,11 @@ const SCENES: &[Scene] = &[
         id: "chrome-dark-downloads",
         theme: Theme::Dark,
         build: downloads,
+    },
+    Scene {
+        id: "chrome-light-tab-menu",
+        theme: Theme::Light,
+        build: tab_menu,
     },
     Scene {
         id: "chrome-dark-marking",

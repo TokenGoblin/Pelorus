@@ -1106,6 +1106,7 @@ impl Shell {
                 }
             }
             AppRequest::NewTab => self.open_tab(Location::new_tab().into()),
+            AppRequest::Tab { tab, act } => self.act_on_tab(tab, act),
             AppRequest::CloseTab(id) => {
                 if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
                     if self.let_leave(i, Leave::Tab).is_none() {
@@ -1124,7 +1125,7 @@ impl Shell {
                     for doc in t.kept.iter().copied().chain(t.doc) {
                         self.drop_doc(doc);
                     }
-                    self.keep_closed(i, t);
+                    self.keep_closed(i, &t);
                     self.kept.forget_tab(id);
                     self.programs.forget_tab(id);
                 }
@@ -1776,6 +1777,46 @@ mod tests {
         s.apply(AppRequest::ForgetHistory(Past::All));
         again(&mut s, &mut w);
         assert_eq!(s.tabs.len(), 2);
+        std::fs::remove_file(&p).unwrap();
+    }
+
+    #[test]
+    fn the_menu_of_a_tab_does_what_it_says() {
+        use px_ui::shortcuts::TabAct::{CloseAfter, CloseOthers, Duplicate, Reload};
+        let p = tmp("tab-menu.html", PARTS);
+        let at = Location::File(p.clone());
+        let flex = Location::About("flex".into());
+        let mut s = shell(&[flex, at, Location::new_tab(), Location::new_tab()]);
+        let mut w = Mock::default();
+        let ids = |s: &Shell| s.tabs.iter().map(|t| t.id).collect::<Vec<_>>();
+        let do_it = |s: &mut Shell, w: &mut Mock, tab, act| {
+            s.apply(AppRequest::Tab { tab, act });
+            settle(s, w);
+        };
+        let first = ids(&s);
+        s.apply(AppRequest::ActivateTab(first[1]));
+        settle(&mut s, &mut w);
+        let v = s.view();
+        click(&mut s, &mut w, v.x + 10, v.y + 8);
+        let place = (s.address_text(), s.scroll());
+        do_it(&mut s, &mut w, first[1], Duplicate);
+        assert_eq!((s.tabs.len(), s.active), (5, 2));
+        assert_eq!((s.address_text(), s.scroll()), place);
+        assert_ne!(s.tabs[1].history[0].doc, s.tabs[2].history[0].doc);
+        s.apply(AppRequest::Back);
+        settle(&mut s, &mut w);
+        assert_eq!((s.scroll(), s.tabs[1].pos), (0, 1), "each goes its own way");
+        // One that is not in front, and stays there.
+        let was = s.tabs[1].doc;
+        do_it(&mut s, &mut w, first[1], Reload);
+        assert_eq!(s.active, 2);
+        assert_ne!(s.tabs[1].doc, was);
+        do_it(&mut s, &mut w, first[1], CloseAfter);
+        assert_eq!((ids(&s), s.active), (first[..2].to_vec(), 1));
+        do_it(&mut s, &mut w, first[0], CloseOthers);
+        assert_eq!((ids(&s), s.active), (first[..1].to_vec(), 0));
+        do_it(&mut s, &mut w, first[0], CloseAfter);
+        assert_eq!(s.tabs.len(), 1);
         std::fs::remove_file(&p).unwrap();
     }
 
