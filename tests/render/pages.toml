@@ -533,3 +533,7 @@ source = "tests/render/pages/in-links.html"
 [[page]]
 id = "shares-and-lines"
 source = "tests/render/pages/shares-and-lines.html"
+
+[[page]]
+id = "pieces-again"
+source = "tests/render/pages/pieces-again.html"

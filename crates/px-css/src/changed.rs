@@ -46,6 +46,7 @@ pub fn differs(old: &ComputedValues, new: &ComputedValues) -> Differs {
             t.text_underline_position,
             crate::lacking::line_clamp(s),
             crate::lacking::balances(s),
+            crate::lacking::clones(s),
         )
     };
     if old.get_text() != new.get_text() || below(old) != below(new) || apart(old) != apart(new) {

@@ -51,6 +51,7 @@ const INSIDE: &str = "break-inside";
 
 const WRAP: &str = "text-wrap-style";
 const SKIP: &str = "text-decoration-skip-ink";
+const PIECES: &str = "box-decoration-break";
 const FIELD: &str = "field-sizing";
 
 /// What `@page` rules say of the paper. Stylo has them in its other half only, so they are
@@ -68,7 +69,8 @@ const PAPER: [Lacking; 6] = [
 /// The widths of a line.
 const WIDTH: &str = "<length>|thin|medium|thick";
 
-const ALL: [Lacking; 46] = [
+const ALL: [Lacking; 47] = [
+    any(PIECES, false, "slice"),
     any(FIELD, false, "fixed"),
     any(SKIP, true, "auto"),
     any(WRAP, true, "auto"),
@@ -281,7 +283,8 @@ const VALUES: [(&str, &str, &str); 27] = [
 pub const SUBGRID: &str = "--\u{F8FF}subgrid";
 
 /// Names from before a property had one of its own.
-const OLD_NAMES: [(&str, &str); 17] = [
+const OLD_NAMES: [(&str, &str); 18] = [
+    ("-webkit-box-decoration-break", PIECES),
     ("-webkit-margin-start", "margin-inline-start"),
     ("-webkit-margin-end", "margin-inline-end"),
     ("-webkit-padding-start", "padding-inline-start"),
@@ -1436,6 +1439,13 @@ pub fn balances(style: &ComputedValues) -> bool {
 #[must_use]
 pub fn fits_text(style: &ComputedValues) -> bool {
     value(style, FIELD).is_some_and(|v| v.eq_ignore_ascii_case("content"))
+}
+
+/// `box-decoration-break: clone` (CSS Fragmentation 4): each piece of a box has the edges of
+/// the whole one.
+#[must_use]
+pub fn clones(style: &ComputedValues) -> bool {
+    value(style, PIECES).is_some_and(|v| v.eq_ignore_ascii_case("clone"))
 }
 
 /// `text-decoration-skip-ink`: whether a line under text stops for what it meets.

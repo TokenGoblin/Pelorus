@@ -5004,6 +5004,7 @@ impl RunBuilder {
             edges,
             decorated,
             holds: !contents && is_positioned(style),
+            clones: !contents && px_css::lacking::clones(style),
             no_start: false,
             no_end: false,
             start: 0,

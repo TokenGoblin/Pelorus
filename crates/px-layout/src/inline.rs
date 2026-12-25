@@ -51,7 +51,8 @@
 //! An inline box with a border or a background gets one
 //! [`crate::fragment::FragmentKind::Inline`] fragment **per line it occupies**,
 //! a child of that line, so paint can draw it. Margins, borders and padding are
-//! only on the first and last of them (`box-decoration-break: slice`); the kind
+//! only on the first and last of them, or on each with `box-decoration-break: clone`
+//! (see `clones`); the kind
 //! records which of the left and right edges that fragment owns. An inline box
 //! with neither gets no fragment: it changes where glyphs go and what colour they
 //! are, not what is drawn behind them. An atomic inline's own fragment is a child
@@ -83,6 +84,8 @@ use crate::text::{
     self, Align, Atomic, Deco, Edge, OBJECT, Prepared, StyleRange, TextStyle, WhiteSpace,
 };
 use crate::whence::{How, Whence};
+
+mod clones;
 
 /// The forced break `<br>` stands for in a run's text.
 pub const LINE_BREAK: char = '\u{2028}';
@@ -116,6 +119,8 @@ pub(crate) struct InlineBox {
     pub moved: (Au, Au),
     /// See [`Edge::gives`].
     pub gives: bool,
+    /// Whether each of its pieces has its edges (`box-decoration-break: clone`).
+    pub clones: bool,
     /// First byte of its content in the run's text.
     pub start: usize,
     /// One past its last byte.
@@ -576,24 +581,30 @@ pub(crate) fn run_edges(run: &InlineRunData) -> Vec<Edge> {
         .iter()
         .filter_map(|ev| {
             let b = run.boxes.get(ev.owner)?;
-            let e = b.edges;
-            // Physical left for a left-to-right box's start; a right-to-left
-            // box starts on its right.
-            let left = ev.open != b.text.rtl;
-            let pick = |m: LogicalEdges| if left { m.inline_start } else { m.inline_end };
-            let width = pick(e.margin) + pick(e.border) + pick(e.padding);
-            let absent = if ev.open { b.no_start } else { b.no_end };
+            let (width, outer) = sides_of(b, ev.open);
+            let absent = !b.clones && if ev.open { b.no_start } else { b.no_end };
             Some(Edge {
                 offset: ev.offset,
                 open: ev.open,
                 width: if absent { Au(0) } else { width },
-                outer: if absent { Au(0) } else { pick(e.margin) },
+                outer: if absent { Au(0) } else { outer },
                 owner: ev.owner,
                 breaking: b.text.breaking,
                 gives: b.gives,
             })
         })
         .collect()
+}
+
+/// How wide the edge is that a box has where it opens, or closes, and what of that is margin.
+fn sides_of(b: &InlineBox, open: bool) -> (Au, Au) {
+    let e = b.edges;
+    // Physical left for a left-to-right box's start; a right-to-left
+    // box starts on its right.
+    let left = open != b.text.rtl;
+    let pick = |m: LogicalEdges| if left { m.inline_start } else { m.inline_end };
+    let outer = pick(e.margin);
+    (outer + pick(e.border) + pick(e.padding), outer)
 }
 
 /// The style ranges of a run, or one range of `style` when it has none.
@@ -844,10 +855,13 @@ pub(crate) fn layout_lines(
     // The text, kept once there is a line of it.
     let mut paragraph: Option<usize> = None;
 
+    let clones = clones::Clones::of(run, style.rtl);
+
     // The room that lines are broken for, when that is less than they have.
-    let even = (style.balance && context.floats.is_none() && context.clamp.is_none())
-        .then(|| evenly(&prepared, context))
-        .flatten();
+    let even =
+        (style.balance && clones.is_empty() && context.floats.is_none() && context.clamp.is_none())
+            .then(|| evenly(&prepared, context))
+            .flatten();
 
     while !prepared.is_done(from) {
         // The band is asked for with the strut's height: the line's own height is
@@ -872,7 +886,8 @@ pub(crate) fn layout_lines(
         }
 
         let room = end - start;
-        let Some(line) = prepared.next_line(from, even.unwrap_or(room) - indent) else {
+        let wanted = even.unwrap_or(room) - indent;
+        let Some((line, again)) = clones.next_line(&prepared, from, wanted) else {
             break;
         };
         // §9.5: "If a shortened line box is too small to contain any content,
@@ -950,6 +965,7 @@ pub(crate) fn layout_lines(
         };
 
         let mut content = prepared.line_runs(&line, extra_space, remainder);
+        clones.around(&again, &mut content, width);
         // Only the end edge is marked, and only left to right: an overflowing
         // right-to-left line sticks out to the left of its box.
         let room = room - line_indent;
@@ -1114,7 +1130,7 @@ pub(crate) fn layout_lines(
                 x1 = Some(x1.map_or(e.x1, |v| v.max(e.x1)));
                 // The first side of a box, unless a block came between.
                 let first = e.left != b.text.rtl;
-                let there = if first { !b.no_start } else { !b.no_end };
+                let there = b.clones || if first { !b.no_start } else { !b.no_end };
                 if e.left {
                     left = there;
                 } else {

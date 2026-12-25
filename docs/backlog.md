@@ -1465,7 +1465,9 @@ built"). Left:
     today.
   - Radii of an inline box piece are resolved against the piece, not the whole
     inline box, and a corner shared across line fragments is square on the cut
-    edge (`box-decoration-break: slice` only).
+    edge (`box-decoration-break: slice`). `clone` is of inline boxes only: what is cut by
+    the end of a page or a column has its edges once. The narrowest that a box can be
+    (`min-content`) does not count the edges that its pieces have again.
 
 ## Page effects (2026-12-22): what is approximated
 
