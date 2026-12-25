@@ -62,6 +62,12 @@ impl TextKind {
         self.is_when() && self != Self::Time
     }
 
+    /// Whether something to pick from hangs open from it: a calendar, or colours.
+    #[must_use]
+    pub fn has_panel(self) -> bool {
+        self.has_calendar() || self == Self::Color
+    }
+
     /// Whether a `pattern` is looked at.
     fn takes_pattern(self) -> bool {
         matches!(

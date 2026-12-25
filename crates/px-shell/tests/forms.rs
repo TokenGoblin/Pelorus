@@ -121,6 +121,10 @@ fn page(path: &str) -> (&'static str, &'static str) {
              <input name=what style='top:10px'></form>\
              <form action=http://localhost/got><button style='top:50px'>here</button></form>",
         ),
+        "/colour" => (
+            "colour",
+            "<input type=color name=c value=#0b8a5c style='top:10px;left:10px'>",
+        ),
         "/dates" => (
             "dates",
             "<style>input{box-sizing:border-box;width:200px;height:30px}</style>\
@@ -557,6 +561,32 @@ fn a_date_is_picked_from_a_calendar_or_typed() {
     p.click(50, 25);
     p.click(400, 500);
     assert!(!open(&p));
+}
+
+#[test]
+fn a_colour_is_picked_from_a_sheet_or_typed() {
+    let mut p = open("/colour");
+    let open = |p: &Window| p.filling(Filling::has_menu);
+    p.click(20, 20);
+    assert!(open(&p));
+    // The fifth row of twelve has the hues as they are, and red is first.
+    let top = 10 + 27 + 3 + 8 + 32;
+    p.click(10 + 8 + 5 + 9, top + 4 * 25 + 12);
+    assert_eq!((open(&p), p.value("c").as_str()), (false, "#ff0000"));
+
+    // With the keyboard: the next hue, a shade darker.
+    p.key(Key::Down, "");
+    p.key(Key::Right, "");
+    p.key(Key::Down, "");
+    p.key(Key::Enter, "");
+    assert_eq!((open(&p), p.value("c").as_str()), (false, "#c16100"));
+
+    // Digits take the place of those that are there, and the sheet stays to show them.
+    p.key(Key::Char(' '), "");
+    p.write("x12aBcd77");
+    assert!(open(&p));
+    p.key(Key::Enter, "");
+    assert_eq!((open(&p), p.value("c").as_str()), (false, "#12abcd"));
 }
 
 #[test]

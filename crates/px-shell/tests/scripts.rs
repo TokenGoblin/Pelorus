@@ -777,7 +777,8 @@ fn a_sites_policy_holds_for_its_scripts() {
     );
     assert_eq!(w.title(), "none nonce EvalError own");
     assert_eq!(w.asked(), ["/", "/own.js"]);
-    // What is no script is not run, and with `nosniff` nothing that does not say it is.
+    // What is no script is not run, and with `nosniff` nothing that does not say it is. One of
+    // another site that is only called data is.
     let w = open(
         &[
             (
@@ -805,7 +806,7 @@ fn a_sites_policy_holds_for_its_scripts() {
         ],
         "/",
     );
-    assert_eq!(w.title(), "x d");
+    assert_eq!(w.title(), "x c d");
 }
 
 #[test]

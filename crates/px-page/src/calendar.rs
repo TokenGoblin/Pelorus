@@ -3,6 +3,8 @@
 //!
 //! It doesn't say which day is today. A page's process isn't told where the reader's clock
 //! stands (ADR 066), and the day it would mark is the wrong one for some of every day.
+//!
+//! A field for a colour hangs a sheet of colours open in its place ([`palette`]).
 
 use std::time::SystemTime;
 
@@ -109,8 +111,16 @@ impl Calendar {
         let Kind::Text(kind) = c.kind else {
             return None;
         };
-        if !kind.has_calendar() || !c.is_writable() {
+        if !kind.has_panel() || !c.is_writable() {
             return None;
+        }
+        if kind == TextKind::Color {
+            return Some(Calendar {
+                node: c.node,
+                kind,
+                at: palette::index_of(&c.value),
+                year: false,
+            });
         }
         let day = |n: f64| day_of(kind, n as i64).clamp(FIRST, LAST);
         let held = when::read(kind, c.value.trim()).map(|n| day_of(kind, n));
@@ -154,14 +164,28 @@ impl Calendar {
         c.takes(n).then_some(n)
     }
 
+    /// It shows colours, and not days.
+    pub fn is_palette(&self) -> bool {
+        self.kind == TextKind::Color
+    }
+
+    /// Something else is typed than what is marked.
+    pub fn unmark(&mut self) {
+        self.at = palette::NONE;
+    }
+
     fn take(&self, c: &Control, day: i64) -> Came {
+        if self.is_palette() {
+            let own = || c.value.clone();
+            return Came::Value(palette::text_of(day).unwrap_or_else(own));
+        }
         let text = self.number(c, day).and_then(|n| when::write(self.kind, n));
         text.map_or(Came::Nothing, Came::Value)
     }
 
     /// Whether it ends in a line with "Clear".
     fn clears(c: &Control) -> bool {
-        !c.required && !c.value.is_empty()
+        !c.required && !c.value.is_empty() && c.kind != Kind::Text(TextKind::Color)
     }
 
     /// Where it is: under its field at `frame`, or over it when there is more room.
@@ -194,6 +218,17 @@ impl Calendar {
             height: k(h),
         };
         let tile = |rect: Rect, text: String, face: Face| Tile { rect, text, face };
+        if self.is_palette() {
+            let whole = (CELL.0 * 7, NAMES + CELL.1 * ROWS);
+            let title = at(0, 0, whole.0, HEAD);
+            let mut out = vec![(tile(title, c.value.clone(), Face::Title), None)];
+            out.extend(palette::all().map(|(i, rgb, (x, y, w, h))| {
+                let rect = at(x, HEAD + y, w, h);
+                let swatch = tile(rect, String::new(), Face::Swatch(rgb, i == self.at));
+                (swatch, Some(Act::Take(i)))
+            }));
+            return out;
+        }
         let (y, m, _) = civil(self.at);
         let whole = CELL.0 * 7;
         let by = if self.year { 12 } else { 1 };
@@ -347,6 +382,9 @@ impl Calendar {
 
     /// So many months on, as the wheel goes.
     pub fn turn(&mut self, by: i64) {
+        if self.is_palette() {
+            return;
+        }
         self.at = months_on(self.at, if self.year { by * 12 } else { by });
     }
 
@@ -357,6 +395,9 @@ impl Calendar {
             Act::Show(day) if self.year && civil(day).0 == civil(self.at).0 => day,
             _ => return false,
         };
+        if self.is_palette() {
+            return std::mem::replace(&mut self.at, to) != to;
+        }
         let (new, now) = (civil(to), civil(self.at));
         // A day beside the month would turn the page under the pointer.
         let stays = new.0 == now.0 && (self.year || new.1 == now.1);
@@ -369,6 +410,18 @@ impl Calendar {
 
     /// A key went down: `None` when it is none of the calendar's.
     pub fn key(&mut self, c: &Control, key: Key, shift: bool) -> Option<Came> {
+        if self.is_palette() {
+            let by = match key {
+                Key::Left => -1,
+                Key::Right => 1,
+                Key::Up => -palette::WIDE,
+                Key::Down => palette::WIDE,
+                Key::Enter | Key::Char(' ') => return Some(self.take(c, self.at)),
+                _ => return None,
+            };
+            self.at = palette::step(self.at, by);
+            return Some(Came::Shows);
+        }
         let by = |cal: &Calendar, days: i64, months: i64| {
             if cal.year {
                 months_on(cal.at, months)
@@ -399,6 +452,100 @@ impl Calendar {
         };
         self.at = to;
         Some(Came::Shows)
+    }
+}
+
+/// The colours to pick from: greys, and twelve hues from light to dark.
+pub(crate) mod palette {
+    use px_paint::control::rgb_of;
+
+    pub const WIDE: i64 = 12;
+    const HIGH: i64 = 8;
+    /// None of them.
+    pub const NONE: i64 = -1;
+    /// How light the hues are, in percent, row by row.
+    const LIGHT: [i64; 7] = [88, 76, 63, 50, 38, 27, 17];
+    /// The size of one.
+    const SIZE: (i32, i32) = (19, 25);
+
+    fn rgb(i: i64) -> Option<[u8; 3]> {
+        let (row, col) = (i.div_euclid(WIDE), i.rem_euclid(WIDE));
+        let byte = |n: i64| u8::try_from(n.clamp(0, 255)).unwrap_or(0);
+        if row == 0 {
+            return Some([byte(255 * col / (WIDE - 1)); 3]);
+        }
+        let light = *LIGHT.get(usize::try_from(row - 1).ok()?)?;
+        // The hue goes round in six parts of 60 degrees, two of ours each.
+        let part = |shift: i64| {
+            let at = (col + shift).rem_euclid(WIDE);
+            let full = match at {
+                0..=2 | 10..=11 => 255,
+                3 | 9 => 128,
+                _ => 0,
+            };
+            if light >= 50 {
+                full + (255 - full) * (light - 50) / 50
+            } else {
+                full * light / 50
+            }
+        };
+        Some([part(0), part(-4), part(-8)].map(byte))
+    }
+
+    pub fn text_of(i: i64) -> Option<String> {
+        let [r, g, b] = rgb(i).filter(|_| (0..WIDE * HIGH).contains(&i))?;
+        Some(format!("#{r:02x}{g:02x}{b:02x}"))
+    }
+
+    pub fn index_of(value: &str) -> i64 {
+        let Some(held) = rgb_of(value) else {
+            return NONE;
+        };
+        let is = |i: &i64| rgb(*i) == Some(held);
+        (0..WIDE * HIGH).find(is).unwrap_or(NONE)
+    }
+
+    /// From one to another; the first when there was none.
+    pub fn step(at: i64, by: i64) -> i64 {
+        let to = at + by;
+        match at {
+            NONE => 0,
+            _ if (0..WIDE * HIGH).contains(&to) => to,
+            _ => at,
+        }
+    }
+
+    /// Each with its number and where it is.
+    pub fn all() -> impl Iterator<Item = (i64, [u8; 3], (i32, i32, i32, i32))> {
+        (0..WIDE * HIGH).filter_map(|i| {
+            let row = i32::try_from(i.div_euclid(WIDE)).ok()?;
+            let col = i32::try_from(i.rem_euclid(WIDE)).ok()?;
+            let at = (5 + col * SIZE.0, row * SIZE.1, SIZE.0, SIZE.1);
+            Some((i, rgb(i)?, at))
+        })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{NONE, WIDE, all, index_of, step, text_of};
+
+        #[test]
+        fn every_colour_is_one_of_its_own() {
+            let mut seen: Vec<String> = all().map(|(i, ..)| text_of(i).unwrap()).collect();
+            assert_eq!(seen.len(), 96);
+            for pure in [
+                "#000000", "#ffffff", "#ff0000", "#00ff00", "#0000ff", "#ffff00",
+            ] {
+                assert_eq!(text_of(index_of(pure)).as_deref(), Some(pure));
+            }
+            seen.sort();
+            seen.dedup();
+            assert_eq!(seen.len(), 96);
+            assert_eq!(index_of("#123456"), NONE);
+            assert_eq!(index_of("red"), NONE);
+            assert_eq!((step(NONE, 1), step(3, -WIDE), step(3, WIDE)), (0, 3, 15));
+            assert_eq!(text_of(96), None);
+        }
     }
 }
 

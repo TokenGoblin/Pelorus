@@ -365,6 +365,11 @@ pub fn draw(list: &mut DisplayList, slot: &Slot, control: &Control, look: &Look)
     }
     let ink = color(slot.style.color);
     match control.kind {
+        Kind::Text(px_dom::form::TextKind::Color) => {
+            if let Some([r, g, b]) = rgb_of(&control.value) {
+                draw_swatch(list, slot.content, Color { r, g, b, a: 255 }, k(3));
+            }
+        }
         Kind::Text(k) => {
             draw_text(list, slot, control, look, ink);
             if k.has_calendar() && slot.style.native {
@@ -938,6 +943,8 @@ pub enum Face {
     Row,
     /// Words to press.
     Link,
+    /// A colour, and whether Enter would take it.
+    Swatch([u8; 3], bool),
 }
 
 /// A part of a calendar: where, what it says, and how it looks.
@@ -946,6 +953,20 @@ pub struct Tile {
     pub rect: Rect,
     pub text: String,
     pub face: Face,
+}
+
+/// The colour that a field for one holds.
+#[must_use]
+pub fn rgb_of(value: &str) -> Option<[u8; 3]> {
+    let hex = value.trim().strip_prefix('#').filter(|h| h.len() == 6)?;
+    let [_, r, g, b] = u32::from_str_radix(hex, 16).ok()?.to_be_bytes();
+    Some([r, g, b])
+}
+
+/// A piece of a colour, with an edge that shows a white one on white.
+fn draw_swatch(list: &mut DisplayList, rect: Rect, of: Color, round: Au) {
+    fill(list, soft(rect, round), FAINT);
+    fill(list, soft(inset(rect, px(1)), round - px(1)), of);
 }
 
 /// Draw a calendar popped up in `rect`.
@@ -962,6 +983,14 @@ pub fn draw_calendar<'a>(
     style.line_height = k(20);
     style.align = Align::Center;
     for t in tiles {
+        if let Face::Swatch([r, g, b], marked) = t.face {
+            if marked {
+                fill(list, soft(t.rect, k(6)), INK);
+                fill(list, soft(inset(t.rect, k(2)), k(4)), PAPER);
+            }
+            draw_swatch(list, inset(t.rect, k(3)), Color { r, g, b, a: 255 }, k(3));
+            continue;
+        }
         let back = match t.face {
             Face::Held => Some(ACCENT),
             Face::Marked => Some(CHOSEN),
