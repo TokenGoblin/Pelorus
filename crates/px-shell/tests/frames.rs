@@ -321,13 +321,19 @@ fn a_page_that_is_held_still_stays_where_it_is() {
     assert_eq!(r.shell.scroll(), 60);
     // As when it opens something in front of itself.
     r.click(350, 100);
-    for key in [Key::Char('a'), Key::End, Key::PageDown] {
+    let key = |r: &mut Reader, key| {
         let key = Event::Key(KeyEvent::new(key));
         r.shell.handle(&mut r.hand, key);
         r.settle();
-    }
+    };
+    key(&mut r, Key::Char('a'));
     r.wheel(350, 100, 30);
     assert_eq!(r.shell.scroll(), 60);
+    // No page keeps the reader from the rest of it.
+    key(&mut r, Key::Down);
+    assert!(r.shell.scroll() > 60);
+    key(&mut r, Key::Home);
+    assert_eq!(r.shell.scroll(), 0);
 }
 
 #[test]

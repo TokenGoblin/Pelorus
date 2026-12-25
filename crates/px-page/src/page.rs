@@ -2427,9 +2427,15 @@ impl Laid {
         put(self.moves(), space, to, at);
     }
 
-    /// Whether the reader can scroll a space across and down.
-    pub(crate) fn by_hand(&self, space: SpaceId) -> (bool, bool) {
-        self.moves().by_hand(space)
+    /// Scroll a page down that says it is not to scroll. The wheel does as it says, so that
+    /// what is behind an open cart stays where it is. The keys do not, so that no page can
+    /// keep the reader from what is behind a demand (ADR 055).
+    pub(crate) fn push_page(&self, by: i32, at: &mut Positions, view: (i32, i32)) {
+        let page = SpaceId::DOCUMENT;
+        if !self.moves().by_hand(page).1 {
+            let (x, y) = self.position(page, at, view);
+            self.put(page, (x, y.saturating_add(by)), at);
+        }
     }
 
     /// The scroll position of a scrolling space.

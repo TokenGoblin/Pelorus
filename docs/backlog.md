@@ -1731,9 +1731,10 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   reached. A page wider than the window starts at its left likewise.
 - `position: sticky` on an inline box does nothing, and an inline box is no containing
   block for an absolute one.
-- `overflow-y: hidden` on the root or `<body>` does not stop the page from scrolling. That
-  was so that a page that starts so could be read without scripts. They run now, and a page
-  still uses it to keep the reader from what is behind a demand; decide with ADR 055.
+- `overflow-y: hidden` on the root or `<body>` keeps the wheel from scrolling the page, as behind
+  an open cart, and takes its bar away. The keys scroll it all the same: a page uses it too to
+  keep the reader from what is behind a demand (ADR 055). Nothing says so to who has only a
+  mouse.
 - `scrollbar-gutter` does nothing. Bars take no room, which is what `auto` means for overlay
   bars.
 - What the reader scrolls (the wheel, keys, find in page) moves at once and not smoothly.

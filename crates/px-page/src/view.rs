@@ -728,7 +728,9 @@ impl View {
         self.scroll_by_hand(|laid, at, view| {
             let from = keys.and_then(|n| laid.space_of(Some(n)));
             let from = from.unwrap_or_else(|| laid.main_scroller(view));
-            laid.scroll_from(from, by, at, view);
+            if !laid.scroll_from(from, by, at, view) {
+                laid.push_page(by.1, at, view);
+            }
         });
     }
 
@@ -738,10 +740,8 @@ impl View {
         self.scroll_by_hand(|laid, at, view| {
             let space = keys.and_then(|n| laid.space_of(Some(n)));
             let space = space.unwrap_or_else(|| laid.main_scroller(view));
-            if laid.by_hand(space).1 {
-                let x = laid.position(space, at, view).0;
-                laid.put(space, (x, y), at);
-            }
+            let x = laid.position(space, at, view).0;
+            laid.put(space, (x, y), at);
         });
     }
 
