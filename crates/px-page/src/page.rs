@@ -631,6 +631,7 @@ impl Engine {
         px_layout::text::measure_letters();
         let mut style = StyleEngine::new_on(on, media(width), media(height), doc.quirks);
         style.motion = motion;
+        style.set_base(&res.sheet_base());
         add_ua_sheets(&mut style, doc.scripting);
         if zoom != 100 {
             // A drawing is made larger as a whole.
@@ -661,6 +662,7 @@ impl Engine {
         core::mem::discriminant(&doc.quirks).hash(&mut h);
         number_of_sheets(res, &doc.arena.borrow(), &mut h);
         doc.sheets.version.hash(&mut h);
+        res.sheet_base().hash(&mut h);
         h.finish()
     }
 

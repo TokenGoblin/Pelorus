@@ -244,6 +244,18 @@ impl StyleEngine {
 
     /// A parser for inline `style` attributes, bound to this engine's lock.
     ///
+    /// What addresses in `style` attributes are relative to. Without it one that is not whole
+    /// stays as it was written, and stylo takes any two of those for the same: elements in a row
+    /// that differ in nothing else would all get the picture of the first.
+    pub fn set_base(&mut self, address: &str) {
+        let own = url::Url::parse(address).ok();
+        let own = own.filter(|u| !u.cannot_be_a_base());
+        // One of ours has nothing beside it.
+        if let Some(url) = own.or_else(|| url::Url::parse("none:///").ok()) {
+            self.url_data = style::stylesheets::UrlExtraData(style::servo_arc::Arc::new(url));
+        }
+    }
+
     /// Hand this to `StyleData::for_arena_with_style_attributes` — or use
     /// [`Self::style_root_for`], which does it for you — so inline declarations
     /// are wrapped in the lock the cascade reads through.

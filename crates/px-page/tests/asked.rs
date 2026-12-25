@@ -127,3 +127,30 @@ fn a_page_with_shadow_trees_is_asked_as_any_other() {
     );
     assert_eq!(out, "1|rgb(255, 0, 0)|0.5|rgb(0, 0, 255)|20|1|s");
 }
+
+#[test]
+fn elements_that_differ_in_a_picture_only_have_their_own() {
+    let card = |p: &str| format!("<p><b style='background-image: url({p})'>x</b></p>");
+    let cards = ["one.png", "two.png", "/three.png", "//b.example/f.png"].map(card);
+    // Nobody answers for the pictures, so it never is whole.
+    let out = Bench::new(&format!(
+        "<!doctype html><title></title><style>b {{ display: block }}</style>{}<table><tr>\
+         <td background=a.gif>x<td background=b.gif>x</table><script>const all = [];\
+         const say = v => document.title = (all.push(v), all.join('|'));\
+         const its = e => getComputedStyle(e).backgroundImage;\
+         for (const e of document.querySelectorAll('b, td')) say(its(e));\
+         const b = document.querySelector('b'); b.style.backgroundImage = 'url(five.png)';\
+         say(its(b)); say(b.style.backgroundImage)</script>",
+        cards.concat()
+    ))
+    .title;
+    let at = |p: &str| format!("url(\"file://{p}\")");
+    let all = ["/one.png", "/two.png", "/three.png", "b.example/f.png"];
+    let mut want: Vec<String> = all
+        .into_iter()
+        .chain(["/a.gif", "/b.gif"])
+        .map(at)
+        .collect();
+    want.extend([at("/five.png"), "url(\"five.png\")".to_owned()]);
+    assert_eq!(out, want.join("|"));
+}

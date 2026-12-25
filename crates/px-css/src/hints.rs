@@ -32,6 +32,19 @@ fn legacy_color(value: &str) -> Option<String> {
     None
 }
 
+/// An address as a string of a stylesheet, or none where there is no address.
+fn quoted(value: &str) -> Option<String> {
+    let mut out = String::from("\"");
+    for c in value.trim().chars().filter(|c| !c.is_control()) {
+        if matches!(c, '"' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('"');
+    (out.len() > 2).then_some(out)
+}
+
 /// HTML's "rules for parsing a dimension value", reduced to what pages write: a
 /// non-negative integer (pixels) or an integer followed by `%`.
 fn dimension(value: &str) -> Option<String> {
@@ -275,6 +288,14 @@ fn own_css_for(arena: &Arena, id: NodeId) -> Option<String> {
     }
     let mut css = String::new();
     let get = |n: &str| attr(arena, id, n);
+    if let "body" | "table" | "thead" | "tbody" | "tfoot" | "tr" | "td" | "th" = &*name.local {
+        if let Some(c) = get("bgcolor").and_then(legacy_color) {
+            css.push_str(&format!("background-color:{c};"));
+        }
+        if let Some(u) = get("background").and_then(quoted) {
+            css.push_str(&format!("background-image:url({u});"));
+        }
+    }
     match &*name.local {
         "table" => {
             css.push_str(
@@ -299,9 +320,6 @@ fn own_css_for(arena: &Arena, id: NodeId) -> Option<String> {
             }
             if let Some(d) = get("height").and_then(dimension) {
                 css.push_str(&format!("height:{d};"));
-            }
-            if let Some(c) = get("bgcolor").and_then(legacy_color) {
-                css.push_str(&format!("background-color:{c};"));
             }
             if let Some(c) = get("bordercolor").and_then(legacy_color) {
                 css.push_str(&format!("border-color:{c};"));
@@ -357,9 +375,6 @@ fn own_css_for(arena: &Arena, id: NodeId) -> Option<String> {
             if let Some(d) = get("height").and_then(dimension) {
                 css.push_str(&format!("height:{d};"));
             }
-            if let Some(c) = get("bgcolor").and_then(legacy_color) {
-                css.push_str(&format!("background-color:{c};"));
-            }
         }
         "td" | "th" => {
             css.push_str("display:table-cell;vertical-align:inherit;");
@@ -385,9 +400,6 @@ fn own_css_for(arena: &Arena, id: NodeId) -> Option<String> {
             }
             if let Some(d) = get("height").and_then(dimension) {
                 css.push_str(&format!("height:{d};"));
-            }
-            if let Some(c) = get("bgcolor").and_then(legacy_color) {
-                css.push_str(&format!("background-color:{c};"));
             }
             if let Some(a) = get("align").and_then(align_blocks) {
                 css.push_str(&format!("text-align:{a};"));
@@ -500,9 +512,6 @@ fn own_css_for(arena: &Arena, id: NodeId) -> Option<String> {
                         css.push_str(&format!("{side}:{n}px;"));
                     }
                 }
-            }
-            if let Some(c) = get("bgcolor").and_then(legacy_color) {
-                css.push_str(&format!("background-color:{c};"));
             }
             if let Some(c) = get("text").and_then(legacy_color) {
                 css.push_str(&format!("color:{c};"));
@@ -658,6 +667,18 @@ mod tests {
     }
 
     #[test]
+    fn hints_a_background_is_an_address_and_nothing_else() {
+        let css = |v: &str| css_of(&format!("<body background='{v}'>x"), "body");
+        let of = |v: &str| css(v).unwrap_or_default();
+        assert_eq!(of("a b.gif"), "background-image:url(\"a b.gif\");");
+        assert_eq!(
+            of("\"); color: red; \\"),
+            "background-image:url(\"\\\"); color: red; \\\\\");"
+        );
+        assert_eq!(of(" "), "");
+    }
+
+    #[test]
     fn hints_bgcolor_accepts_bare_hex() {
         let css = css_of("<table bgcolor=ff0000><tr><td>x", "table").unwrap();
         assert!(css.contains("background-color:#ff0000"));
@@ -704,7 +725,7 @@ mod tests {
         let body = "<body bgcolor=#ffe text=111111 link=#0a0 marginheight=3><a href=x>x</a>";
         assert_eq!(
             css(body, "body"),
-            "margin-top:3px;margin-bottom:3px;background-color:#ffe;color:#111111;"
+            "background-color:#ffe;margin-top:3px;margin-bottom:3px;color:#111111;"
         );
         assert_eq!(css(body, "a"), "color:#0a0;");
         assert_eq!(css("<body link=red><a name=x>x</a>", "a"), "");
