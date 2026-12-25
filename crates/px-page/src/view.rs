@@ -104,6 +104,14 @@ struct Press {
     times: u32,
 }
 
+/// The window of the page has the keyboard, or not any more.
+fn told_of(name: &'static str) -> Fired {
+    Fired {
+        interface: "FocusEvent",
+        ..Fired::plain(name)
+    }
+}
+
 /// What the window was told last.
 #[derive(Default)]
 struct Told {
@@ -679,9 +687,25 @@ impl View {
         let now = &self.live.scroll;
         let boxes = now.boxes.keys().map(|n| Some(*n));
         let moved = |n: &Option<NodeId>| at_of(&before, *n) != at_of(now, *n);
-        let Some(node) = std::iter::once(None).chain(boxes).find(moved) else {
-            return;
-        };
+        let node = std::iter::once(None).chain(boxes).find(moved);
+        self.has_scrolled(node, &before);
+    }
+
+    /// The same for a wheel that goes by notches, whose way there is seen.
+    fn roll(&mut self, f: impl FnOnce(&Laid, &mut px_layout::scroll::Positions, P)) {
+        self.ensure_layout();
+        let before = self.live.scroll.clone();
+        let node = self.live.roll(f);
+        self.has_scrolled(node, &before);
+    }
+
+    /// The reader has scrolled this.
+    fn has_scrolled(
+        &mut self,
+        node: Option<Option<NodeId>>,
+        before: &px_layout::scroll::Positions,
+    ) {
+        let Some(node) = node else { return };
         let from = self.settling.take().filter(|s| s.node == node);
         let laid = self.live.laid.as_ref();
         if !laid.is_some_and(|l| l.has_places(node)) {
@@ -689,7 +713,7 @@ impl View {
         }
         self.settling = Some(Settling {
             node,
-            from: from.map_or(at_of(&before, node), |s| s.from),
+            from: from.map_or(at_of(before, node), |s| s.from),
             since: Instant::now(),
         });
     }
@@ -720,7 +744,9 @@ impl View {
         self.scroll_by_hand(|laid, at, view| {
             let from = keys.and_then(|n| laid.space_of(Some(n)));
             let from = from.unwrap_or_else(|| laid.main_scroller(view));
-            laid.scroll_from(from, by, at, view);
+            if !laid.scroll_from(from, by, at, view) {
+                laid.push_page(by.1, at, view);
+            }
         });
     }
 
@@ -873,6 +899,82 @@ impl View {
         true
     }
 
+    /// As [`View::fill_in`] with Tab, which goes on in a frame, or after the last thing in
+    /// the page around, if there is one.
+    pub(crate) fn tab_with(&mut self, back: bool, f: impl FnOnce(&mut Filling, At<'_>) -> Did) {
+        self.fill_in(f);
+        let filling = self.live.filling.as_ref();
+        let Some(filling) = filling.filter(|f| !f.has_menu()) else {
+            return;
+        };
+        let to = match filling.focus().map(|f| f.node) {
+            None if self.load.within.is_some() => None,
+            Some(node) => match self.live.frames.number_of(node) {
+                Some(no) => Some(no),
+                None => return,
+            },
+            None => return,
+        };
+        if to.is_some() {
+            // What is in it shows where it is.
+            self.fill_in(|f, _| f.focus_unseen());
+        }
+        let page = self.id;
+        self.out.push(FromPage::Tabbed { page, to, back });
+    }
+
+    /// The keyboard is somewhere else now, among the pages that are in each other.
+    pub(crate) fn keys_are(&mut self, keys: px_ipc::page::Keys) {
+        use px_ipc::page::Keys;
+        let was = self.acts.keys.replace(keys);
+        let was = was.unwrap_or(if self.load.within.is_some() {
+            Keys::Away
+        } else {
+            Keys::Own
+        });
+        if was == keys {
+            return;
+        }
+        let held = self.live.filling.as_ref().and_then(Filling::focus);
+        let held = held.map(|f| f.node);
+        if let Keys::In(no) = keys
+            && let Some(node) = self.live.frames.node_of(no)
+        {
+            self.fill_in(|f, _| {
+                if f.is_in_frame(node) {
+                    Did::Restyle
+                } else {
+                    Did::Nothing
+                }
+            });
+        }
+        self.with_scripts(|h| h.has_keys(keys != Keys::Away));
+        // An element keeps its place while the keyboard is in another page.
+        if keys == Keys::Away && was == Keys::Own && held.is_some() {
+            self.with_scripts(|h| h.focus_moved(held, None));
+        }
+        if was == Keys::Own {
+            self.with_scripts(|h| h.fire(Target::Window, &told_of("blur")));
+        }
+        if keys == Keys::Own {
+            self.with_scripts(|h| h.fire(Target::Window, &told_of("focus")));
+            if was == Keys::Away && held.is_some() {
+                self.with_scripts(|h| h.focus_moved(None, held));
+            }
+        }
+    }
+
+    /// The reader's Tab comes to this page from another.
+    pub(crate) fn tabbed(&mut self, back: bool, begins: bool) {
+        self.tab_with(back, |f, at| {
+            if begins {
+                f.come_in(back, at)
+            } else {
+                f.tab(back, at)
+            }
+        });
+    }
+
     /// Have a form sent.
     pub(crate) fn send(&mut self, s: px_dom::form::Submission) {
         let page = self.id;
@@ -999,7 +1101,7 @@ impl View {
             match input {
                 Input::Pointer(kind, point, mods) => return self.carry_on(kind, point, mods),
                 Input::Key(px_ipc::page::Key::Escape, ..) => return self.give_back(),
-                Input::Wheel(..) => {}
+                Input::Wheel(..) | Input::Notch(..) => {}
                 _ => return,
             }
         }
@@ -1011,6 +1113,7 @@ impl View {
             // A script answered for the key that this text comes from.
             return;
         }
+        let notch = matches!(input, Input::Notch(..));
         match input {
             Input::Key(key, mods, stroke) => {
                 if self.tell_key("keydown", key, mods, stroke) {
@@ -1026,10 +1129,12 @@ impl View {
             Input::Compose(t) => {
                 self.fill_in(|f, at| f.compose(t.map(|t| t.into_string()), at));
             }
-            Input::Wheel(point, by, mods) => {
+            Input::Wheel(point, by, mods) | Input::Notch(point, by, mods) => {
+                // What has been shown further down is there already.
+                let there = self.means.ahead.is_off(self.id);
                 self.means.ahead.take(self.id);
                 if self.tell_wheel(point, by, mods) {
-                    self.wheel(point, by, mods_of(mods));
+                    self.wheel(point, by, mods_of(mods), notch && !there);
                 }
             }
             Input::Pointer(kind, point, mods) => {
@@ -1097,6 +1202,11 @@ impl View {
         {
             return;
         }
+        if k.key == Key::Tab && plain {
+            self.tab_with(k.mods.shift, |f, at| f.key(k, primary, at));
+            self.acts.typed = None;
+            return;
+        }
         let done = self.fill_in(|f, at| f.key(k, primary, at));
         self.acts.typed = None;
         if done || self.reading_key(k) {
@@ -1145,7 +1255,7 @@ impl View {
         true
     }
 
-    fn wheel(&mut self, point: P, (dx, dy): P, mods: Modifiers) {
+    fn wheel(&mut self, point: P, (dx, dy): P, mods: Modifiers, notch: bool) {
         if !mods.shift
             && dy != 0
             && self.fill_in(|f, at| f.wheel(point, dy, at).unwrap_or(Did::Nothing))
@@ -1154,9 +1264,14 @@ impl View {
         }
         let by = turned((dx, dy), mods.shift);
         let mut moved = false;
-        self.scroll_by_hand(|laid, at, view| {
+        let turn = |laid: &Laid, at: &mut px_layout::scroll::Positions, view: P| {
             moved = laid.scroll_under(point, by, at, view);
-        });
+        };
+        if notch {
+            self.roll(turn);
+        } else {
+            self.scroll_by_hand(turn);
+        }
         if self.load.within.is_some() && !moved {
             self.out.push(FromPage::Unscrolled { page: self.id, by });
         }
@@ -1494,8 +1609,8 @@ impl View {
                 self.see_pointer_again();
             }
             self.tell();
-            // A page that takes long to draw leaves as much time for everything else.
-            self.next = now + (now.elapsed() * 2).max(FRAME);
+            // A page that takes long to draw leaves time for everything else.
+            self.next = now + (now.elapsed() * 3 / 2).max(FRAME);
             if wants {
                 self.beat = self.next;
             }
@@ -1635,7 +1750,9 @@ impl View {
                 })
             })
             .flatten();
-        self.means.ahead.put(page, canvas, glance, &mut self.out);
+        self.means
+            .ahead
+            .put(page, (canvas, at.document.1), glance, &mut self.out);
     }
 
     fn tell(&mut self) {

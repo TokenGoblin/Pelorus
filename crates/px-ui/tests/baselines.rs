@@ -19,6 +19,7 @@ use px_ui::address::UrlDisplay;
 use px_ui::geom::{Point, Scale, Size};
 use px_ui::input::{Button, Event, Key, KeyEvent, PointerEvent, PointerKind};
 use px_ui::paint::paint_preview;
+use px_ui::saying::{Said, Wanted};
 use px_ui::tabs::{Tab, TabId};
 use px_ui::theme::Theme;
 use px_ui::{Chrome, PlatformConfig};
@@ -155,6 +156,24 @@ fn idle_2x() -> Chrome {
     c
 }
 
+/// A page that came unencrypted, and the question before a form goes to such an address.
+fn plain() -> Chrome {
+    let n = Noto::load();
+    let mut c = base();
+    c.set_url(UrlDisplay::from_parts("http://", "", "shop.example", "/pay").noted("Not encrypted"));
+    c.set_saying(
+        Some(Said {
+            number: 1,
+            site: "shop.example".into(),
+            text: px_brand::ui::SEND_PLAIN_WORDS.replace("{}", "pay.example"),
+            wanted: Wanted::Plain,
+            again: false,
+        }),
+        &n,
+    );
+    c
+}
+
 struct Scene {
     id: &'static str,
     theme: Theme,
@@ -201,6 +220,11 @@ const SCENES: &[Scene] = &[
         id: "chrome-light-hover-2x",
         theme: Theme::Light,
         build: hover_controls_2x,
+    },
+    Scene {
+        id: "chrome-light-plain",
+        theme: Theme::Light,
+        build: plain,
     },
 ];
 

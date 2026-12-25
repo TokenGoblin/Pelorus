@@ -132,6 +132,7 @@ impl Shell {
             Input::KeyUp(..)
                 | Input::Pointer(Pointer::Move | Pointer::Up | Pointer::Leave, ..)
                 | Input::Wheel(..)
+                | Input::Notch(..)
                 | Input::Elsewhere
         );
         if let Some(d) = self.docs.get_mut(&doc).filter(|_| acts) {
@@ -170,6 +171,13 @@ impl Shell {
     /// An event that is a page's: what is typed goes to `doc`, and what the pointer does to
     /// what it is over in `top`.
     fn page_input(&mut self, top: DocId, doc: DocId, ev: &Event) {
+        // What Tab may still do ends with whatever the reader does next.
+        match ev {
+            Event::Key(k) if k.key == Key::Tab => self.tabs_on = 2 * self.tree_of(top).len(),
+            Event::KeyUp(_) => {}
+            Event::Pointer(p) if matches!(p.kind, PointerKind::Move) => {}
+            _ => self.tabs_on = 0,
+        }
         match ev {
             Event::Key(k) => {
                 let k = *k;
@@ -215,9 +223,9 @@ impl Shell {
                 }
                 let (at, scale) = (self.in_view(w.pos), self.chrome.scale());
                 let mods = mods_of(w.mods);
-                self.wheel_at = Some((at, mods));
+                self.wheel_at = Some((at, mods, w.notch));
                 let (doc, at) = self.page_at(top, at);
-                self.turn_wheel(doc, at, (w.dx * scale, w.dy * scale), mods);
+                self.turn_wheel(doc, at, (w.dx * scale, w.dy * scale), (mods, w.notch));
             }
             Event::Pointer(p) => {
                 let inside = p.kind != PointerKind::Leave && self.chrome.is_page_point(p.pos);

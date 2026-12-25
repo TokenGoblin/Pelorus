@@ -27,6 +27,7 @@
 //! watching what the process actually opens.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::http1::{Http1Error, ResponseHead};
 use crate::partition::PartitionKey;
@@ -176,6 +177,8 @@ pub struct RequestSpec {
     pub talk: Option<Arc<Mouth>>,
     /// The nearest place it may go to.
     pub nearest: Place,
+    /// How long a server that says nothing yet is waited for, when that is less than usual.
+    pub hurry: Option<Duration>,
     /// Test-only: connect here instead of resolving the key's host. Lets a
     /// test give a non-loopback name to a loopback server, which mixed-content
     /// and cross-site scenarios need. Absent from a build without `testing`.
@@ -195,6 +198,7 @@ impl RequestSpec {
             take: None,
             talk: None,
             nearest: Place::Computer,
+            hurry: None,
             #[cfg(feature = "testing")]
             connect_to: None,
         }

@@ -777,7 +777,7 @@ impl Shell {
             Act::Scroll(_, by) => {
                 let v = self.view();
                 let (doc, at) = self.page_at(top, (v.w / 2, v.h / 2));
-                self.turn_wheel(doc, at, (0, *by), Mods::default());
+                self.turn_wheel(doc, at, (0, *by), (Mods::default(), false));
                 return Stage::After;
             }
             Act::Picture(_) => return Stage::Picture,

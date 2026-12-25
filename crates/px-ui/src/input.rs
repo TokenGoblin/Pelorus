@@ -166,7 +166,12 @@ pub struct WheelEvent {
     pub dx: i32,
     pub dy: i32,
     pub mods: Modifiers,
+    /// It was a wheel that goes by notches, and by whole ones.
+    pub notch: bool,
 }
+
+/// How many logical pixels a notch of a wheel is: what sites reckon with.
+pub const NOTCH: i32 = 100;
 
 impl WheelEvent {
     pub fn new(x: i32, y: i32, dx: i32, dy: i32) -> WheelEvent {
@@ -175,6 +180,7 @@ impl WheelEvent {
             dx,
             dy,
             mods: Modifiers::NONE,
+            notch: false,
         }
     }
 }

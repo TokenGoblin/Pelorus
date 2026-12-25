@@ -745,13 +745,14 @@ fn paint_saying(p: &mut Painter, chrome: &Chrome) {
         Wanted::Word => (ui::PAGE_ASKS, ui::OK, ui::CANCEL),
         Wanted::Text(_) => (ui::PAGE_WANTS_TEXT, ui::OK, ui::CANCEL),
         Wanted::Leave => (ui::LEAVE_PAGE, ui::LEAVE, ui::STAY),
+        Wanted::Plain => (ui::SEND_PLAIN, ui::SEND, ui::DO_NOT_SEND),
     };
     p.text(head, size, l.head.x, l.head, rgb(c.muted, 255));
     let site = text::fit(p.shaper, &said.site, lay::TEXT_ADDRESS * k, l.site.w * k);
     p.text(&site, lay::TEXT_ADDRESS, l.site.x, l.site, rgb(c.blue, 255));
     if !l.quote.is_empty() {
         // In a box are the page's words only.
-        if said.wanted != Wanted::Leave {
+        if !said.wanted.is_ours() {
             p.squircle(l.quote, 9, rgb(c.surfaces.hairline, 130));
         }
         for (at, line) in &l.lines {
@@ -906,16 +907,12 @@ pub fn paint_preview(
         (peak * 9 / 10) as u8,
     );
     shape::shadow(&mut list, win, radius, 2 * k, 10 * k, (peak / 2) as u8);
-    paint(
-        chrome,
-        shaper,
-        theme,
-        Point {
-            x: margin.x * k,
-            y: margin.y * k,
-        },
-        &mut list,
-    );
+    let at = Point {
+        x: margin.x * k,
+        y: margin.y * k,
+    };
+    paint(chrome, shaper, theme, at, &mut list);
+    paint_panels(chrome, shaper, theme, at, &mut list);
     (list, canvas)
 }
 
@@ -1203,12 +1200,17 @@ fn paint_address(p: &mut Painter, chrome: &Chrome, layout: &Layout) {
         // sub-pixel remainder is lost between them.
         let mut pen_au = layout.text_x * k * AU_PER_PX;
         let base = text::baseline_in(p.shaper, lay::TEXT_ADDRESS * k, f.y * k, f.h * k);
-        for seg in &a.display().segments {
+        let shown = a.display();
+        let note = (!shown.note.is_empty()).then(|| (format!("{}  ", shown.note), c.muted));
+        let parts = shown.segments.iter().map(|seg| {
             let col = match seg.emphasis {
                 Emphasis::Strong => c.text,
                 Emphasis::Muted => c.muted,
             };
-            let shaped = p.shaper.shape(&seg.text, lay::TEXT_ADDRESS * k);
+            (seg.text.clone(), col)
+        });
+        for (words, col) in note.into_iter().chain(parts) {
+            let shaped = p.shaper.shape(&words, lay::TEXT_ADDRESS * k);
             let glyph_x = pen_au / AU_PER_PX;
             text::push(
                 p.list,

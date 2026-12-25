@@ -37,6 +37,8 @@ const PATIENCE: usize = 64;
 /// What the scripts of a page have been told.
 #[derive(Default)]
 pub(crate) struct Acts {
+    /// Where the keyboard is, if it was told.
+    pub keys: Option<px_ipc::page::Keys>,
     /// The element under the pointer.
     over: Option<NodeId>,
     /// The one it was pressed on.

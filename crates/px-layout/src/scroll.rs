@@ -28,9 +28,7 @@
 //!
 //! A scroller always starts at its top left and goes right and down: content that
 //! overflows to the left of a right-to-left one cannot be reached. Sticky inline
-//! boxes stay where they are. `overflow: hidden` on the document's block axis is not
-//! honoured: it is what a page's script sets and takes back, and nothing here runs
-//! one, so a page that starts with it would be stuck at its top.
+//! boxes stay where they are.
 
 use std::collections::BTreeMap;
 
@@ -201,8 +199,8 @@ pub struct ScrollTree {
     places: Vec<Place>,
     /// The size of what scrolls with the page.
     document: LogicalSize,
-    /// The page does not scroll along its inline axis by hand.
-    inline_hidden: bool,
+    /// Along which of its axes the page does not scroll by hand.
+    held: (bool, bool),
 }
 
 impl ScrollTree {
@@ -343,11 +341,16 @@ impl ScrollTree {
         }
     }
 
+    /// The page is in a frame that says it is not to scroll (`scrolling=no`).
+    pub(crate) fn hold(&mut self) {
+        self.held = (true, true);
+    }
+
     /// Whether the reader can scroll a space along its inline and its block axis.
     #[must_use]
     pub fn by_hand(&self, s: SpaceId) -> (bool, bool) {
         match self.spaces.get(s.index()).map(|s| &s.moves) {
-            Some(Moves::Document) => (!self.inline_hidden, true),
+            Some(Moves::Document) => (!self.held.0, !self.held.1),
             Some(Moves::Scroller(b)) => b.by_hand,
             _ => (false, false),
         }
@@ -525,10 +528,13 @@ pub(crate) fn build(tree: &FragmentTree, inputs: &Inputs<'_, '_>) -> ScrollTree 
         ],
         places: vec![Place::default(); tree.len()],
         document: facts.document(tree, root, inputs.viewport),
-        inline_hidden: inputs
+        held: inputs
             .viewport_overflow
             .and_then(|n| computed_style(inputs.dom, n))
-            .is_some_and(|s| matches!(s.clone_overflow_x(), Overflow::Hidden | Overflow::Clip)),
+            .map_or((false, false), |s| {
+                let held = |o| matches!(o, Overflow::Hidden | Overflow::Clip);
+                (held(s.clone_overflow_x()), held(s.clone_overflow_y()))
+            }),
     };
     // The scrolling space each space is in, or is.
     let mut ports = vec![SpaceId::VIEWPORT, SpaceId::DOCUMENT];

@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use px_ipc::page::{FromPage, Input, Look, MAX_CHUNK_BYTES, PageId, Raw, ToPage};
+use px_ipc::page::{FromPage, Look, MAX_CHUNK_BYTES, PageId, Raw, ToPage};
 use px_layout::scroll::Positions;
 use px_paint::raster::Canvas;
 
@@ -57,8 +57,9 @@ struct Turn {
 
 #[derive(Default)]
 struct Shown {
-    /// What the window has.
+    /// What the window has, and how far down the page that is.
     sent: Option<Canvas>,
+    down: i32,
     glance: Option<Glance>,
     /// Wheels that were said in their turn, and those of them that the page has taken.
     heard: u64,
@@ -81,10 +82,53 @@ struct Inner {
 #[derive(Clone, Default)]
 pub struct Ahead(Arc<Mutex<Inner>>);
 
-/// The rows of a picture that are not as they were in the one before.
-fn rows(page: PageId, old: Option<&Canvas>, now: &Canvas, out: &mut Vec<FromPage>) {
+/// Fewer rows than this that only moved are said as they are.
+const FEW: usize = 8;
+
+/// The rows of `now` that are those of `old` from `by` further down: from which on, and how many.
+/// In an order in which each can be moved in place after the other.
+fn moved(old: &Canvas, now: &Canvas, by: i32) -> Vec<(usize, usize)> {
+    let row = (now.width as usize * 4).max(1);
+    let (Ok(by), Ok(by16)) = (isize::try_from(by), i16::try_from(by)) else {
+        return Vec::new();
+    };
+    if by16 == 0 {
+        return Vec::new();
+    }
+    let was = |y: usize| {
+        let y = y.checked_add_signed(by)?;
+        old.pixels.get(y * row..(y + 1) * row)
+    };
+    let mut runs = Vec::new();
+    let mut from = 0;
+    let count = now.pixels.len() / row;
+    for (y, is) in now.pixels.chunks_exact(row).enumerate() {
+        if was(y) != Some(is) {
+            runs.push((from, y - from));
+            from = y + 1;
+        }
+    }
+    runs.push((from, count.saturating_sub(from)));
+    runs.retain(|r| r.1 >= FEW);
+    if by < 0 {
+        runs.reverse();
+    }
+    runs
+}
+
+/// The rows of a picture that are not as they were in the one before, which was scrolled by so
+/// much less.
+fn rows(page: PageId, old: Option<&Canvas>, now: &Canvas, by: i32, out: &mut Vec<FromPage>) {
     let row = (now.width as usize * 4).max(1);
     let old = old.filter(|c| (c.width, c.height) == (now.width, now.height));
+    let there = old.map(|o| moved(o, now, by)).unwrap_or_default();
+    for (y, rows) in &there {
+        if let (Ok(y), Ok(rows), Ok(by)) =
+            (u16::try_from(*y), u16::try_from(*rows), i16::try_from(by))
+        {
+            out.push(FromPage::Slid { page, y, rows, by });
+        }
+    }
     let most = (MAX_CHUNK_BYTES / row).max(1);
     let mut send = |from: usize, to: usize| {
         let bytes = now.pixels.get(from * row..to * row);
@@ -97,7 +141,8 @@ fn rows(page: PageId, old: Option<&Canvas>, now: &Canvas, out: &mut Vec<FromPage
     let mut run: Option<usize> = None;
     let count = now.pixels.len() / row;
     for (y, is) in now.pixels.chunks_exact(row).enumerate() {
-        let same = old.is_some_and(|o| o.pixels.get(y * row..(y + 1) * row) == Some(is));
+        let same = there.iter().any(|(a, n)| (*a..a + n).contains(&y))
+            || old.is_some_and(|o| o.pixels.get(y * row..(y + 1) * row) == Some(is));
         match (run, !same) {
             (None, true) => run = Some(y),
             (Some(from), true) if y - from >= most => {
@@ -124,7 +169,7 @@ fn rows(page: PageId, old: Option<&Canvas>, now: &Canvas, out: &mut Vec<FromPage
 impl Shown {
     /// The page as it was, scrolled by what it has not heard of. `None` when that moves
     /// nothing, or when only the page can draw it.
-    fn further(&self) -> Option<Canvas> {
+    fn further(&self) -> Option<(Canvas, i32)> {
         let g = self.glance.as_ref()?;
         let view = (i32::from(g.look.size.0), i32::from(g.look.size.1));
         let mut at = g.at.clone();
@@ -132,7 +177,8 @@ impl Shown {
         for t in &self.turns {
             moved |= g.turn(t.point, t.by, &mut at, view);
         }
-        moved.then(|| g.picture(&at)).flatten()
+        let down = at.document.1;
+        moved.then(|| Some((g.picture(&at)?, down))).flatten()
     }
 }
 
@@ -162,10 +208,12 @@ impl Ahead {
                 return false;
             }
             ToPage::Ahead { page, point, by } => (*page, *point, *by),
-            ToPage::Input {
-                page,
-                input: Input::Wheel(point, by, mods),
-            } => (*page, *point, crate::view::turned(*by, mods.shift)),
+            ToPage::Input { page, input } => {
+                let Some((point, by, mods)) = input.turn() else {
+                    return false;
+                };
+                (*page, point, crate::view::turned(by, mods.shift))
+            }
             _ => return false,
         };
         let mut inner = self.inner();
@@ -243,7 +291,7 @@ impl Ahead {
     pub(crate) fn put(
         &self,
         page: PageId,
-        now: Canvas,
+        (now, down): (Canvas, i32),
         glance: Option<Glance>,
         out: &mut Vec<FromPage>,
     ) {
@@ -255,8 +303,14 @@ impl Ahead {
         let before = before.filter(|t| t.by_then > done).count();
         s.turns.retain(|t| t.by_then > done);
         (s.seen, s.off) = (before, s.off && before > 0);
-        rows(page, s.sent.as_ref(), &now, out);
-        s.sent = Some(now);
+        rows(
+            page,
+            s.sent.as_ref(),
+            &now,
+            down.saturating_sub(s.down),
+            out,
+        );
+        (s.sent, s.down) = (Some(now), down);
         s.glance = glance;
         inner.unsaid = true;
     }
@@ -308,9 +362,10 @@ impl Ahead {
                 continue;
             }
             s.seen = s.turns.len();
-            if let Some(canvas) = s.further() {
-                rows(*page, s.sent.as_ref(), &canvas, &mut out);
-                s.sent = Some(canvas);
+            if let Some((canvas, down)) = s.further() {
+                let by = down.saturating_sub(s.down);
+                rows(*page, s.sent.as_ref(), &canvas, by, &mut out);
+                (s.sent, s.down) = (Some(canvas), down);
                 s.off = true;
             }
         }

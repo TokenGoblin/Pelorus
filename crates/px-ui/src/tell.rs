@@ -559,6 +559,7 @@ impl Teller<'_> {
             Wanted::Word => ui::PAGE_ASKS,
             Wanted::Text(_) => ui::PAGE_WANTS_TEXT,
             Wanted::Leave => ui::LEAVE_PAGE,
+            Wanted::Plain => ui::SEND_PLAIN,
         };
         let t = self.put(WINDOW, panel, Kind::Dialog, head, l.panel);
         t.is = Marks::LIVE.with(Marks::URGENT);
@@ -573,6 +574,7 @@ impl Teller<'_> {
         }
         let (no, yes) = match said.wanted {
             Wanted::Leave => (ui::STAY, ui::LEAVE),
+            Wanted::Plain => (ui::DO_NOT_SEND, ui::SEND),
             _ => (ui::CANCEL, ui::OK),
         };
         for (n, part, name, r) in [
@@ -657,8 +659,12 @@ fn shown(address: &AddressBar) -> String {
     if address.is_editing() {
         return address.text().to_owned();
     }
-    let parts = address.display().segments.iter();
-    parts.map(|s| s.text.as_str()).collect()
+    let address = address.display();
+    let parts: String = address.segments.iter().map(|s| s.text.as_str()).collect();
+    if address.note.is_empty() {
+        return parts;
+    }
+    format!("{}, {parts}", address.note)
 }
 
 fn union(a: Rect, b: Rect) -> Rect {

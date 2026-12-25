@@ -91,7 +91,7 @@ pub struct BorderSide {
 /// `K = infinity` (`square`) or `-infinity` (`notch`) and every `n` the
 /// rasterizer cannot tell from it. `Concave` is `K < 0`: the same curve mirrored,
 /// bulging into the box (`scoop` is `K = -1`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CornerShape {
     /// `K >= 0`.
     Convex(u16),

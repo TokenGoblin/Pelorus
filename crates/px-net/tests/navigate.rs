@@ -141,6 +141,7 @@ fn form(from: &Document, url: &str, body: &str) -> Ask {
         form: true,
         taker: None,
         anew: false,
+        as_it_is: false,
         named: None,
         saves: false,
     }

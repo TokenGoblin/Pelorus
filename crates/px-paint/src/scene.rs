@@ -19,6 +19,7 @@
 //! squircle, in a grey that shows on light and dark alike.
 
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 use px_css::controls::Zoom;
 use px_dom::NodeId;
@@ -136,7 +137,13 @@ pub struct Scene {
     inner: Option<usize>,
     /// How large scrollbars are.
     zoom: Zoom,
+    /// Between which heights each run of text is, with what it can reach over that.
+    texts: OnceLock<Vec<(Au, Au)>>,
 }
+
+/// How far a glyph is drawn from its place at most, in sizes of its font. Nothing that is
+/// read comes near that, and what a page has further away is not on the screen.
+const GLYPH_REACH: i32 = 12;
 
 impl Scene {
     pub(crate) fn new(scroll: ScrollTree, zoom: u32) -> Self {
@@ -323,7 +330,7 @@ impl Scene {
         inside: &mut dyn FnMut(&mut DisplayList, Place<'_>),
     ) -> DisplayList {
         let bars = self.bars(positions, viewport);
-        self.drawn_with(positions, viewport, &bars, inside)
+        self.drawn_with(positions, viewport, &bars, true, inside)
     }
 
     /// The same, not scrolled and without anything to scroll it by.
@@ -333,21 +340,51 @@ impl Scene {
         viewport: LogicalSize,
         inside: &mut dyn FnMut(&mut DisplayList, Place<'_>),
     ) -> DisplayList {
-        self.drawn_with(&Positions::default(), viewport, &[], inside)
+        self.drawn_with(&Positions::default(), viewport, &[], false, inside)
     }
 
+    /// See [`Scene::texts`].
+    fn texts(&self) -> &[(Au, Au)] {
+        self.texts.get_or_init(|| {
+            let of = |item: &Item| match item {
+                Item::GlyphRun {
+                    size, start, len, ..
+                } => {
+                    let glyphs = self.list.run_glyphs(*start, *len).unwrap_or_default();
+                    let reach = size.0.saturating_mul(GLYPH_REACH);
+                    let top = glyphs.iter().map(|g| g.y.0).min().unwrap_or(0);
+                    let bottom = glyphs.iter().map(|g| g.y.0).max().unwrap_or(0);
+                    (
+                        Au(top.saturating_sub(reach)),
+                        Au(bottom.saturating_add(reach)),
+                    )
+                }
+                _ => (Au(0), Au(0)),
+            };
+            self.list.items.iter().map(of).collect()
+        })
+    }
+
+    /// `seen` when only what is in the viewport matters: text that is out of it is left out.
     fn drawn_with(
         &self,
         positions: &Positions,
         viewport: LogicalSize,
         bars: &[Bar],
+        seen: bool,
         inside: &mut dyn FnMut(&mut DisplayList, Place<'_>),
     ) -> DisplayList {
         let offsets = self.scroll.offsets(positions, viewport);
         let mut out = DisplayList {
             items: Vec::with_capacity(self.list.items.len() + bars.len()),
-            ..self.list.clone()
+            glyphs: Vec::new(),
+            images: self.list.images.clone(),
+            gradients: self.list.gradients.clone(),
+            effects: self.list.effects.clone(),
         };
+        let texts = self.texts();
+        // In a box that is turned, or that an effect smears, it may be seen from further away.
+        let mut within = 0_usize;
         let draw = |out: &mut DisplayList, space: SpaceId| {
             for b in bars.iter().filter(|b| b.space == space) {
                 out.push(thumb_item(b.thumb, b.color));
@@ -383,6 +420,23 @@ impl Scene {
                 .and_then(|(_, s)| offsets.get(s.index()).copied())
                 .unwrap_or_default();
             let mut item = *item;
+            match &mut item {
+                Item::PushTurn { .. } | Item::PushEffect { .. } => within += 1,
+                Item::PopTurn | Item::PopEffect => within = within.saturating_sub(1),
+                Item::GlyphRun { start, len, .. } => {
+                    let (top, bottom) = texts.get(i).copied().unwrap_or_default();
+                    let below = top.0.saturating_add(d.1.0) >= viewport.block.0;
+                    let above = bottom.0.saturating_add(d.1.0) < 0;
+                    if seen && within == 0 && (below || above) {
+                        continue;
+                    }
+                    // Its glyphs come along.
+                    let glyphs = self.list.run_glyphs(*start, *len).unwrap_or_default();
+                    *start = u32::try_from(out.glyphs.len()).unwrap_or(u32::MAX);
+                    out.glyphs.extend_from_slice(glyphs);
+                }
+                _ => {}
+            }
             shift(&mut item, &mut out.glyphs, d);
             out.items.push(item);
         }

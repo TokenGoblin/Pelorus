@@ -122,7 +122,10 @@ fn join(last: &mut ToPage, next: &ToPage) -> bool {
                 *input = new.clone();
                 true
             }
-            (Input::Wheel(at, by, m), Input::Wheel(to, more, n)) if at == to && m == n => {
+            (Input::Wheel(at, by, m), Input::Wheel(to, more, n))
+            | (Input::Notch(at, by, m), Input::Notch(to, more, n))
+                if at == to && m == n =>
+            {
                 by.0 = by.0.saturating_add(more.0);
                 by.1 = by.1.saturating_add(more.1);
                 true
@@ -197,21 +200,19 @@ impl Pages for Remote {
             }
         }
         // One that does not answer yet can be shown scrolled all the same.
-        if let ToPage::Input {
-            page,
-            input: Input::Wheel(point, by, mods),
-        } = &message
+        if let ToPage::Input { page, input } = &message
+            && let Some((point, by, mods)) = input.turn()
             && let Some(p) = self.processes.get_mut(i)
             && p.ticks.0 != p.ticks.1
         {
             let by = if mods.shift && by.0 == 0 {
                 (by.1, 0)
             } else {
-                *by
+                by
             };
             p.process.tell(&ToPage::Ahead {
                 page: *page,
-                point: *point,
+                point,
                 by,
             });
         }
@@ -238,6 +239,7 @@ impl Pages for Remote {
     fn news(&mut self) -> Vec<News> {
         let mut out: Vec<News> = self.gone.drain(..).map(News::Gone).collect();
         let mut faults = Vec::new();
+        let mut answered = false;
         self.processes.retain_mut(|p| {
             loop {
                 match p.process.hear() {
@@ -247,6 +249,7 @@ impl Pages for Remote {
                             break;
                         }
                         p.ticks.1 = n;
+                        answered = true;
                     }
                     Ok(Some(message)) => {
                         if let FromPage::Asks { page, number, .. } = &message {
@@ -276,6 +279,11 @@ impl Pages for Remote {
                 Lost::Unconfined => Some(px_brand::ui::NO_SANDBOX),
                 Lost::Ended | Lost::Protocol => None,
             };
+        }
+        if answered {
+            // What waited for that goes now: nobody comes back for it when that was all that
+            // was said.
+            self.flush();
         }
         out
     }

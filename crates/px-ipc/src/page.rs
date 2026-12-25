@@ -325,6 +325,8 @@ pub struct Within {
     /// The page around it, and the frame there, when that is of its own origin and in its
     /// process: the two may do with each other what they like.
     pub of: Option<(PageId, FrameNo)>,
+    /// It is not to scroll (`scrolling=no`).
+    pub still: bool,
 }
 
 /// A frame of a page, by the number its process gave it.
@@ -388,6 +390,8 @@ pub struct FrameSaid {
     pub policy: ShortText,
     /// `name`.
     pub name: ShortText,
+    /// `scrolling=no`.
+    pub still: bool,
 }
 
 /// Whole pixels of a page area: x, y, width and height.
@@ -558,6 +562,23 @@ pub enum Input {
     Wheel((i32, i32), (i32, i32), Mods),
     /// The reader pressed somewhere outside of the page.
     Elsewhere,
+    /// As [`Input::Wheel`], of a wheel that goes by notches: the page comes there in a moment
+    /// and not at once.
+    Notch((i32, i32), (i32, i32), Mods),
+}
+
+/// Where the wheel was turned, how far, and what was held down.
+pub type Turn = ((i32, i32), (i32, i32), Mods);
+
+impl Input {
+    /// Where the wheel was turned, how far, and what was held down, if this is about that.
+    #[must_use]
+    pub fn turn(&self) -> Option<Turn> {
+        match self {
+            Self::Wheel(at, by, mods) | Self::Notch(at, by, mods) => Some((*at, *by, *mods)),
+            _ => None,
+        }
+    }
 }
 
 /// What the window would have a page do for a program that the reader lets use it
@@ -942,6 +963,24 @@ pub enum ToPage {
         key: u64,
         /// How.
         how: Use,
+    },
+    /// Where the keyboard is now, of the pages that are in each other in a tab (ADR 103).
+    /// Whether the window has it is not told.
+    Keys {
+        /// The page.
+        page: PageId,
+        /// Where.
+        keys: Keys,
+    },
+    /// The reader has pressed Tab, and this page is where it goes on: the answer to
+    /// [`FromPage::Tabbed`] of another.
+    Tabbed {
+        /// The page.
+        page: PageId,
+        /// Backwards.
+        back: bool,
+        /// It comes into the page. Otherwise it goes on from the frame that has the keyboard.
+        begins: bool,
     },
 }
 
@@ -1654,6 +1693,28 @@ pub enum FromPage {
         /// No more of this follows.
         last: bool,
     },
+    /// Tab leads out of the page (ADR 103).
+    Tabbed {
+        /// The page.
+        page: PageId,
+        /// Into what is in this frame, or to the page around.
+        to: Option<FrameNo>,
+        /// Backwards.
+        back: bool,
+    },
+    /// Rows of the picture of it are as others were in the last one, further up or down: of a
+    /// page that is scrolled these are most. Before the [`FromPage::Rows`] of the same picture,
+    /// one after the other.
+    Slid {
+        /// The page.
+        page: PageId,
+        /// The first of them.
+        y: u16,
+        /// How many there are.
+        rows: u16,
+        /// How much further down they were.
+        by: i16,
+    },
 }
 
 /// How a page would have a lock ([`FromPage::Lock`]).
@@ -1680,6 +1741,17 @@ pub struct LockThere {
     pub whose: u32,
 }
 
+/// Where the keyboard is, as a page is told ([`ToPage::Keys`]).
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Keys {
+    /// In the page itself.
+    Own,
+    /// In what is in this frame.
+    In(FrameNo),
+    /// In a page that is not in it.
+    Away,
+}
+
 /// Where a page would have the keyboard ([`FromPage::Focus`]).
 #[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Focus {
@@ -1704,6 +1776,7 @@ impl FromPage {
             | Self::Ready { page }
             | Self::Whole { page, .. }
             | Self::Title { page, .. }
+            | Self::Slid { page, .. }
             | Self::Rows { page, .. }
             | Self::Drawn { page, .. }
             | Self::At { page, .. }
@@ -1744,6 +1817,7 @@ impl FromPage {
             | Self::Stays { page, .. }
             | Self::Takes { page, .. }
             | Self::Focus { page, .. }
+            | Self::Tabbed { page, .. }
             | Self::Print { page }
             | Self::Printed { page, .. }
             | Self::Keep { page, .. }
@@ -1822,6 +1896,8 @@ impl ToPage {
             | Self::Locks { page, .. }
             | Self::Listen { page, .. }
             | Self::Use { page, .. }
+            | Self::Keys { page, .. }
+            | Self::Tabbed { page, .. }
             | Self::Shelf { page, .. }
             | Self::Kept { page, .. }
             | Self::HadItsTurn { page, .. }

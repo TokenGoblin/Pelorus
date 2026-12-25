@@ -48,6 +48,7 @@ const ACCENT: &str = "accent-color";
 const INSIDE: &str = "break-inside";
 
 const WRAP: &str = "text-wrap-style";
+const SKIP: &str = "text-decoration-skip-ink";
 
 /// What `@page` rules say of the paper. Stylo has them in its other half only, so they are
 /// read as rules for the root, whose cascade is the one that they have among themselves.
@@ -64,7 +65,8 @@ const PAPER: [Lacking; 6] = [
 /// The widths of a line.
 const WIDTH: &str = "<length>|thin|medium|thick";
 
-const ALL: [Lacking; 44] = [
+const ALL: [Lacking; 45] = [
+    any(SKIP, true, "auto"),
     any(WRAP, true, "auto"),
     any(INSIDE, false, "auto"),
     any("break-before", false, "auto"),
@@ -1415,6 +1417,11 @@ pub(crate) fn resizes(style: &ComputedValues) -> (bool, bool) {
 #[must_use]
 pub fn balances(style: &ComputedValues) -> bool {
     value(style, WRAP).is_some_and(|v| v.eq_ignore_ascii_case("balance"))
+}
+
+/// `text-decoration-skip-ink`: whether a line under text stops for what it meets.
+pub(crate) fn skips_ink(style: &ComputedValues) -> bool {
+    value(style, SKIP).is_none_or(|v| !v.eq_ignore_ascii_case("none"))
 }
 
 /// `-webkit-line-clamp`: after how many lines a block ends, with an ellipsis where there

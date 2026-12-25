@@ -5,9 +5,11 @@
 //! on the screen, so Up, Down, Home and End over several lines are the caller's, who
 //! moves the caret with [`TextEdit::place`].
 //!
-//! Positions are byte offsets on `char` boundaries. Caret movement is by `char`, not by
-//! grapheme cluster, and ignores bidi order: both need segmentation and reordering
-//! tables that this crate does not carry.
+//! Positions are byte offsets on `char` boundaries. The caret moves by what a reader sees as
+//! one character or word ([`px_text::parts`]) and ignores bidi order.
+
+use px_text::emoji;
+use px_text::parts::{self, Parts};
 
 use crate::input::{Key, KeyEvent, PrimaryModifier};
 
@@ -60,8 +62,34 @@ pub struct TextEdit {
     doing: Doing,
 }
 
-fn is_word(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
+/// The lines of a text before and after byte `at`, which is in the first of both.
+fn line_from(text: &str, at: usize) -> usize {
+    let head = text.get(..at).unwrap_or("");
+    head.rfind('\n').map_or(0, |i| i + 1)
+}
+
+/// The words of the line that begins at `from`, and what is between them. Unlike the standard
+/// has it, a full stop between letters is between words: a site's name has several.
+fn words(text: &str, from: usize) -> Vec<(usize, usize, bool)> {
+    let line = text.get(from..).unwrap_or("");
+    let line = line.split('\n').next().unwrap_or("");
+    let mut start = 0;
+    let mut found = Vec::new();
+    for (end, word) in parts::ends(line, Parts::Words) {
+        let whole = line.get(start..end).unwrap_or("");
+        if word && whole.contains('.') && !whole.contains(char::is_numeric) {
+            for (at, dot) in whole.match_indices('.') {
+                let at = from + start + at;
+                let begin = found.last().map_or(from, |w: &(usize, usize, bool)| w.1);
+                found.push((begin, at, true));
+                found.push((at, at + dot.len(), false));
+            }
+        }
+        let begin = found.last().map_or(from, |w| w.1);
+        found.push((begin, from + end, word));
+        start = end;
+    }
+    found
 }
 
 impl TextEdit {
@@ -121,13 +149,14 @@ impl TextEdit {
         self.doing = Doing::Other;
     }
 
-    /// Put the caret before byte `at`, or the nearest before it that is a boundary;
-    /// with `extend` the selection goes on to there.
+    /// Put the caret before the character that byte `at` is in; with `extend` the selection
+    /// goes on to there.
     pub fn place(&mut self, at: usize, extend: bool) {
-        let mut at = at.min(self.text.len());
-        while !self.text.is_char_boundary(at) {
-            at -= 1;
-        }
+        let at = self.whole(at);
+        let at = match parts::around(&self.text, at) {
+            (_, true, _) => at,
+            (before, ..) => before,
+        };
         self.cursor = at;
         if !extend {
             self.anchor = at;
@@ -135,26 +164,29 @@ impl TextEdit {
         self.doing = Doing::Other;
     }
 
-    /// Select the word around byte `at`, or the run of other characters there.
-    pub fn select_word(&mut self, at: usize) {
-        let head = self.text.get(..at).unwrap_or("");
-        let tail = self.text.get(at..).unwrap_or("");
-        let word = tail
-            .chars()
-            .next()
-            .or_else(|| head.chars().next_back())
-            .is_some_and(is_word);
-        let same = |c: &char| is_word(*c) == word && *c != '\n';
-        let before: usize = head
-            .chars()
-            .rev()
-            .take_while(same)
-            .map(char::len_utf8)
-            .sum();
-        let after: usize = tail.chars().take_while(same).map(char::len_utf8).sum();
-        self.anchor = at.min(self.text.len()) - before;
-        self.cursor = at.min(self.text.len()) + after;
+    /// Select from byte `from` to `to`, also from the middle of what looks like one character:
+    /// that is what a script has asked for.
+    pub fn choose(&mut self, from: usize, to: usize) {
+        self.anchor = self.whole(from);
+        self.cursor = self.whole(to);
         self.doing = Doing::Other;
+    }
+
+    fn whole(&self, at: usize) -> usize {
+        let mut at = at.min(self.text.len());
+        while !self.text.is_char_boundary(at) {
+            at -= 1;
+        }
+        at
+    }
+
+    /// Select the word around byte `at`, or what is between words there.
+    pub fn select_word(&mut self, at: usize) {
+        let at = self.whole(at);
+        let words = words(&self.text, line_from(&self.text, at));
+        let here = words.iter().find(|w| w.1 > at).or(words.last());
+        let (from, to) = here.map_or((at, at), |w| (w.0, w.1));
+        self.choose(from, to);
     }
 
     /// Replace the selection with `s`, as it is: the caller decides what may go in.
@@ -248,30 +280,53 @@ impl TextEdit {
     }
 
     fn prev_char(&self, i: usize) -> usize {
-        self.text
-            .get(..i)
-            .and_then(|s| s.char_indices().next_back())
-            .map_or(0, |(j, _)| j)
+        parts::around(&self.text, i).0
     }
 
     fn next_char(&self, i: usize) -> usize {
-        self.text
-            .get(i..)
-            .and_then(|s| s.chars().next())
-            .map_or(self.text.len(), |c| i + c.len_utf8())
+        parts::around(&self.text, i).2
+    }
+
+    /// What Backspace takes away: an emoji as a whole, and of a letter with marks the last mark,
+    /// which was typed last.
+    fn before_last(&self, i: usize) -> usize {
+        let from = self.prev_char(i);
+        let last = self.text.get(from..i).unwrap_or("");
+        if emoji::sequence(last).is_some() || last == "\r\n" {
+            return from;
+        }
+        last.char_indices()
+            .next_back()
+            .map_or(from, |(j, _)| from + j)
     }
 
     fn prev_word(&self, i: usize) -> usize {
-        let head = self.text.get(..i).unwrap_or("");
-        let rest = head.trim_end_matches(|c| !is_word(c));
-        rest.trim_end_matches(is_word).len()
+        let mut line = line_from(&self.text, i);
+        loop {
+            let words = words(&self.text, line);
+            if let Some(w) = words.iter().rev().find(|w| w.2 && w.0 < i) {
+                return w.0;
+            }
+            if line == 0 {
+                return 0;
+            }
+            line = line_from(&self.text, line - 1);
+        }
     }
 
     fn next_word(&self, i: usize) -> usize {
-        let tail = self.text.get(i..).unwrap_or("");
-        let rest = tail.trim_start_matches(is_word);
-        let rest = rest.trim_start_matches(|c| !is_word(c));
-        self.text.len() - rest.len()
+        let mut line = line_from(&self.text, i);
+        loop {
+            let words = words(&self.text, line);
+            if let Some(w) = words.iter().find(|w| w.2 && w.0 > i) {
+                return w.0;
+            }
+            let rest = self.text.get(line..).unwrap_or("");
+            let Some(end) = rest.find('\n') else {
+                return self.text.len();
+            };
+            line += end + 1;
+        }
     }
 
     /// A key while editing.
@@ -284,7 +339,7 @@ impl TextEdit {
                 let to = if word {
                     self.prev_word(self.cursor)
                 } else {
-                    self.prev_char(self.cursor)
+                    self.before_last(self.cursor)
                 };
                 self.erase(to)
             }
@@ -419,6 +474,68 @@ mod tests {
         assert_eq!(e.cursor(), 3, "not in the middle of a letter");
         e.select_word(5);
         assert_eq!(e.selected_text(), Some("  "));
+    }
+
+    /// What looks like one character is one, and only its last mark goes by itself.
+    #[test]
+    fn a_character_is_what_the_reader_sees() {
+        let (rocket, flags, accent) = ("👩‍🚀", "🇳🇱🇫🇷", "e\u{301}");
+        let mut e = TextEdit::new(&format!("a{rocket}{flags}{accent}b"));
+        let stops = [0, 1, 1 + rocket.len()];
+        let stops = stops
+            .into_iter()
+            .chain([8, 16, 19].map(|n| 1 + rocket.len() + n));
+        let stops: Vec<usize> = stops.chain([e.text().len()]).collect();
+        press(&mut e, Key::Home, "");
+        for at in &stops {
+            assert_eq!(e.cursor(), *at);
+            press(&mut e, Key::Right, "");
+        }
+        for at in stops.iter().rev() {
+            assert_eq!(e.cursor(), *at);
+            press(&mut e, Key::Left, "");
+        }
+        e.place(5, false);
+        assert_eq!(e.cursor(), 1);
+        press(&mut e, Key::Delete, "");
+        assert_eq!(e.text(), format!("a{flags}{accent}b"));
+        press(&mut e, Key::End, "");
+        for left in [
+            format!("a{flags}{accent}"),
+            format!("a{flags}e"),
+            format!("a{flags}"),
+        ] {
+            press(&mut e, Key::Backspace, "");
+            assert_eq!(e.text(), left);
+        }
+        press(&mut e, Key::Backspace, "");
+        assert_eq!(e.text(), "a🇳🇱");
+
+        // A script may choose a part of one.
+        let mut e = TextEdit::new(accent);
+        e.choose(1, 3);
+        assert_eq!(e.selected_text(), Some("\u{301}"));
+    }
+
+    #[test]
+    fn words_are_those_of_the_language() {
+        let mut e = TextEdit::new("It's  你好世界\n\n  ok.");
+        e.select_word(3);
+        assert_eq!(e.selected_text(), Some("It's"));
+        e.select_word(7);
+        assert_eq!(e.selected_text(), Some("你好"));
+        press(&mut e, Key::Home, "");
+        for at in [6, 12, 22, 25, 25] {
+            press(&mut e, Key::Right, "c");
+            assert_eq!(e.cursor(), at);
+        }
+        for at in [22, 12, 6, 0, 0] {
+            press(&mut e, Key::Left, "c");
+            assert_eq!(e.cursor(), at);
+        }
+        // An empty line has no word.
+        e.select_word(19);
+        assert_eq!(e.selection(), None);
     }
 
     #[test]

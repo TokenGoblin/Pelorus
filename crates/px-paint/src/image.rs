@@ -37,6 +37,19 @@ struct Tap {
 struct Axis {
     taps: Vec<Vec<Tap>>,
     total: u64,
+    /// Whether every one of them is a single source pixel.
+    single: bool,
+}
+
+impl Axis {
+    fn new(taps: Vec<Vec<Tap>>, total: u64) -> Axis {
+        let whole = |t: &Vec<Tap>| matches!(t.as_slice(), [t] if t.weight == total);
+        Axis {
+            single: taps.iter().all(whole),
+            taps,
+            total,
+        }
+    }
 }
 
 fn clamp_src(i: i64, n: u32) -> u32 {
@@ -56,7 +69,7 @@ fn axis(n_src: u32, n_dst: u32, from: u32, to: u32, filter: ImageFilter) -> Axis
                     weight: 1,
                 }]);
             }
-            Axis { taps, total: 1 }
+            Axis::new(taps, 1)
         }
         ImageFilter::Smooth if n_dst >= n_src => {
             for i in from..to {
@@ -78,7 +91,7 @@ fn axis(n_src: u32, n_dst: u32, from: u32, to: u32, filter: ImageFilter) -> Axis
                 }
                 taps.push(v);
             }
-            Axis { taps, total: 256 }
+            Axis::new(taps, 256)
         }
         ImageFilter::Smooth => {
             for i in from..to {
@@ -99,10 +112,7 @@ fn axis(n_src: u32, n_dst: u32, from: u32, to: u32, filter: ImageFilter) -> Axis
                 }
                 taps.push(v);
             }
-            Axis {
-                taps,
-                total: n_src as u64,
-            }
+            Axis::new(taps, u64::from(n_src))
         }
     }
 }
@@ -119,58 +129,115 @@ pub fn scale(
     (y0, y1): (u32, u32),
     filter: ImageFilter,
 ) -> Vec<Color> {
-    let (sw, sh) = (img.width, img.height);
-    if sw == 0 || sh == 0 || dw == 0 || dh == 0 || x1 <= x0 || y1 <= y0 {
+    let Some(mut s) = Scaler::new(img, dw, dh, (x0, x1), (y0, y1), filter) else {
         return Vec::new();
-    }
-    if img.rgba.len() < (sw as usize) * (sh as usize) * 4 {
-        return Vec::new();
-    }
-    let ax = axis(sw, dw, x0, x1, filter);
-    let ay = axis(sh, dh, y0, y1, filter);
-    let total = ax.total * ay.total;
-    let px = |x: u32, y: u32| -> [u64; 4] {
-        let i = (y as usize * sw as usize + x as usize) * 4;
-        match img.rgba.get(i..i + 4) {
-            Some(&[r, g, b, a]) => [u64::from(r), u64::from(g), u64::from(b), u64::from(a)],
-            _ => [0; 4],
-        }
     };
     let mut out = Vec::with_capacity(((x1 - x0) as usize) * ((y1 - y0) as usize));
-    for ty in &ay.taps {
-        for tx in &ax.taps {
-            // Single tap each way: a straight copy (the Nearest case and 1:1).
-            if let ([a], [b]) = (ty.as_slice(), tx.as_slice())
-                && a.weight == ay.total
-                && b.weight == ax.total
-            {
-                let p = px(b.src, a.src);
-                out.push(Color {
-                    r: p[0] as u8,
-                    g: p[1] as u8,
-                    b: p[2] as u8,
-                    a: p[3] as u8,
-                });
-                continue;
+    for y in y0..y1 {
+        s.row(y, |c| out.push(c));
+    }
+    out
+}
+
+/// What pixels add up to, each times its weight: how solid they are, and their colours times
+/// that.
+type Sum = [u64; 4];
+
+/// A picture on its way to another size, row by row. A row of the source is summed up along
+/// itself once, and those sums are what the rows of the destination are made of: with whole
+/// numbers it comes to the same as summing up every pixel of a footprint.
+pub(crate) struct Scaler<'a> {
+    img: &'a ImageData,
+    ax: Axis,
+    ay: Axis,
+    y0: u32,
+    /// The rows of the source that were summed up last, and which they are.
+    kept: [(Option<u32>, Vec<Sum>); 2],
+    acc: Vec<Sum>,
+}
+
+impl<'a> Scaler<'a> {
+    /// For pixels `x0..x1` of the rows `y0..y1`; `None` when anything is degenerate.
+    pub(crate) fn new(
+        img: &'a ImageData,
+        dw: u32,
+        dh: u32,
+        (x0, x1): (u32, u32),
+        (y0, y1): (u32, u32),
+        filter: ImageFilter,
+    ) -> Option<Scaler<'a>> {
+        let (sw, sh) = (img.width, img.height);
+        if sw == 0 || sh == 0 || dw == 0 || dh == 0 || x1 <= x0 || y1 <= y0 {
+            return None;
+        }
+        if img.rgba.len() < (sw as usize) * (sh as usize) * 4 {
+            return None;
+        }
+        Some(Scaler {
+            img,
+            ax: axis(sw, dw, x0, x1, filter),
+            ay: axis(sh, dh, y0, y1, filter),
+            y0,
+            kept: Default::default(),
+            acc: Vec::new(),
+        })
+    }
+
+    /// Say what the pixels of row `y` are. Rows that share some of the source are best asked
+    /// for one after the other.
+    pub(crate) fn row(&mut self, y: u32, mut put: impl FnMut(Color)) {
+        let at = y.checked_sub(self.y0).map(|i| i as usize);
+        let Some(ty) = at.and_then(|i| self.ay.taps.get(i)) else {
+            return;
+        };
+        let wide = self.img.width as usize * 4;
+        let source = |y: u32| {
+            let at = y as usize * wide;
+            self.img.rgba.get(at..at + wide).unwrap_or_default()
+        };
+        // Nothing to add up: a straight copy (the Nearest case and 1:1).
+        if let [t] = ty.as_slice()
+            && t.weight == self.ay.total
+            && self.ax.single
+        {
+            let row = source(t.src).as_chunks::<4>().0;
+            for tx in &self.ax.taps {
+                let p = tx.first().and_then(|t| row.get(t.src as usize));
+                let [r, g, b, a] = p.copied().unwrap_or_default();
+                put(Color { r, g, b, a });
             }
-            let (mut sa, mut sr, mut sg, mut sb) = (0u64, 0u64, 0u64, 0u64);
-            for wy in ty {
-                for wx in tx {
-                    let w = wy.weight * wx.weight;
-                    let p = px(wx.src, wy.src);
-                    let wa = w * p[3];
-                    sa += wa;
-                    sr += wa * p[0];
-                    sg += wa * p[1];
-                    sb += wa * p[2];
+            return;
+        }
+        self.acc.clear();
+        self.acc.resize(self.ax.taps.len(), [0; 4]);
+        for t in ty {
+            let slot = match self.kept.iter().position(|(y, _)| *y == Some(t.src)) {
+                Some(slot) => slot,
+                None => {
+                    // The older of the two goes.
+                    self.kept.swap(0, 1);
+                    let [_, (which, sums)] = &mut self.kept;
+                    *which = Some(t.src);
+                    sum_up(source(t.src), &self.ax.taps, sums);
+                    1
+                }
+            };
+            if let Some((_, sums)) = self.kept.get(slot) {
+                for (acc, sum) in self.acc.iter_mut().zip(sums) {
+                    for (a, s) in acc.iter_mut().zip(sum) {
+                        *a += t.weight * s;
+                    }
                 }
             }
+        }
+        let total = self.ax.total * self.ay.total;
+        for &[sa, sr, sg, sb] in &self.acc {
             if sa == 0 {
-                out.push(Color::TRANSPARENT);
+                put(Color::TRANSPARENT);
                 continue;
             }
             let ch = |s: u64| ((s + sa / 2) / sa).min(255) as u8;
-            out.push(Color {
+            put(Color {
                 r: ch(sr),
                 g: ch(sg),
                 b: ch(sb),
@@ -178,7 +245,24 @@ pub fn scale(
             });
         }
     }
-    out
+}
+
+/// Sum a row of the source up along itself.
+fn sum_up(row: &[u8], taps: &[Vec<Tap>], into: &mut Vec<Sum>) {
+    let row = row.as_chunks::<4>().0;
+    into.clear();
+    into.extend(taps.iter().map(|tx| {
+        let mut sum = [0u64; 4];
+        for t in tx {
+            let [r, g, b, a] = row.get(t.src as usize).copied().unwrap_or_default();
+            let w = t.weight * u64::from(a);
+            sum[0] += w;
+            sum[1] += w * u64::from(r);
+            sum[2] += w * u64::from(g);
+            sum[3] += w * u64::from(b);
+        }
+        sum
+    }));
 }
 
 #[cfg(test)]

@@ -11,13 +11,14 @@
 //! too, that is found out what the pointer is over. A page could say something false about
 //! its own frames, but only about where they are, which it decides anyway.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use px_ipc::gpu::Bounded;
 use px_ipc::page::{
-    Focus, FrameNo, FrameSaid, Input, Inside, MAX_CHUNK_BYTES, PageId, Pixels, Placed, Raw, Shown,
-    ToPage, UrlText, Whom, Within, Work,
+    Focus, FrameNo, FrameSaid, Input, Inside, Keys, MAX_CHUNK_BYTES, PageId, Pixels, Placed, Raw,
+    Shown, ToPage, UrlText, Whom, Within, Work,
 };
 use px_net::browse::{Ask, Frame, Source};
 use px_net::transport::Cancel;
@@ -151,7 +152,8 @@ impl Doc {
             let (w, h) = (u32::from(p.seen.2), u32::from(p.seen.3));
             let same = n.over.take().filter(|c| (c.width, c.height) == (w, h));
             let mut canvas = same.unwrap_or_else(|| clear(w, h));
-            put_rows(&mut canvas, &rows);
+            let rows = rows.into_iter().map(|(y, bytes)| Piece::Rows(y, bytes));
+            put_rows(&mut canvas, &rows.collect::<Vec<_>>(), false);
             n.over = Some(canvas);
         }
         for n in self.frames.values_mut() {
@@ -176,14 +178,46 @@ fn clear(width: u32, height: u32) -> Canvas {
     }
 }
 
-/// Put rows where they belong. What is not of this size is left out.
-pub(super) fn put_rows(canvas: &mut Canvas, rows: &[(u16, Vec<u8>)]) {
+/// What comes of a picture of a page.
+pub(super) enum Piece {
+    /// Rows from this one on.
+    Rows(u16, Vec<u8>),
+    /// So many rows from this one on are those that were so much further down.
+    Moved(u16, u16, i16),
+}
+
+/// Put rows where they belong. What is not of this size is left out. `solid` when nothing can be
+/// seen through them.
+pub(super) fn put_rows(canvas: &mut Canvas, pieces: &[Piece], solid: bool) {
     let row = canvas.width as usize * 4;
-    for (y, bytes) in rows {
-        let from = usize::from(*y) * row;
-        let to = from.saturating_add(bytes.len());
-        if let Some(there) = canvas.pixels.get_mut(from..to) {
-            there.copy_from_slice(bytes);
+    for piece in pieces {
+        match piece {
+            Piece::Rows(y, bytes) => {
+                let from = usize::from(*y) * row;
+                let to = from.saturating_add(bytes.len());
+                let Some(there) = canvas.pixels.get_mut(from..to) else {
+                    continue;
+                };
+                there.copy_from_slice(bytes);
+                if solid {
+                    // What is under a page is white, whatever it says of itself.
+                    for p in there.as_chunks_mut::<4>().0 {
+                        p[3] = 255;
+                    }
+                }
+            }
+            Piece::Moved(y, rows, by) => {
+                let to = usize::from(*y);
+                let Some(from) = to.checked_add_signed(isize::from(*by)) else {
+                    continue;
+                };
+                let rows = usize::from(*rows);
+                if from.max(to) + rows <= canvas.height as usize {
+                    canvas
+                        .pixels
+                        .copy_within(from * row..(from + rows) * row, to * row);
+                }
+            }
         }
     }
 }
@@ -352,9 +386,9 @@ impl Shell {
     }
 
     /// The picture of a page with what is in its frames.
-    pub(super) fn picture_of(&self, doc: DocId) -> Option<Canvas> {
+    pub(super) fn picture_of(&self, doc: DocId) -> Option<Cow<'_, Canvas>> {
         let d = self.docs.get(&doc)?;
-        let mut out = d.canvas.clone()?;
+        let mut out = Cow::Borrowed(d.canvas.as_ref()?);
         for n in d.order.iter().filter_map(|no| d.frames.get(no)) {
             let Some(p) = n.placed.as_ref().filter(|p| p.seen.2 > 0 && p.seen.3 > 0) else {
                 continue;
@@ -362,9 +396,10 @@ impl Shell {
             let Some(inner) = n.shown.and_then(|d| self.picture_of(d)) else {
                 continue;
             };
-            lay(&mut out, &inner, (p.area.0, p.area.1), p.seen, p.alpha);
+            let out = out.to_mut();
+            lay(out, &inner, (p.area.0, p.area.1), p.seen, p.alpha);
             if let Some(over) = &n.over {
-                lay(&mut out, over, (p.seen.0, p.seen.1), p.seen, 255);
+                lay(out, over, (p.seen.0, p.seen.1), p.seen, 255);
             }
         }
         Some(out)
@@ -646,7 +681,7 @@ impl Shell {
         let Some(n) = self.nest(page, frame) else {
             return;
         };
-        let name = n.said.name.clone();
+        let (name, still) = (n.said.name.clone(), n.said.still);
         let of = near.then(|| (page.page(), frame));
         let Some(coming) = &mut n.coming else { return };
         coming.doc = Some(id);
@@ -670,6 +705,7 @@ impl Shell {
             safe,
             written,
             of,
+            still,
         });
         let url = arrived.final_url.clone();
         let at = url.map(|u| Target::from(Target::web(&u).loc));
@@ -699,6 +735,7 @@ impl Shell {
             let old = n.shown.replace(doc);
             if let Some(old) = old.filter(|o| *o != doc) {
                 self.drop_doc(old);
+                self.tell_keys();
             }
         }
         true
@@ -911,12 +948,12 @@ impl Shell {
         let Some((around, _)) = d.inside.filter(|_| by != (0, 0)) else {
             return;
         };
-        let Some((at, mods)) = self.wheel_at.filter(|_| self.is_in_active(doc)) else {
+        let Some((at, mods, notch)) = self.wheel_at.filter(|_| self.is_in_active(doc)) else {
             return;
         };
         let corner = self.corner_of(around);
         let at = (at.0 - corner.0, at.1 - corner.1);
-        self.turn_wheel(around, at, by, mods);
+        self.turn_wheel(around, at, by, (mods, notch));
     }
 
     pub(super) fn turn_wheel(
@@ -924,7 +961,7 @@ impl Shell {
         doc: DocId,
         at: (i32, i32),
         by: (i32, i32),
-        mods: px_ipc::page::Mods,
+        (mods, notch): (px_ipc::page::Mods, bool),
     ) {
         let settled = self.is_settled(doc);
         if let Some(d) = self.docs.get_mut(&doc) {
@@ -934,7 +971,12 @@ impl Shell {
             let add = |n: i32, by: i32| n.saturating_add(by.saturating_abs());
             d.turned = (add(d.turned.0, by.0), add(d.turned.1, by.1));
         }
-        self.tell_input(doc, Input::Wheel(at, by, mods));
+        let turned = if notch {
+            Input::Notch(at, by, mods)
+        } else {
+            Input::Wheel(at, by, mods)
+        };
+        self.tell_input(doc, turned);
     }
 
     /// The pointer is over this page now, at this point of the page area.
@@ -959,6 +1001,67 @@ impl Shell {
         if let Some(old) = old.filter(|o| *o != doc) {
             self.tell_input(old, Input::Elsewhere);
         }
+        self.tell_keys();
+    }
+
+    /// Tell each page of the active tab where the keyboard is among them, if that is news.
+    pub(super) fn tell_keys(&mut self) {
+        let (Some(top), Some(now)) = (self.active_doc_id(), self.focused_id()) else {
+            return;
+        };
+        let mut around = BTreeMap::new();
+        let mut at = now;
+        while let Some((page, frame)) = self.docs.get(&at).and_then(|d| d.inside) {
+            around.insert(page, Keys::In(frame));
+            at = page;
+        }
+        for doc in self.tree_of(top) {
+            let keys = if doc == now {
+                Keys::Own
+            } else {
+                around.get(&doc).copied().unwrap_or(Keys::Away)
+            };
+            let Some(d) = self.docs.get_mut(&doc) else {
+                continue;
+            };
+            let first = if doc == top { Keys::Own } else { Keys::Away };
+            if d.keys.replace(keys).unwrap_or(first) != keys {
+                let page = doc.page();
+                self.pages.tell(ToPage::Keys { page, keys });
+            }
+        }
+    }
+
+    /// Tab leads out of a page: into one of its frames, or to the page around, which goes on
+    /// from there. Only the page that has the keyboard can say so, and only as often as one
+    /// press of the key can take.
+    pub(super) fn tab_leads(&mut self, page: DocId, to: Option<FrameNo>, back: bool) {
+        let Some(left) = self.tabs_on.checked_sub(1) else {
+            return;
+        };
+        if self.focused_id() != Some(page) {
+            return;
+        }
+        self.tabs_on = left;
+        let Some(d) = self.docs.get(&page) else {
+            return;
+        };
+        let (next, begins) = match to {
+            Some(no) => match d.frames.get(&no).and_then(|n| n.shown) {
+                Some(there) => (there, true),
+                // Nothing is in it: past it.
+                None => (page, false),
+            },
+            None => match d.inside {
+                Some((around, _)) => (around, false),
+                None => return,
+            },
+        };
+        if next != page {
+            self.focus_on(next);
+        }
+        let page = next.page();
+        self.pages.tell(ToPage::Tabbed { page, back, begins });
     }
 
     /// Whether two pages may do with each other what they like: they are in one process, and
@@ -1019,6 +1122,35 @@ mod tests {
         let far = (i32::MAX, i32::MAX, u16::MAX, u16::MAX);
         assert_eq!(within(far, size), (100, 50, 0, 0));
         assert_eq!(within((0, 0, u16::MAX, u16::MAX), size), (0, 0, 100, 50));
+    }
+
+    /// Rows move within their picture, one after the other, and nowhere else.
+    #[test]
+    fn rows_are_moved_in_their_picture() {
+        let row = |n: u8| [n; 8].to_vec();
+        let mut c = Canvas {
+            width: 2,
+            height: 6,
+            pixels: (0..6).flat_map(row).collect(),
+        };
+        let rows = |c: &Canvas| c.pixels.iter().step_by(8).copied().collect::<Vec<_>>();
+        put_rows(&mut c, &[Piece::Moved(0, 4, 2)], true);
+        assert_eq!(rows(&c), [2, 3, 4, 5, 4, 5]);
+        put_rows(&mut c, &[Piece::Moved(3, 3, -3)], true);
+        assert_eq!(rows(&c), [2, 3, 4, 2, 3, 4]);
+        for bad in [
+            Piece::Moved(0, 6, 1),
+            Piece::Moved(1, 6, -1),
+            Piece::Moved(0, 1, -1),
+            Piece::Moved(u16::MAX, u16::MAX, i16::MAX),
+            Piece::Rows(6, row(9)),
+            Piece::Rows(u16::MAX, row(9)),
+        ] {
+            put_rows(&mut c, &[bad], true);
+            assert_eq!(rows(&c), [2, 3, 4, 2, 3, 4]);
+        }
+        put_rows(&mut c, &[Piece::Rows(1, row(9))], true);
+        assert_eq!(c.pixels[8..16], [9, 9, 9, 255, 9, 9, 9, 255]);
     }
 
     #[test]

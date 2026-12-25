@@ -37,6 +37,30 @@ pub fn ends(text: &str, of: Parts) -> Vec<(usize, bool)> {
     }
 }
 
+/// The characters as a reader sees them around byte `at`: where the last one begins that
+/// begins before it, whether one begins there, and where the next one begins.
+#[must_use]
+pub fn around(text: &str, at: usize) -> (usize, bool, usize) {
+    let head = text.as_bytes().get(..at).unwrap_or_default();
+    // A plain letter begins one whatever is before it, so nothing before that matters.
+    let from = head.iter().rposition(u8::is_ascii).unwrap_or(0);
+    let mut found = (from, at == from, text.len());
+    let rest = text.get(from..).unwrap_or_default();
+    for begins in GraphemeClusterSegmenter::new().segment_str(rest) {
+        let begins = from.saturating_add(begins);
+        if begins > at {
+            found.2 = begins;
+            break;
+        }
+        if begins == at {
+            found.1 = true;
+        } else {
+            found.0 = begins;
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -49,6 +73,24 @@ mod tests {
             part
         };
         ends(text, of).into_iter().map(cut).collect()
+    }
+
+    #[test]
+    fn what_is_around_a_place_is_whole() {
+        let text = "a e\u{301}👩‍🚀🇳🇱🇳🇱!";
+        let ends: Vec<usize> = ends(text, Parts::Characters).iter().map(|e| e.0).collect();
+        for at in (0..=text.len()).filter(|i| text.is_char_boundary(*i)) {
+            let before = ends.iter().rev().find(|e| **e < at).copied().unwrap_or(0);
+            let next = ends
+                .iter()
+                .find(|e| **e > at)
+                .copied()
+                .unwrap_or(text.len());
+            let is = at == 0 || ends.contains(&at);
+            assert_eq!(around(text, at), (before, is, next), "{at}");
+        }
+        assert_eq!(around("", 0), (0, true, 0));
+        assert_eq!(around("ab", 9), (2, false, 2));
     }
 
     #[test]

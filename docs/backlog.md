@@ -1721,7 +1721,6 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - A redirect whose `Location` has its own `#fragment` loses it (`Loader::navigate`
   serializes without one); the fragment asked for is kept, as Fetch says when the redirect
   has none.
-- `:target` does not match: the style engine is not told the fragment.
 - Text that is no address gets a page saying so. Searching from the address bar needs a
   search service, which is the owner's choice and not made yet.
 
@@ -1731,18 +1730,21 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   reached. A page wider than the window starts at its left likewise.
 - `position: sticky` on an inline box does nothing, and an inline box is no containing
   block for an absolute one.
-- `overflow-y: hidden` on the root or `<body>` does not stop the page from scrolling. That
-  was so that a page that starts so could be read without scripts. They run now, and a page
-  still uses it to keep the reader from what is behind a demand; decide with ADR 055.
+- `overflow-y: hidden` on the root or `<body>` keeps the wheel from scrolling the page, as behind
+  an open cart, and takes its bar away. The keys scroll it all the same: a page uses it too to
+  keep the reader from what is behind a demand (ADR 055). Nothing says so to who has only a
+  mouse.
 - `scrollbar-gutter` does nothing. Bars take no room, which is what `auto` means for overlay
   bars.
-- What the reader scrolls (the wheel, keys, find in page) moves at once and not smoothly.
+- What the reader scrolls with keys and with find in page moves at once and not smoothly, as a
+  wheel with notches does. How many lines a notch is comes from no setting of the system.
 - `scroll-snap-*` counts for what scripts scroll and not for the wheel, whose steps are
   shorter than a card: it would never get to the next one. `scroll-snap-stop` is not read.
 - `background-attachment: fixed` scrolls with its box.
-- Every frame copies the page's whole display list and rasterizes it again. A very long
-  page scrolls slowly before it scrolls wrongly; keep the raster of what did not move when
-  it matters.
+- Every frame goes through the page's whole display list and draws all that is in sight again,
+  also what only moved: only the window is told which rows did. On a screen with four times the
+  pixels that is half of what a page that scrolls costs. Pictures in the size they are drawn
+  in, shadows and letters are kept from one frame to the next.
 - A box's own bar is painted under positioned boxes that scroll in it.
 - Pressing beside a thumb does nothing; it should go a page that way. Middle-click
   scrolling does not exist.
@@ -1752,8 +1754,9 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - Collapsed table borders are still filled rectangles, one per edge, whatever their style:
   `border-collapse: collapse` with `dashed` draws a solid line, and so does `column-rule`.
 - `border-image`: an SVG is drawn in its own size and then enlarged.
-- `text-underline-position` is not read, and a line goes through the letters it meets
-  (`text-decoration-skip-ink`).
+- `text-underline-position` is not read. A line under text stops for the letters it meets
+  (px-paint `build/ink`), but for those as wide as they are high, as Chinese and Japanese ones
+  are: `text-decoration-skip-ink: all` is `auto`.
 - `text-overflow` marks only the end edge of left-to-right lines. An overflowing
   right-to-left line is clipped without a mark, and a first value (`ellipsis clip`) is
   ignored. The background of an inline box that is cut still reaches as far as it did.
@@ -1765,12 +1768,10 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   its weeks on a Sunday, and does not mark today: a page's process isn't told where the
   reader's clock stands (ADR 066).
 - A `<progress>` that does not say how far it is stands still.
-- `<legend>` is a line inside its box and not in the border.
 - A form is sent in UTF-8 whatever the page's encoding and `accept-charset` say.
 - `:hover` and `:active` lay the whole page out again when a rule may ask about what the
   pointer came to or left (`StyleEngine::minds`), however little changes. The pointer on a
-  label is not on its control, and what is pressed with a key is not `:active`. `:target`
-  never matches. A page's own pointers (`cursor: url(...)`) are not drawn and `cursor: none`
+  label is not on its control, and what is pressed with a key is not `:active`. A page's own pointers (`cursor: url(...)`) are not drawn and `cursor: none`
   is an arrow, so that the reader always sees where they press (ADR 055); `grab` and
   `zoom-in` are the hand.
 - What moves (`px_css::motion`) is styled and laid out as a whole page for every picture of
@@ -1778,13 +1779,12 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   never waits for them. Scroll-driven animations and `@starting-style` are not there. A hidden page's clock goes on. The reader's wish for
   less movement (`prefers-reduced-motion`) is not asked of the system yet: every site is
   told that there is none (`px_css::media`), as the wish would tell readers apart.
-- The caret moves by character and not by what the reader sees as one (an accent on its
-  own, most emoji sequences). `px-text` has no grapheme segmentation yet.
 - A tab in a field is always eight spaces wide.
 - What was typed is kept for the last five pages of a tab, whole pages at a time. Going
   back further than that asks the site again and the form is empty.
-- Nothing says so when a form on an `https` page is sent to an `http` address, and nothing
-  marks a password field on an `http` page.
+- Nothing marks a password field on an `http` page by itself (its address is marked, ADR 104). A
+  form that goes to an `https` address which sends it on, body and all, to an `http` one (307 and
+  308) is not asked about, and neither is what a script sends in a page of its own.
 - Percentages in the padding of a control are resolved against zero when its text is
   placed.
 - A password cannot be shown, generated or remembered.
@@ -1919,7 +1919,6 @@ that sites miss most first:
 - A `MessagePort` cannot be sent to a page in another process.
 - Going back does not go back in a frame, and `history.back()` there does nothing.
 - A file saved from a link in a frame is not saved. It could be when the reader pressed it.
-- `Tab` goes round in the page that was pressed last and never out of it or into a frame.
 - The find bar looks in the page at the top only.
 - Round corners of a frame, or around it, do not cut off what is in it.
 - `transform` and filters of a frame's own do not reach what is in it.

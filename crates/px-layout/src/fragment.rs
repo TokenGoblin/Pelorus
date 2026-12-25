@@ -430,6 +430,11 @@ impl FragmentTree {
     }
 
     /// Set by layout once every fragment is in place.
+    /// Keep the reader from scrolling the page itself.
+    pub fn hold_still(&mut self) {
+        self.scroll.hold();
+    }
+
     pub(crate) fn set_scroll(&mut self, scroll: crate::scroll::ScrollTree) {
         self.scroll = scroll;
     }

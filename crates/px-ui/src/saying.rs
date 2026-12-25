@@ -40,6 +40,16 @@ pub enum Wanted {
     Text(String),
     /// Whether they mean to leave it. These words are the window's, not the page's.
     Leave,
+    /// Whether a form may go out unencrypted. These are the window's too.
+    Plain,
+}
+
+impl Wanted {
+    /// Whether the words are the window's, and not the page's.
+    #[must_use]
+    pub fn is_ours(&self) -> bool {
+        matches!(self, Self::Leave | Self::Plain)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

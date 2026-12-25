@@ -13,8 +13,6 @@ publish.workspace = true
 px-brand = { path = "../px-brand", version = "0.0.0" }
 px-layout = { path = "../px-layout", version = "0.0.0" }
 px-paint = { path = "../px-paint", version = "0.0.0" }
-
-[dev-dependencies]
-# The render baselines draw real glyphs; the library reaches fonts only through
-# its `TextShaper` trait. px-text is a workspace path, not a new crate.
+# Where a character and a word end, for the caret. Fonts are reached only through the
+# `TextShaper` trait (and by the render baselines, which draw real glyphs).
 px-text = { path = "../px-text", version = "0.0.0" }

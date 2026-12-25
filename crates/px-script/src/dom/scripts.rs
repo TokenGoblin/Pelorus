@@ -573,6 +573,13 @@ impl Host {
         self.fire(Target::Window, &event);
     }
 
+    /// Whether the keyboard is in the page or in what is in its frames.
+    pub fn has_keys(&mut self, has: bool) {
+        if let Some(page) = self.page() {
+            page.borrow_mut().has_keys = has;
+        }
+    }
+
     /// The person moved the keyboard from one element to another.
     pub fn focus_moved(&mut self, from: Option<NodeId>, to: Option<NodeId>) {
         self.task((), |ctx, page| html::tell_focus(ctx, page, from, to));

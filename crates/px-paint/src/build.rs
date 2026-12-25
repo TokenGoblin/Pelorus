@@ -106,6 +106,7 @@ use px_layout::turn::Turn;
 
 mod effects;
 mod frame;
+mod ink;
 mod stroke;
 
 use crate::control::Slot;
@@ -204,6 +205,8 @@ struct Facts {
     style: Vec<Option<PaintStyle>>,
     /// What the fragment inherits from its parent.
     inherited: Vec<Inherited>,
+    /// The letters that lines under text have met.
+    shapes: std::cell::RefCell<ink::Shapes>,
 }
 
 /// The `overflow` clips that apply to `f`, outermost first. Layout knows which boxes
@@ -255,6 +258,7 @@ fn gather(
     let mut facts = Facts {
         style: vec![None; n],
         inherited: vec![initial; n],
+        shapes: std::cell::RefCell::default(),
     };
     let mut stack = vec![(root, initial)];
     while let Some((id, inherited)) = stack.pop() {
@@ -1707,7 +1711,7 @@ fn emit_line(
         {
             effects::text_shadows(list, &shadows, run, alpha);
         }
-        let line = |list: &mut DisplayList, node: Option<NodeId>, top: Au| {
+        let line = |list: &mut DisplayList, node: Option<NodeId>, top: Au, stops: bool| {
             let Some(style) = node.and_then(|n| styles.get(n)) else {
                 return;
             };
@@ -1723,16 +1727,52 @@ fn emit_line(
                 // One that is there can be seen.
                 height: thickness.max(px(1)),
             };
-            decorate(list, rect, style.decoration_style, color(c));
+            let skips = run
+                .node
+                .and_then(|n| styles.get(n))
+                .is_none_or(|s| s.skips_ink);
+            if !skips || !stops {
+                decorate(list, rect, style.decoration_style, color(c));
+                return;
+            }
+            let lines = if style.decoration_style == Decoration::Double {
+                3
+            } else {
+                1
+            };
+            let under = ink::Under {
+                font: run.font,
+                size: run.font_size,
+                band: (top, add(top, Au(rect.height.0.saturating_mul(lines)))),
+                room: rect.height,
+            };
+            let glyphs = tree
+                .glyphs(run)
+                .iter()
+                .map(|g| (g.glyph_id, g.x, g.advance));
+            let left = facts.shapes.borrow_mut().left(&under, glyphs, (from, to));
+            for (a, b) in left {
+                let rect = Rect {
+                    x: add(origin_x, a),
+                    width: b - a,
+                    ..rect
+                };
+                decorate(list, rect, style.decoration_style, color(c));
+            }
         };
         let offset = run.deco.under.and_then(|n| styles.get(n)?.underline_offset);
-        line(list, run.deco.under, offset.unwrap_or(run.deco.under_top));
-        line(list, run.deco.over, run.deco.over_top);
+        line(
+            list,
+            run.deco.under,
+            offset.unwrap_or(run.deco.under_top),
+            true,
+        );
+        line(list, run.deco.over, run.deco.over_top, true);
         // A run beyond the list's bounds is dropped, not truncated.
         let _ = list.push_glyph_run(FontId(run.font.0), run.font_size, color(rgba), &glyphs);
         if let Some((wide, c)) = stroke {
             stroke::around(list, run.font, run.font_size, &glyphs, wide, fade(c, alpha));
         }
-        line(list, run.deco.through, run.deco.through_top);
+        line(list, run.deco.through, run.deco.through_top, false);
     }
 }

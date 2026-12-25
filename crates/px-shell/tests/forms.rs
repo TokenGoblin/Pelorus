@@ -9,6 +9,8 @@ use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use px_net::fetch::FetchError;
+use px_net::talk::{Here, Line, Wire};
 use px_page::Local;
 use px_page::forms::Filling;
 use px_paint::raster::Canvas;
@@ -21,6 +23,7 @@ use px_ui::input::{
     Preedit, ResizeEdge,
 };
 use px_ui::platform::{PlatformError, PlatformWindow};
+use px_ui::saying::Wanted;
 use px_ui::theme::Theme;
 
 #[derive(Default)]
@@ -61,6 +64,20 @@ impl PlatformWindow for Mock {
     fn request_redraw(&mut self) {}
 }
 
+/// The site speaks as openly on an `https` address as on another: what is tried here is what
+/// the window makes of the address. A name that begins with `old` is not there at an `https` one.
+struct Bare(Here);
+
+impl Wire for Bare {
+    fn open(&self, name: Option<&str>, many: bool) -> Result<Box<dyn Line>, FetchError> {
+        if name.is_some_and(|n| n.starts_with("old")) {
+            let why = std::io::ErrorKind::ConnectionRefused;
+            return Err(FetchError::Connect(why.into()));
+        }
+        self.0.open(None, many)
+    }
+}
+
 /// Method, path, `Cookie` header and body of each request.
 type Seen = Arc<Mutex<Vec<(String, String, String, String)>>>;
 
@@ -97,6 +114,12 @@ fn page(path: &str) -> (&'static str, &'static str) {
         "/order" => (
             "order",
             "<form action=/ordered method=post><input name=what style='top:10px'></form>",
+        ),
+        "/far" => (
+            "far",
+            "<form action=http://bank.test/ordered method=post>\
+             <input name=what style='top:10px'></form>\
+             <form action=http://localhost/got><button style='top:50px'>here</button></form>",
         ),
         "/dates" => (
             "dates",
@@ -220,7 +243,7 @@ fn site() -> (Shell, Mock, Seen, Local) {
             );
         }
     });
-    let mut net = Net::default();
+    let mut net = Net::over(Arc::new(Bare(Here::default())));
     net.connect_to = Some(addr);
     let pages = Local::default();
     let shell = Shell::new(
@@ -812,4 +835,100 @@ fn a_field_shows_what_its_page_suggests_for_what_is_typed() {
     p.key(Key::Enter, "");
     p.settle();
     assert_eq!(p.last().1, "/hinted?q=hel&s=");
+}
+
+/// What a page that came encrypted would send as plain text waits for the reader, who is told
+/// where it would go. Doing nothing sends nothing (ADR 104).
+#[test]
+fn a_form_is_not_sent_unencrypted_without_asking() {
+    let mut p = open("/login");
+    let asked = |p: &Window| {
+        let said = p.s.chrome().saying().said()?;
+        assert_eq!(said.wanted, Wanted::Plain);
+        assert!(said.text.contains(" bank.test "), "{}", said.text);
+        Some(said.site.clone())
+    };
+    let note = |p: &Window| p.s.chrome().address().display().note.clone();
+    let fill = |p: &mut Window, text: &str| {
+        p.click(50, 25);
+        p.write(text);
+        p.key(Key::Enter, "");
+        p.settle();
+    };
+    assert_eq!(note(&p), "Not encrypted");
+    let go = |p: &mut Window, url: &str| {
+        p.s.apply(AppRequest::Navigate(url.into()));
+        p.settle();
+    };
+    go(&mut p, "https://site.test/far");
+    assert_eq!((note(&p), p.title()), (String::new(), "far".into()));
+
+    // No is the way out, and what was written is still there.
+    fill(&mut p, "secret");
+    assert_eq!(asked(&p).as_deref(), Some("site.test"));
+    assert_eq!(p.last().1, "/far");
+    std::thread::sleep(Duration::from_millis(520));
+    p.key(Key::Escape, "");
+    p.settle();
+    assert_eq!((asked(&p), p.last().1.as_str()), (None, "/far"));
+    assert_eq!(
+        (p.value("what").as_str(), p.title()),
+        ("secret", "far".into())
+    );
+
+    // It is asked of each, and gone with its page.
+    fill(&mut p, "");
+    assert!(asked(&p).is_some());
+    go(&mut p, "https://site.test/far");
+    assert_eq!(asked(&p), None);
+
+    // This computer is not on the way anywhere.
+    p.click(50, 65);
+    p.settle();
+    assert_eq!((asked(&p), p.last().1.as_str()), (None, "/got?"));
+
+    go(&mut p, "https://site.test/far");
+    fill(&mut p, "secret");
+    std::thread::sleep(Duration::from_millis(520));
+    p.key(Key::Tab, "");
+    p.key(Key::Enter, "");
+    p.settle();
+    assert_eq!(asked(&p), None);
+    let (how, path, _, body) = p.last();
+    assert_eq!(
+        (how.as_str(), path.as_str(), body.as_str()),
+        ("POST", "/ordered", "what=secret")
+    );
+    assert_eq!(note(&p), "Not encrypted");
+
+    // From a page that says it is not encrypted, nothing more is said.
+    p.go("/far");
+    fill(&mut p, "x");
+    assert_eq!((asked(&p), p.last().3.as_str()), (None, "what=x"));
+}
+
+/// A site that is not there over `https` may be there without. The page that says so has a link,
+/// and what that costs: nobody is taken there by themselves (ADR 105).
+#[test]
+fn a_site_that_only_speaks_openly_is_a_link_away() {
+    let mut p = open("/login");
+    let go = |p: &mut Window, url: &str| {
+        p.s.apply(AppRequest::Navigate(url.into()));
+        p.settle();
+    };
+    let shown = |p: &Window| p.s.chrome().address().display().clone();
+    go(&mut p, "old.shop/many?a=b");
+    // The line was cut before anything was asked for.
+    let asked = |p: &Window| p.seen.lock().unwrap().iter().any(|s| s.1.contains("many"));
+    assert!(!asked(&p));
+    assert_eq!(
+        (shown(&p).note.as_str(), p.title().as_str()),
+        ("", "This page did not load")
+    );
+    p.key(Key::Tab, "");
+    p.key(Key::Enter, "");
+    p.settle();
+    assert_eq!(p.last().1, "/many?a=b");
+    assert_eq!(shown(&p).note, "Not encrypted");
+    assert_eq!(shown(&p).edit_text, "http://old.shop/many?a=b");
 }

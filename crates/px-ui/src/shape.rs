@@ -15,6 +15,10 @@
 //! per `ui-direction.md`, and not 4.6: `u^4.625 = u^4 * (u^5)^(1/8)` and the
 //! eighth root is three square roots, where `powf` would be libm-dependent).
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
 use px_brand::palette::Rgb;
 use px_layout::geom::px;
 use px_paint::{Color, DisplayList, Item, Rect as PaintRect};
@@ -27,8 +31,21 @@ pub const SUB: i32 = 8;
 /// Corner exponent as a fraction of eight: 37/8 = 4.625.
 const EXP_EIGHTHS: u32 = 37;
 
+/// Which shape one is, for those that are drawn again and again.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Known {
+    Squircle(Squircle),
+    Stroke(Stroke),
+    Circle(Circle),
+    Path(Path),
+}
+
 /// A region of the plane that can be asked "is this sample inside".
 pub trait Shape {
+    /// Which it is, for [`fill`] to remember what it made of it.
+    fn known(&self) -> Option<Known> {
+        None
+    }
     /// Pixel bounds; everything outside has zero coverage.
     fn bounds(&self) -> Rect;
     /// A pixel's coverage when it can be known without sampling.
@@ -71,7 +88,7 @@ fn corner_inside(dx: i32, dy: i32, r: i32) -> bool {
 
 /// A rectangle with squircle corners, radii `[top-left, top-right,
 /// bottom-right, bottom-left]` in whole pixels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Squircle {
     pub rect: Rect,
     pub radii: [i32; 4],
@@ -122,6 +139,9 @@ impl Squircle {
 }
 
 impl Shape for Squircle {
+    fn known(&self) -> Option<Known> {
+        Some(Known::Squircle(*self))
+    }
     fn bounds(&self) -> Rect {
         self.rect
     }
@@ -196,13 +216,16 @@ impl Shape for Squircle {
 }
 
 /// A squircle border: outer shape minus inner shape.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Stroke {
     outer: Squircle,
     inner: Squircle,
 }
 
 impl Shape for Stroke {
+    fn known(&self) -> Option<Known> {
+        Some(Known::Stroke(*self))
+    }
     fn bounds(&self) -> Rect {
         self.outer.rect
     }
@@ -224,7 +247,7 @@ impl Shape for Stroke {
 }
 
 /// A disc, or a ring when `hole > 0`. Centre and radii in 1/8 px.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Circle {
     pub cx: i32,
     pub cy: i32,
@@ -254,6 +277,9 @@ impl Circle {
 }
 
 impl Shape for Circle {
+    fn known(&self) -> Option<Known> {
+        Some(Known::Circle(*self))
+    }
     fn bounds(&self) -> Rect {
         let x0 = (self.cx - self.r).div_euclid(SUB);
         let y0 = (self.cy - self.r).div_euclid(SUB);
@@ -277,7 +303,7 @@ impl Shape for Circle {
 
 /// A thick polyline with round caps and joins: the union of capsules. Points in
 /// 1/8 px, `half_width` likewise.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Path {
     segments: Vec<((i32, i32), (i32, i32))>,
     half_width: i32,
@@ -314,6 +340,9 @@ fn near_segment(p: (i32, i32), a: (i32, i32), b: (i32, i32), hw2: i64) -> bool {
 }
 
 impl Shape for Path {
+    fn known(&self) -> Option<Known> {
+        Some(Known::Path(self.clone()))
+    }
     fn bounds(&self) -> Rect {
         let mut it = self.segments.iter().flat_map(|(a, b)| [*a, *b]);
         let Some(first) = it.next() else {
@@ -391,8 +420,41 @@ fn emit(list: &mut DisplayList, run: Run, y1: i32, color: Color) {
     });
 }
 
+/// What [`fill`] made of shapes in a color.
+type Made = HashMap<(Known, [u8; 4]), Rc<[Item]>>;
+
+/// Most shapes that [`fill`] remembers.
+const MOST_KNOWN: usize = 600;
+
+thread_local! {
+    /// What was made of a shape in a colour. The window is painted anew with every picture of a
+    /// page that is scrolled, and mostly it is as it was.
+    static MADE: RefCell<Made> = RefCell::default();
+}
+
 /// Fill `shape` with `color`, anti-aliased, appended to `list`.
 pub fn fill(list: &mut DisplayList, shape: &dyn Shape, color: Color) {
+    let Some(known) = shape.known() else {
+        return fill_anew(list, shape, color);
+    };
+    let key = (known, [color.r, color.g, color.b, color.a]);
+    let items = MADE.with_borrow(|m| m.get(&key).cloned());
+    let items = items.unwrap_or_else(|| {
+        let mut new = DisplayList::new();
+        fill_anew(&mut new, shape, color);
+        let items: Rc<[Item]> = new.items.into();
+        MADE.with_borrow_mut(|m| {
+            if m.len() >= MOST_KNOWN {
+                m.clear();
+            }
+            m.insert(key, Rc::clone(&items));
+        });
+        items
+    });
+    list.items.extend_from_slice(&items);
+}
+
+fn fill_anew(list: &mut DisplayList, shape: &dyn Shape, color: Color) {
     let b = shape.bounds();
     if b.is_empty() || color.a == 0 {
         return;

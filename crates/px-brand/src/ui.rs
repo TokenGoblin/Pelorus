@@ -94,6 +94,14 @@ pub const LEAVE_WORDS: &str =
     "The page wants you to be asked first. What you entered here may not be saved.";
 pub const LEAVE: &str = "Leave";
 pub const STAY: &str = "Stay";
+/// Before the address of a page that came unencrypted.
+pub const NOT_ENCRYPTED: &str = "Not encrypted";
+/// Before a form of a page that came encrypted goes to an address that is not.
+pub const SEND_PLAIN: &str = "Send this without encryption?";
+pub const SEND_PLAIN_WORDS: &str = "This page came encrypted, but what you entered would go to {} \
+     as plain text. Whoever runs a network on the way can read it.";
+pub const SEND: &str = "Send";
+pub const DO_NOT_SEND: &str = "Don't send";
 pub const STOP_SAYING: &str = "Don't let this page ask or say anything more";
 /// What a program is told in place of the title of a tab that has no web page in it.
 pub const NOT_ON_THE_WEB: &str = "(not a web page)";

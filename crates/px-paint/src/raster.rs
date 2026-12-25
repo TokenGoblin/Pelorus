@@ -85,11 +85,12 @@ use crate::png;
 use crate::round::{Curved, Shape};
 use crate::shadow;
 use px_layout::geom::Au;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
-/// Most bytes of cached glyph masks held during one rasterize call.
+/// Most bytes of glyph masks that are kept, but for what one run of text adds.
 pub const MASK_CACHE_BYTES: usize = 32 * 1024 * 1024;
 
 /// Where glyph outlines come from. Implemented by whoever owns the fonts
@@ -109,6 +110,10 @@ pub trait GlyphSource {
     /// How far the next glyph is, in font units.
     fn advance(&self, _: FontId, _glyph: u32) -> Option<u32> {
         None
+    }
+    /// Whether a number is the same font for as long as this process is there.
+    fn is_lasting(&self) -> bool {
+        false
     }
     /// Which glyph each character has that the font knows.
     fn characters(&self, _: FontId) -> Vec<(u32, char)> {
@@ -327,10 +332,29 @@ impl Canvas {
             let start = (y as usize * w + r.x0 as usize) * 4;
             let end = (y as usize * w + r.x1 as usize) * 4;
             if let Some(row) = self.pixels.get_mut(start..end) {
-                for px in row.as_chunks_mut::<4>().0.iter_mut() {
+                let row = row.as_chunks_mut::<4>().0;
+                if c.a == 255 {
+                    row.fill([c.r, c.g, c.b, 255]);
+                    continue;
+                }
+                for px in row {
                     blend_px(px, c);
                 }
             }
+        }
+    }
+
+    /// The pixels `[a, b)` of a row.
+    pub(crate) fn part(&self, y: i64, a: i64, b: i64) -> &[u8] {
+        let at = |x: i64| (y as usize * self.width as usize + x as usize) * 4;
+        self.pixels.get(at(a)..at(b)).unwrap_or_default()
+    }
+
+    /// What is at `(x, y)` from here on.
+    pub(crate) fn set(&mut self, x: i64, y: i64, px: [u8; 4]) {
+        let i = (y as usize * self.width as usize + x as usize) * 4;
+        if let Some(own) = self.pixels.get_mut(i..i + 4) {
+            own.copy_from_slice(&px);
         }
     }
 
@@ -378,6 +402,17 @@ impl Clip {
         f
     }
 
+    /// The pixels `[a, b)` of row `y` of the rectangle that no rounded shape takes anything
+    /// from.
+    pub(crate) fn plain(&self, y: i64) -> (i64, i64) {
+        let all = (self.rect.x0, self.rect.x1);
+        let (a, b) = self.rounds.iter().fold(all, |(a, b), s| {
+            let (from, to) = s.solid_span(y);
+            (a.max(from), b.min(to))
+        });
+        (a, b.max(a))
+    }
+
     /// It with only what is in `shape`.
     pub(crate) fn within(&self, shape: &RoundedRect) -> Clip {
         let sh = Shape::from_item(shape);
@@ -419,6 +454,60 @@ pub(crate) fn plot(cv: &mut Canvas, clip: &Clip, x: i64, y: i64, color: Color, c
             ..color
         },
     );
+}
+
+/// Blend the rows of `r` with one colour through the clip. `r` is inside the canvas and the
+/// clip's rectangle.
+fn fill_through(cv: &mut Canvas, clip: &Clip, r: PxRect, color: Color) {
+    if clip.rounds.is_empty() {
+        cv.fill(r, color);
+        return;
+    }
+    if r.is_empty() || color.a == 0 {
+        return;
+    }
+    for y in r.y0..r.y1 {
+        let (a, b) = clip.plain(y);
+        let (a, b) = (a.clamp(r.x0, r.x1), b.clamp(r.x0, r.x1));
+        for x in (r.x0..a).chain(b..r.x1) {
+            plot(cv, clip, x, y, color, 255);
+        }
+        let row = PxRect {
+            x0: a,
+            y0: y,
+            x1: b,
+            y1: y + 1,
+        };
+        cv.fill(row, color);
+    }
+}
+
+/// Lay a row of a picture over what is at `(x0, y)` and right of it, through the clip.
+/// `solid` says that nothing is seen through any of it.
+fn lay_row(cv: &mut Canvas, clip: &Clip, (x0, y): (i64, i64), row: &[u8], solid: bool) {
+    let x1 = x0 + (row.len() / 4) as i64;
+    let (a, b) = clip.plain(y);
+    let (a, b) = (a.clamp(x0, x1), b.clamp(x0, x1));
+    let color = |[r, g, b, a]: [u8; 4]| Color { r, g, b, a };
+    for x in (x0..a).chain(b..x1) {
+        let from = (x - x0) as usize;
+        if let Some(px) = row.as_chunks::<4>().0.get(from) {
+            plot(cv, clip, x, y, color(*px), 255);
+        }
+    }
+    let from = row.get((a - x0) as usize * 4..(b - x0) as usize * 4);
+    let at = |x: i64| (y as usize * cv.width as usize + x as usize) * 4;
+    let to = at(a)..at(b);
+    if let (Some(from), Some(to)) = (from, cv.pixels.get_mut(to)) {
+        if solid {
+            to.copy_from_slice(from);
+            return;
+        }
+        let (from, to) = (from.as_chunks::<4>().0, to.as_chunks_mut::<4>().0);
+        for (from, to) in from.iter().zip(to) {
+            blend_px(to, color(*from));
+        }
+    }
 }
 
 /// Put a pixel of a picture over the one at `(x, y)`, through the clip's rounded shapes. Its
@@ -496,21 +585,13 @@ fn fill_rounded(cv: &mut Canvas, clip: &Clip, shape: &Shape, color: Color) {
         for px in vis.x0..a {
             plot(cv, clip, px, py, color, shape.coverage(px, py));
         }
-        if clip.rounds.is_empty() {
-            cv.fill(
-                PxRect {
-                    x0: a,
-                    y0: py,
-                    x1: b,
-                    y1: py + 1,
-                },
-                color,
-            );
-        } else {
-            for px in a..b {
-                plot(cv, clip, px, py, color, 255);
-            }
-        }
+        let row = PxRect {
+            x0: a,
+            y0: py,
+            x1: b,
+            y1: py + 1,
+        };
+        fill_through(cv, clip, row, color);
         for px in b..vis.x1 {
             plot(cv, clip, px, py, color, shape.coverage(px, py));
         }
@@ -665,30 +746,62 @@ fn draw_shadow(
         return;
     }
     let edge = Shape::from_item(edge).curved();
-    let caster = Shape::from_item(shape).curved();
-    let mask = shadow::blurred(
-        &caster,
-        i64::from(blur.0),
-        shadow::Window {
-            x0: vis.x0,
-            y0: vis.y0,
-            x1: vis.x1,
-            y1: vis.y1,
-        },
-    );
-    let mut mask = mask.into_iter().map(u32::from);
+    let caster = Shape::from_item(shape);
+    let blur = i64::from(blur.0);
+    if let Some(soft) = shadow::soft(&caster, blur) {
+        draw_soft(cv, clip, vis, &edge, color, inset, |y, x0, x1| {
+            soft.row(y, x0, x1)
+        });
+        return;
+    }
+    let win = shadow::Window {
+        x0: vis.x0,
+        y0: vis.y0,
+        x1: vis.x1,
+        y1: vis.y1,
+    };
+    let mask = shadow::blurred(&caster.curved(), blur, win);
+    let wide = (vis.x1 - vis.x0) as usize;
+    draw_soft(cv, clip, vis, &edge, color, inset, |y, x0, x1| {
+        let at = (y - vis.y0) as usize * wide;
+        let part = at + (x0 - vis.x0) as usize..at + (x1 - vis.x0) as usize;
+        let row = mask.get(part).unwrap_or_default();
+        row.iter().map(|v| u32::from(*v))
+    });
+}
+
+/// Draw a shadow, of which `row` says how much of the pixels `[x0, x1)` of a row it covers.
+fn draw_soft<R: Iterator<Item = u32>>(
+    cv: &mut Canvas,
+    clip: &Clip,
+    vis: PxRect,
+    edge: &Curved,
+    color: Color,
+    inset: bool,
+    row: impl Fn(i64, i64, i64) -> R,
+) {
     for y in vis.y0..vis.y1 {
-        for x in vis.x0..vis.x1 {
-            let m = mask.next().unwrap_or(0);
-            let within = edge.coverage(x, y);
-            let cov = if inset {
-                (255 - m) * within
-            } else {
-                m * (255 - within)
-            };
-            let cov = (cov + 127) / 255;
-            if cov > 0 {
-                plot(cv, clip, x, y, color, cov);
+        // All of these are within the edge.
+        let (from, to) = if (edge.y0..edge.y1).contains(&y) {
+            edge.solid_span(y)
+        } else {
+            (vis.x1, vis.x1)
+        };
+        let (from, to) = (from.clamp(vis.x0, vis.x1), to.clamp(vis.x0, vis.x1));
+        for (x0, x1, solid) in [(vis.x0, from, false), (from, to, true), (to, vis.x1, false)] {
+            if solid && !inset {
+                continue;
+            }
+            for (x, m) in (x0..x1).zip(row(y, x0, x1)) {
+                let cov = match (solid, inset) {
+                    (true, _) => 255 - m,
+                    (false, true) => ((255 - m) * edge.coverage(x, y) + 127) / 255,
+                    (false, false) if m == 0 => 0,
+                    (false, false) => (m * (255 - edge.coverage(x, y)) + 127) / 255,
+                };
+                if cov > 0 {
+                    plot(cv, clip, x, y, color, cov);
+                }
             }
         }
     }
@@ -751,39 +864,97 @@ enum Drawn {
     Nothing,
 }
 
+/// The glyphs of one font in one size that have been drawn.
+#[derive(Default)]
+struct Drawings {
+    /// Where each glyph is in `all`, and one more; nought when it has not been drawn.
+    at: Vec<u32>,
+    all: Vec<Drawn>,
+}
+
+impl Drawings {
+    /// How a glyph is drawn, if that is known for text of this colour.
+    fn get(&self, glyph: u32, text: [u8; 3]) -> Option<&Drawn> {
+        let at = self.at.get(glyph as usize)?.checked_sub(1)?;
+        let is = |d: &&Drawn| !matches!(d, Drawn::Sprite(of, _) if *of != text);
+        self.all.get(at as usize).filter(is)
+    }
+
+    /// Remember it. Returns how many bytes that takes.
+    fn put(&mut self, glyph: u32, drawn: Drawn) -> usize {
+        let cost = 64
+            + match &drawn {
+                Drawn::Mask(m) => m.data.len(),
+                Drawn::Sprite(_, s) => s.rgba.len(),
+                Drawn::Nothing => 0,
+            };
+        // No font has more glyphs.
+        let Some(glyph) = usize::try_from(glyph).ok().filter(|g| *g <= 0xffff) else {
+            return 0;
+        };
+        let more = (glyph + 1).saturating_sub(self.at.len());
+        self.at.resize(self.at.len() + more, 0);
+        self.all.push(drawn);
+        if let (Some(at), Ok(n)) = (self.at.get_mut(glyph), u32::try_from(self.all.len())) {
+            *at = n;
+        }
+        cost + more * 4
+    }
+}
+
 #[derive(Default)]
 struct MaskCache {
-    glyphs: BTreeMap<(u32, u32, u32), Drawn>,
+    fonts: BTreeMap<(u32, u32), Drawings>,
     bytes: usize,
 }
 
+thread_local! {
+    /// What was drawn for the last picture, for sources whose fonts are the same as long as
+    /// this process is there. Most of a page is there again in the next.
+    static LAST: RefCell<MaskCache> = RefCell::default();
+}
+
 impl MaskCache {
-    fn get(
+    /// That of the last picture, for as long as this one is drawn.
+    fn begin(source: &dyn GlyphSource) -> MaskCache {
+        if !source.is_lasting() {
+            return MaskCache::default();
+        }
+        LAST.with(|l| l.try_borrow_mut().map(|mut l| std::mem::take(&mut *l)))
+            .unwrap_or_default()
+    }
+
+    /// Keep it for the next.
+    fn end(self, source: &dyn GlyphSource) {
+        if source.is_lasting() {
+            LAST.with(|l| {
+                if let Ok(mut l) = l.try_borrow_mut() {
+                    *l = self;
+                }
+            });
+        }
+    }
+
+    /// Have all these glyphs drawn, and give back how.
+    fn of(
         &mut self,
         source: &dyn GlyphSource,
-        font: FontId,
-        size64: u32,
-        glyph_id: u32,
+        (font, size64): (FontId, u32),
+        glyphs: &[crate::display_list::PositionedGlyph],
         text: [u8; 3],
-    ) -> &Drawn {
-        let key = (font.0, size64, glyph_id);
-        let fits = |d: &Drawn| !matches!(d, Drawn::Sprite(of, _) if *of != text);
-        if !self.glyphs.get(&key).is_some_and(fits) {
-            let drawn = draw_glyph(source, font, size64, glyph_id, text);
-            let cost = 64
-                + match &drawn {
-                    Drawn::Mask(m) => m.data.len(),
-                    Drawn::Sprite(_, s) => s.rgba.len(),
-                    Drawn::Nothing => 0,
-                };
-            if self.bytes.saturating_add(cost) > MASK_CACHE_BYTES {
-                self.glyphs.clear();
-                self.bytes = 0;
-            }
-            self.bytes = self.bytes.saturating_add(cost);
-            self.glyphs.insert(key, drawn);
+    ) -> &Drawings {
+        if self.bytes > MASK_CACHE_BYTES {
+            self.fonts.clear();
+            self.bytes = 0;
         }
-        self.glyphs.get(&key).unwrap_or(&Drawn::Nothing)
+        let of = self.fonts.entry((font.0, size64)).or_default();
+        for g in glyphs {
+            if of.get(g.glyph_id, text).is_none() {
+                let drawn = draw_glyph(source, font, size64, g.glyph_id, text);
+                self.bytes = self.bytes.saturating_add(of.put(g.glyph_id, drawn));
+            }
+        }
+        of
     }
 }
 
@@ -835,11 +1006,13 @@ pub fn rasterize_over(
     let clip = Clip::of(cv);
     let mut on = Drawing {
         source,
-        cache: MaskCache::default(),
+        cache: MaskCache::begin(source),
         held: 0,
         depth: 0,
     };
-    on.draw(cv, list, clip)
+    let done = on.draw(cv, list, clip);
+    on.cache.end(source);
+    done
 }
 
 /// What is kept while lists are drawn that are in each other.
@@ -853,6 +1026,12 @@ pub(crate) struct Drawing<'a> {
 }
 
 impl Drawing<'_> {
+    /// Whether what is drawn now would be drawn the same in the next picture: the fonts stay
+    /// what they are, and there is room for the groups in it.
+    pub(crate) fn keeps(&self) -> bool {
+        self.source.is_lasting() && self.held <= OPACITY_BYTES / 2
+    }
+
     /// Draw `list`, which has been looked at already, through `clip`.
     pub(crate) fn draw(
         &mut self,
@@ -872,15 +1051,7 @@ impl Drawing<'_> {
             match item {
                 Item::FillRect { rect, color } | Item::TextRun { rect, color } => {
                     let r = snap_rect(rect).intersect(clip.rect);
-                    if clip.rounds.is_empty() {
-                        cv.fill(r, *color);
-                    } else if !r.is_empty() && color.a > 0 {
-                        for y in r.y0..r.y1 {
-                            for x in r.x0..r.x1 {
-                                plot(cv, &clip, x, y, *color, 255);
-                            }
-                        }
-                    }
+                    fill_through(cv, &clip, r, *color);
                 }
                 Item::Border { rect, sides } => {
                     let shape =
@@ -922,6 +1093,8 @@ impl Drawing<'_> {
                     } else {
                         Some(&shaped)
                     };
+                    let text = [color.r, color.g, color.b];
+                    let drawn = self.cache.of(self.source, (*font, size64), glyphs, text);
                     for g in glyphs {
                         let (Ok(ox), Ok(oy)) = (
                             i32::try_from(snap(g.x.0 as i64)),
@@ -929,14 +1102,14 @@ impl Drawing<'_> {
                         ) else {
                             continue;
                         };
-                        let text = [color.r, color.g, color.b];
-                        let id = g.glyph_id;
-                        match self.cache.get(self.source, *font, size64, id, text) {
-                            Drawn::Mask(mask) => glyph::composite_mask_shaped(
+                        match drawn.get(g.glyph_id, text) {
+                            Some(Drawn::Mask(mask)) => glyph::composite_mask_shaped(
                                 cv, mask, ox, oy, *color, clip_t, shape_fn,
                             ),
-                            Drawn::Sprite(_, s) => draw_sprite(cv, &clip, s, (ox, oy), color.a),
-                            Drawn::Nothing => {}
+                            Some(Drawn::Sprite(_, s)) => {
+                                draw_sprite(cv, &clip, s, (ox, oy), color.a)
+                            }
+                            Some(Drawn::Nothing) | None => {}
                         }
                     }
                 }
@@ -968,16 +1141,18 @@ impl Drawing<'_> {
                     ) else {
                         continue;
                     };
-                    let px = crate::image::scale(img, dw, dh, (vx0, vx1), (vy0, vy1), *filter);
-                    let w = (vx1 - vx0) as usize;
-                    for (i, c) in px.iter().enumerate() {
-                        if c.a == 0 {
-                            continue;
-                        }
-                        let x = vis.x0 + (i % w) as i64;
-                        let y = vis.y0 + (i / w) as i64;
-                        plot(cv, &clip, x, y, *c, 255);
-                    }
+                    let (size, across) = ((dw, dh), (vx0, vx1));
+                    crate::scaled::each_row(
+                        img,
+                        size,
+                        *filter,
+                        across,
+                        (vy0, vy1),
+                        |y, row, solid| {
+                            let at = (vis.x0, dest.y0 + i64::from(y));
+                            lay_row(cv, &clip, at, row, solid);
+                        },
+                    );
                 }
                 Item::PushClip { rect } => {
                     if stack.len() >= MAX_CLIP_DEPTH {
@@ -1001,11 +1176,18 @@ impl Drawing<'_> {
                         continue;
                     }
                     let x = vis.x0 * 60 + 30 - i64::from(rect.x.0);
+                    let wide = (vis.x1 - vis.x0) as usize;
+                    let fill = fill.many(wide as i64 * (vis.y1 - vis.y0));
+                    let mut row = vec![0; wide * 4];
                     for y in vis.y0..vis.y1 {
                         let ty = y * 60 + 30 - i64::from(rect.y.0);
-                        fill.row(x, ty, (vis.x1 - vis.x0) as usize, |i, c| {
-                            plot(cv, &clip, vis.x0 + i as i64, y, c, 255);
+                        let mut out = row.as_chunks_mut::<4>().0.iter_mut();
+                        fill.row(x, ty, wide, |_, c| {
+                            if let Some(out) = out.next() {
+                                *out = [c.r, c.g, c.b, c.a];
+                            }
                         });
+                        lay_row(cv, &clip, (vis.x0, y), &row, fill.solid);
                     }
                 }
                 Item::Shadow {

@@ -95,6 +95,16 @@ impl Frames {
     }
 }
 
+/// Whether a frame says that what is in it is not to scroll (HTML section 15.3.3).
+pub(crate) fn is_still(arena: &Arena, node: NodeId) -> bool {
+    let is = |v: &str| {
+        ["no", "off", "noscroll"]
+            .iter()
+            .any(|n| v.eq_ignore_ascii_case(n))
+    };
+    arena.attribute(node, "scrolling").is_some_and(is)
+}
+
 /// What the markup says of a frame.
 fn said_of(arena: &Arena, node: NodeId, base: Option<&str>) -> FrameSaid {
     let attr = |n: &str| arena.attribute(node, n);
@@ -115,6 +125,7 @@ fn said_of(arena: &Arena, node: NodeId, base: Option<&str>) -> FrameSaid {
         sandbox: attr("sandbox").map(|_| short("sandbox")),
         policy: short("referrerpolicy"),
         name: short("name"),
+        still: is_still(arena, node),
     }
 }
 
@@ -271,6 +282,7 @@ impl View {
             sandbox: None,
             policy: ShortText::truncated(String::new()),
             name: ShortText::truncated(w.name),
+            still: false,
         };
         frames.next = frames.next.wrapping_add(1);
         let no = FrameNo(frames.next);

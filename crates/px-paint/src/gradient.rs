@@ -291,8 +291,38 @@ impl GradientFill {
 
     /// The colours of `n` pixels of one row: the first pixel's centre is at `(x, y)`
     /// Au from the tile's corner and the next ones follow 60 Au apart.
-    pub(crate) fn row(&self, x: i64, y: i64, n: usize, mut put: impl FnMut(usize, Color)) {
+    pub(crate) fn row(&self, x: i64, y: i64, n: usize, put: impl FnMut(usize, Color)) {
         let mut seg = 0;
+        self.along(x, y, n, |t| self.at(t, &mut seg), put);
+    }
+
+    /// The same, for more than a few rows: `pixels` is how many are going to be asked for.
+    pub(crate) fn many(&self, pixels: i64) -> Many<'_> {
+        let ends = (self.stops.first(), self.stops.last());
+        let (from, to) = match ends {
+            (Some(a), Some(b)) => (i64::from(a.at), i64::from(b.at)),
+            _ => (0, 0),
+        };
+        let mut seg = 0;
+        // Every colour there is, where that is less work than each pixel's.
+        let known = (0 < to - from && to - from <= pixels / 2 && to - from <= 4 * UNIT)
+            .then(|| (from..to).map(|t| self.at(t, &mut seg)).collect());
+        Many {
+            fill: self,
+            from,
+            known: known.unwrap_or_default(),
+            solid: self.stops.iter().all(|s| s.color.a == 255),
+        }
+    }
+
+    fn along(
+        &self,
+        x: i64,
+        y: i64,
+        n: usize,
+        mut at: impl FnMut(i64) -> Color,
+        mut put: impl FnMut(usize, Color),
+    ) {
         match self.geometry {
             GradientGeometry::Linear { x0, y0, x1, y1 } => {
                 let (x0, y0) = (i64::from(x0), i64::from(y0));
@@ -307,9 +337,26 @@ impl GradientFill {
                 let dot = i128::from(x - x0) * i128::from(dx) + i128::from(y - y0) * i128::from(dy);
                 let fine = |v: i128| (v << 48).div_euclid(l2);
                 let (start, step) = (fine(dot), fine(60 * i128::from(dx)));
+                if step == 0 {
+                    let c = at(to_i64(start >> 32));
+                    (0..n).for_each(|i| put(i, c));
+                    return;
+                }
+                let end = start + step * n as i128;
+                if let (Ok(mut t), Ok(step), Ok(_)) = (
+                    i64::try_from(start),
+                    i64::try_from(step),
+                    i64::try_from(end),
+                ) {
+                    for i in 0..n {
+                        put(i, at(t >> 32));
+                        t += step;
+                    }
+                    return;
+                }
                 for i in 0..n {
                     let t = (start + step * i as i128) >> 32;
-                    put(i, self.at(to_i64(t), &mut seg));
+                    put(i, at(to_i64(t)));
                 }
             }
             GradientGeometry::Radial { cx, cy, rx, ry } => {
@@ -320,13 +367,13 @@ impl GradientFill {
                 let vy = square(y - i64::from(cy), ry);
                 for i in 0..n {
                     let vx = square(x + 60 * i as i64 - i64::from(cx), rx);
-                    put(i, self.at((vx + vy).isqrt() as i64, &mut seg));
+                    put(i, at((vx + vy).isqrt() as i64));
                 }
             }
             GradientGeometry::Conic { cx, cy, from } => {
                 for i in 0..n {
                     let t = turn(x + 60 * i as i64 - i64::from(cx), y - i64::from(cy));
-                    put(i, self.at((t - i64::from(from)).rem_euclid(UNIT), &mut seg));
+                    put(i, at((t - i64::from(from)).rem_euclid(UNIT)));
                 }
             }
         }
@@ -374,6 +421,41 @@ impl GradientFill {
     }
 }
 
+/// A gradient that is asked for many pixels.
+pub(crate) struct Many<'a> {
+    fill: &'a GradientFill,
+    /// Which position the first of the colours is at.
+    from: i64,
+    /// The colour at every position from the first stop to the last, if it was worth it.
+    known: Vec<Color>,
+    /// Whether nothing is seen through any of it.
+    pub(crate) solid: bool,
+}
+
+impl Many<'_> {
+    /// As [`GradientFill::row`].
+    pub(crate) fn row(&self, x: i64, y: i64, n: usize, put: impl FnMut(usize, Color)) {
+        let long = self.known.len() as i64;
+        if long == 0 {
+            return self.fill.row(x, y, n, put);
+        }
+        let stops = &self.fill.stops;
+        let [first, last] =
+            [stops.first(), stops.last()].map(|s| s.map_or(Color::TRANSPARENT, |s| s.color));
+        let at = |t: i64| {
+            let mut t = t - self.from;
+            if self.fill.repeating {
+                t = t.rem_euclid(long);
+            }
+            if t < 0 {
+                return first;
+            }
+            self.known.get(t as usize).copied().unwrap_or(last)
+        };
+        self.fill.along(x, y, n, at, put);
+    }
+}
+
 fn to_i64(v: i128) -> i64 {
     i64::try_from(v).unwrap_or(if v < 0 { i64::MIN / 4 } else { i64::MAX / 4 })
 }
@@ -411,7 +493,18 @@ mod tests {
     }
     fn px(f: &GradientFill, x: i64, y: i64) -> [u8; 4] {
         let mut out = [0; 4];
+        // One that has every colour at hand says the same.
+        let mut same = None;
+        let many = f.many(1 << 20);
+        let some = f
+            .stops
+            .first()
+            .zip(f.stops.last())
+            .is_some_and(|(a, b)| a.at < b.at);
+        assert_eq!(some, !many.known.is_empty());
+        many.row(x * 60 + 30, y * 60 + 30, 1, |_, c| same = Some(c));
         f.row(x * 60 + 30, y * 60 + 30, 1, |_, c| {
+            assert_eq!(same, Some(c));
             out = [c.r, c.g, c.b, c.a]
         });
         out

@@ -263,8 +263,7 @@ impl Filling {
     /// Choose text in that field.
     pub fn choose_text(&mut self, node: NodeId, from: usize, to: usize) {
         if self.field().is_some_and(|c| c.node == node) {
-            self.edit.place(from, false);
-            self.edit.place(to, true);
+            self.edit.choose(from, to);
         }
     }
 
@@ -330,6 +329,31 @@ impl Filling {
 
     // -- focus --------------------------------------------------------------------
 
+    /// What has the keyboard does not show it itself.
+    pub fn focus_unseen(&mut self) -> Did {
+        match self.focus.as_mut().filter(|f| f.visible) {
+            Some(f) => {
+                f.visible = false;
+                Did::Restyle
+            }
+            None => Did::Nothing,
+        }
+    }
+
+    /// The keyboard is in what is in the frame `node`. Returns whether that is news.
+    pub fn is_in_frame(&mut self, node: NodeId) -> bool {
+        self.focus.is_none_or(|f| f.node != node) && self.focus_on(Some(node), false)
+    }
+
+    /// Go in with Tab, at the beginning or the end.
+    pub fn come_in(&mut self, back: bool, at: At<'_>) -> Did {
+        self.focus_on(None, false);
+        match self.tab(back, at) {
+            Did::Taken => Did::Restyle,
+            did => did,
+        }
+    }
+
     /// Give `node` the keyboard, or take it from whatever has it.
     fn focus_on(&mut self, node: Option<NodeId>, by_key: bool) -> bool {
         self.menu = None;
@@ -374,7 +398,7 @@ impl Filling {
     }
 
     /// Go to the next place Tab stops at, or the one before; past the last, to none.
-    fn tab(&mut self, back: bool, at: At<'_>) -> Did {
+    pub fn tab(&mut self, back: bool, at: At<'_>) -> Did {
         let stops: Vec<NodeId> = self
             .forms
             .stops()

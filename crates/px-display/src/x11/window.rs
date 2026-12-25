@@ -23,7 +23,7 @@ use crate::bus::ibus::{self, Came, Method};
 use crate::{Display, DisplayError, DisplayEvent, Mask, WindowKind, WindowOptions, WindowShape};
 
 /// Logical pixels one wheel detent scrolls.
-const WHEEL_NOTCH_PX: i32 = 48;
+const WHEEL_NOTCH_PX: i32 = px_ui::input::NOTCH;
 
 /// Largest clipboard payload accepted from another client, in bytes. A larger
 /// one (or an INCR transfer) is dropped rather than truncated.
@@ -1105,10 +1105,8 @@ impl X11Window {
                         &mut buf,
                     );
                 } else {
-                    for &[r, g, b, _] in src.as_chunks::<4>().0 {
-                        // RGBA -> B,G,R,X
-                        buf.extend_from_slice(&[b, g, r, 0]);
-                    }
+                    // RGBA -> B,G,R,X
+                    crate::shape::turn_round(src.as_chunks::<4>().0, 0, &mut buf);
                 }
             }
             if buf.len() != n * row_bytes {

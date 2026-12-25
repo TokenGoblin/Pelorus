@@ -30,6 +30,7 @@ mod leaving;
 mod locks;
 mod pages;
 mod picking;
+mod plain;
 #[cfg(feature = "mcp")]
 pub mod programs;
 #[cfg(not(feature = "mcp"))]
@@ -281,6 +282,11 @@ pub struct Shell {
     next_saying: u64,
     /// The reader is about to leave a page that may mind.
     leaving: Option<Leaving>,
+    unsent: Option<plain::Unsent>,
+    /// The window without a page and panels as it was drawn last, and from what.
+    bare: Option<(px_paint::DisplayList, Canvas)>,
+    /// The last picture of the window had nothing over the page, which was here.
+    clean: Option<Rect>,
     /// The processes that hold the pages, and what is known of each page.
     pages: Box<dyn Pages>,
     docs: BTreeMap<DocId, Doc>,
@@ -298,11 +304,14 @@ pub struct Shell {
     here: Option<here::Pressed>,
     /// The page that the pointer is over.
     pointed: Option<DocId>,
-    /// Where in the page area the wheel was turned last, and what was held down then.
-    wheel_at: Option<((i32, i32), px_ipc::page::Mods)>,
+    /// Where in the page area the wheel was turned last, what was held down then, and whether
+    /// it goes by notches.
+    wheel_at: Option<((i32, i32), px_ipc::page::Mods, bool)>,
     shape: CursorShape,
     /// Letters typed go into a field of the page.
     typing: bool,
+    /// How many pages the last press of Tab may still go through.
+    tabs_on: usize,
     /// Something to tell the reader about the page, until they do anything.
     words: Option<String>,
     /// Files that are being picked for a page, and the folder the last ones were in.
@@ -354,6 +363,9 @@ impl Shell {
             saying: None,
             next_saying: 0,
             leaving: None,
+            unsent: None,
+            bare: None,
+            clean: None,
             pages,
             docs: BTreeMap::new(),
             patience: PATIENCE,
@@ -366,6 +378,7 @@ impl Shell {
             wheel_at: None,
             shape: CursorShape::Default,
             typing: false,
+            tabs_on: 0,
             words: None,
             picking: None,
             brought: None,
@@ -709,6 +722,7 @@ impl Shell {
                     acted: !trip.alone,
                     named: trip.save.clone(),
                     saves: trip.saves,
+                    as_it_is: typed,
                     ..Ask::default()
                 }),
                 _ => None,
@@ -823,6 +837,7 @@ impl Shell {
                     Some(Ask {
                         post: entry.post.clone(),
                         anew: to == here,
+                        as_it_is: true,
                         ..Ask::for_url(url)
                     })
                 }
@@ -1220,6 +1235,12 @@ impl Shell {
 
     /// The whole window: chrome, then the page blitted into its area.
     pub fn frame(&mut self) -> Option<Canvas> {
+        self.frame_over(None)
+    }
+
+    /// The same, on the last one that it gave if that is there: mostly only the page is not as
+    /// it was.
+    pub fn frame_over(&mut self, last: Option<Canvas>) -> Option<Canvas> {
         self.turn();
         // Rather a moment late than at the wrong size.
         let since = Instant::now();
@@ -1242,14 +1263,29 @@ impl Shell {
             Point::default(),
             &mut list,
         );
-        let mut cv = px_paint::raster::rasterize_with(&list, w, h, &LayoutFonts).ok()?;
+        let is =
+            |f: &&(px_paint::DisplayList, Canvas)| f.0 == list && (f.1.width, f.1.height) == (w, h);
         let v = self.view();
+        let clean = std::mem::take(&mut self.clean) == Some(v);
+        let mut cv = if let Some((_, as_it_was)) = self.bare.as_ref().filter(is) {
+            last.filter(|l| clean && (l.width, l.height) == (w, h))
+                .unwrap_or_else(|| as_it_was.clone())
+        } else {
+            let cv = px_paint::raster::rasterize_with(&list, w, h, &LayoutFonts).ok()?;
+            self.bare = Some((list, cv.clone()));
+            cv
+        };
         let scale = self.chrome.scale();
         let radius = self.chrome.config().window_radius * scale;
         // Where no page is drawn yet it is as white as an empty one.
-        let blank = Canvas::new(v.w as u32, v.h as u32).ok()?;
-        blit(&mut cv, &blank, v.x, v.y, radius);
-        if let Some(page) = self.active_doc_id().and_then(|d| self.picture_of(d)) {
+        let page = self.active_doc_id().and_then(|d| self.picture_of(d));
+        let covers =
+            |p: &std::borrow::Cow<'_, Canvas>| (p.width as i32, p.height as i32) == (v.w, v.h);
+        if !page.as_ref().is_some_and(covers) {
+            let blank = Canvas::new(v.w as u32, v.h as u32).ok()?;
+            blit(&mut cv, &blank, v.x, v.y, radius);
+        }
+        if let Some(page) = page {
             blit(&mut cv, &page, v.x, v.y, radius);
         }
         let mut over = px_paint::DisplayList::new();
@@ -1272,7 +1308,9 @@ impl Shell {
             Point::default(),
             &mut over,
         );
-        if !over.items.is_empty() {
+        if over.items.is_empty() {
+            self.clean = Some(v);
+        } else {
             px_paint::raster::rasterize_over(&mut cv, &over, &LayoutFonts).ok()?;
         }
         Some(cv)
@@ -1693,6 +1731,49 @@ mod tests {
         wheel(&mut s, &mut w, (500, 300), 30);
         wheel(&mut s, &mut w, (50, 10), 30);
         assert_eq!((boxed(&s), s.scroll()), (540, 90));
+    }
+
+    /// A wheel that goes by notches brings the page there in a moment, and the next notch goes
+    /// on from where this one leads. A key takes over at once.
+    #[test]
+    fn a_notch_of_the_wheel_is_seen_on_its_way() {
+        let (mut s, mut w, v) = app();
+        let longest = std::cell::Cell::new(Duration::ZERO);
+        let notch = |s: &mut Shell, w: &mut Mock| {
+            let mut e = WheelEvent::new(v.x + 500, v.y + 300, 0, 100);
+            e.notch = true;
+            let began = Instant::now();
+            s.handle(w, Event::Wheel(e));
+            longest.set(longest.get().max(began.elapsed()));
+        };
+        let mut seen = vec![s.scroll()];
+        let until = |s: &mut Shell, w: &mut Mock, seen: &mut Vec<i32>, end: i32| {
+            let began = Instant::now();
+            let mut looked = began;
+            while s.scroll() < end {
+                assert!(began.elapsed() < Duration::from_secs(9), "{seen:?}");
+                s.poll(w);
+                if seen.last() != Some(&s.scroll()) {
+                    seen.push(s.scroll());
+                }
+                std::thread::sleep(Duration::from_millis(1));
+                longest.set(longest.get().max(looked.elapsed()));
+                looked = Instant::now();
+            }
+        };
+        notch(&mut s, &mut w);
+        until(&mut s, &mut w, &mut seen, 1);
+        notch(&mut s, &mut w);
+        until(&mut s, &mut w, &mut seen, 200);
+        assert_eq!(s.scroll(), 200);
+        assert!(seen.is_sorted(), "{seen:?}");
+        // Where a look takes longer than the way does, only its end is seen.
+        assert!(seen.len() > 2 || longest.get().as_millis() > 30, "{seen:?}");
+        notch(&mut s, &mut w);
+        s.handle(&mut w, Event::Key(KeyEvent::new(Key::Home)));
+        std::thread::sleep(Duration::from_millis(200));
+        s.poll(&mut w);
+        assert_eq!(s.scroll(), 0);
     }
 
     #[test]

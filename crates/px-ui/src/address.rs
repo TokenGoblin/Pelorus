@@ -37,6 +37,8 @@ pub struct Segment {
 /// so there is exactly one place that decides what an origin looks like.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UrlDisplay {
+    /// What the window says of the address, before it, or nothing. It is not part of it.
+    pub note: String,
     pub segments: Vec<Segment>,
     pub edit_text: String,
 }
@@ -73,9 +75,17 @@ impl UrlDisplay {
             }
         }
         UrlDisplay {
+            note: String::new(),
             segments,
             edit_text: cap(format!("{p}{s}{g}{r}")),
         }
+    }
+
+    /// With a word before it that is not part of the address, and gone when it is edited.
+    #[must_use]
+    pub fn noted(mut self, word: &str) -> Self {
+        self.note = word.to_string();
+        self
     }
 
     pub fn is_empty(&self) -> bool {

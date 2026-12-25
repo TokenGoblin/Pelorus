@@ -80,7 +80,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use px_websec::cors::{self, CredentialsMode, RequestMode, Tainting};
 use px_websec::csp::{self, CspUrl, PolicySet};
@@ -679,8 +679,13 @@ pub struct State {
     saving: Mutex<()>,
     connections: Connections,
     blocking: Mutex<Blocking>,
+    /// Hosts that were asked over `https` and are only there over `http`.
+    plain: Mutex<BTreeSet<String>>,
     started: Instant,
 }
+
+/// How many hosts are remembered to have no `https`.
+const MAX_PLAIN: usize = 1000;
 
 /// What pages are to do without, and which may have it all the same.
 #[derive(Debug, Default)]
@@ -733,6 +738,7 @@ impl State {
             saving: Mutex::default(),
             connections,
             blocking: Mutex::default(),
+            plain: Mutex::default(),
             started: Instant::now(),
         }
     }
@@ -763,6 +769,20 @@ impl State {
         let b = held(&self.blocking);
         let known = b.known.as_ref()?;
         (!b.spared.contains(site)).then(|| Arc::clone(known))
+    }
+
+    /// Whether `host` is known not to be there over `https`.
+    pub(crate) fn is_plain(&self, host: &str) -> bool {
+        held(&self.plain).contains(host)
+    }
+
+    /// `host` did not answer over `https`. It is not asked that way again in this session.
+    pub(crate) fn note_plain(&self, host: &str) {
+        let mut all = held(&self.plain);
+        if all.len() >= MAX_PLAIN {
+            all.clear();
+        }
+        all.insert(host.to_string());
     }
 
     /// How many answers are put away, and how many bytes they take.
@@ -875,6 +895,8 @@ pub struct SecureFetcher<'a> {
     state: Arc<State>,
     /// Whether what this fetcher loads is still wanted.
     pub cancel: Cancel,
+    /// How long a server that says nothing yet is waited for, when that is less than usual.
+    pub(crate) hurry: Option<Duration>,
     /// Test-only: connect every request here instead of resolving its host.
     #[cfg(feature = "testing")]
     pub connect_to: Option<std::net::SocketAddr>,
@@ -958,9 +980,15 @@ impl<'a> SecureFetcher<'a> {
             preload,
             state,
             cancel: Cancel::default(),
+            hurry: None,
             #[cfg(feature = "testing")]
             connect_to: None,
         }
+    }
+
+    /// What the session remembers, and the list of what is registered as what.
+    pub(crate) fn known(&self) -> (&State, &PublicSuffixList) {
+        (&self.state, self.psl)
     }
 
     fn now(&self) -> u64 {
@@ -1685,6 +1713,7 @@ impl<'a> SecureFetcher<'a> {
             take: None,
             talk: None,
             nearest: Self::reach(ctx, &state.method),
+            hurry: self.hurry,
             #[cfg(feature = "testing")]
             connect_to: self.connect_to,
         }

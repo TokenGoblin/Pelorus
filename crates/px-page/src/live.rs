@@ -128,7 +128,13 @@ struct Glide {
     /// Since it was first drawn, which on a busy page is a while after it was asked for.
     begun: Option<Instant>,
     lasts: Duration,
+    /// The reader turned the wheel. It is under way at once then, and the next notch goes on
+    /// from there.
+    by_hand: bool,
 }
+
+/// How long a page takes to go by a notch of the wheel.
+const NOTCH_TAKES: Duration = Duration::from_millis(120);
 
 impl Glide {
     /// Where it is now, and whether that is where it goes: slowly at first and at the end.
@@ -137,7 +143,9 @@ impl Glide {
         if t >= 1.0 {
             return (self.to, true);
         }
-        let done = if t < 0.5 {
+        let done = if self.by_hand {
+            1.0 - (1.0 - t).powi(3)
+        } else if t < 0.5 {
             4.0 * t * t * t
         } else {
             1.0 - (2.0 - 2.0 * t).powi(3) / 2.0
@@ -845,8 +853,38 @@ impl Live {
                     to,
                     begun: None,
                     lasts: Duration::from_millis(millis),
+                    by_hand: false,
                 }));
         }
+    }
+
+    /// The same for the wheel. Returns what goes somewhere.
+    pub fn roll(&mut self, f: impl FnOnce(&Laid, &mut Positions, P)) -> Option<Option<NodeId>> {
+        let before = self.scroll.clone();
+        // It goes on from where the last notch would have brought it.
+        for g in self.glides.drain(..).filter(|g| g.by_hand) {
+            put_at(&mut self.scroll, g.node, g.to);
+        }
+        self.scroll_with(f);
+        // What nobody sees is there at once.
+        self.look?;
+        let mut all: Vec<Option<NodeId>> = self.scroll.boxes.keys().map(|n| Some(*n)).collect();
+        all.insert(0, None);
+        for node in all {
+            let (from, to) = (at_of(&before, node), at_of(&self.scroll, node));
+            if from != to {
+                put_at(&mut self.scroll, node, from);
+                self.glides.push(Glide {
+                    node,
+                    from,
+                    to,
+                    begun: Some(Instant::now()),
+                    lasts: NOTCH_TAKES,
+                    by_hand: true,
+                });
+            }
+        }
+        self.glides.first().map(|g| g.node)
     }
 
     /// Go on with what is on its way.
