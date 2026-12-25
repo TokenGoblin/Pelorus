@@ -79,8 +79,9 @@ fn sandbox_escape_windows_every_attempt_is_refused() {
     }
     let mut peer = SandboxedPeer::spawn(1);
     peer.send(&ScriptRequest::EscapeProbe);
-    let attempts = match peer.recv().expect("the probe's report") {
-        ScriptResponse::EscapeProbe { attempts, .. } => attempts.into_vec(),
+    let attempts = match peer.recv() {
+        Ok(ScriptResponse::EscapeProbe { attempts, .. }) => attempts.into_vec(),
+        Err(e) => panic!("no report ({e:?}), it ended: {:?}", peer.child.wait()),
         other => panic!("expected the escape report, got {other:?}"),
     };
     let names: Vec<&str> = attempts.iter().map(|a| a.name.as_str()).collect();

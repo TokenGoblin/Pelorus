@@ -144,7 +144,22 @@ fn elements_that_differ_in_a_picture_only_have_their_own() {
         cards.concat()
     ))
     .title;
-    let at = |p: &str| format!("url(\"file://{p}\")");
+    // A path without its drive is on that of the folder the test runs in.
+    let here = std::env::current_dir().unwrap();
+    let drive = if cfg!(windows) {
+        &here.to_str().unwrap()[..2]
+    } else {
+        ""
+    };
+    let at = |p: &str| {
+        let own = p.starts_with('/');
+        let drive = if own && cfg!(windows) {
+            format!("/{drive}")
+        } else {
+            String::new()
+        };
+        format!("url(\"file://{drive}{p}\")")
+    };
     let all = ["/one.png", "/two.png", "/three.png", "b.example/f.png"];
     let mut want: Vec<String> = all
         .into_iter()
