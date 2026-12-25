@@ -12,6 +12,7 @@
 //! and does not leave the declaration before it in place.
 
 use std::borrow::Cow;
+use std::sync::LazyLock;
 
 use app_units::Au;
 use style::properties::ComputedValues;
@@ -1308,13 +1309,18 @@ fn four(kind: &str, sides: &[&str], value: &str) -> String {
     all.join(";")
 }
 
+/// All that the cascade carries.
+fn kept() -> impl Iterator<Item = &'static Lacking> {
+    ALL.iter().chain([&ON_TEXT, &FILTER]).chain(&PAPER)
+}
+
 /// What the cascade gives a property that is ours, as text.
 fn value(style: &ComputedValues, name: &str) -> Option<String> {
-    let p = ALL
-        .iter()
-        .chain([&ON_TEXT, &FILTER])
-        .chain(&PAPER)
-        .find(|p| p.name == name)?;
+    static KEYS: LazyLock<Vec<style::custom_properties::Name>> = LazyLock::new(|| {
+        let key = |p: &Lacking| format!("\u{F8FF}{}", p.name).into();
+        kept().map(key).collect()
+    });
+    let (p, key) = kept().zip(KEYS.iter()).find(|(p, _)| p.name == name)?;
     let all = style.custom_properties();
     let map = if p.inherits {
         &all.inherited
@@ -1324,8 +1330,7 @@ fn value(style: &ComputedValues, name: &str) -> Option<String> {
     if map.is_empty() {
         return None;
     }
-    let key = style::custom_properties::Name::from(format!("\u{F8FF}{name}"));
-    let text = map.get(&key)?.to_css_string();
+    let text = map.get(key)?.to_css_string();
     Some(text.trim().to_owned()).filter(|t| !t.is_empty())
 }
 
