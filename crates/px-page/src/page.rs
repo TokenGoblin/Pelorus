@@ -2359,6 +2359,51 @@ impl Laid {
         })
     }
 
+    /// Where an element is, before anything is scrolled.
+    fn place_of(&self, node: px_dom::NodeId) -> Option<(Rect, SpaceId)> {
+        self.kept.area(node).or_else(|| {
+            let hits = self.drawn().scene.hits().iter();
+            let hit = hits.rev().find(|h| h.node == node)?;
+            Some((hit.rect, hit.space))
+        })
+    }
+
+    /// How far down an element begins in what is seen of the page.
+    pub(crate) fn top_of(
+        &self,
+        node: px_dom::NodeId,
+        at: &Positions,
+        view: (i32, i32),
+    ) -> Option<i32> {
+        let (rect, space) = self.place_of(node)?;
+        let offsets = self.moves().offsets(at, view_size(view.0, view.1));
+        let d = offsets.get(space.index()).copied().unwrap_or_default();
+        Some(px_of(rect.y + d.1))
+    }
+
+    /// Scroll no further than it takes to have a part of an element in sight, from `top` in it
+    /// and so high.
+    pub(crate) fn reveal_in_box(
+        &self,
+        node: px_dom::NodeId,
+        (top, high): (i32, i32),
+        at: &mut Positions,
+        view: (i32, i32),
+    ) {
+        let Some((rect, space)) = self.place_of(node) else {
+            return;
+        };
+        let most = ceil_px(rect.height).max(0);
+        let top = top.clamp(0, most);
+        let part = Rect {
+            y: rect.y + px(top),
+            height: px(high.clamp(0, most - top)),
+            ..rect
+        };
+        let room = [(view.1 / 5).clamp(12, 120); 4];
+        self.reveal_rect(part, space, (room, [Stand::Nearest; 2]), at, view);
+    }
+
     /// Scroll no further than it takes to have an element in sight.
     pub(crate) fn reveal_box(
         &self,
@@ -2367,12 +2412,7 @@ impl Laid {
         at: &mut Positions,
         view: (i32, i32),
     ) {
-        let place = self.kept.area(node);
-        let hit = || {
-            let hits = self.drawn().scene.hits().iter();
-            hits.rev().find(|h| h.node == node)
-        };
-        if let Some((rect, space)) = place.or_else(|| hit().map(|h| (h.rect, h.space))) {
+        if let Some((rect, space)) = self.place_of(node) {
             let room = self.room_of(node, "scroll-margin", (0, 0));
             self.reveal_rect(rect, space, (room, how), at, view);
         }

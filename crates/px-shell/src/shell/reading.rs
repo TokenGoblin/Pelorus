@@ -1,7 +1,7 @@
 //! What a reader does with a page besides following its links, as far as the window has a
 //! part in it: the find bar, how large a page is shown, and the menu.
 
-use px_ipc::page::{Found, ShortText, ToPage};
+use px_ipc::page::{FindAt, Found, ShortText, ToPage};
 use px_ui::input::{PrimaryModifier, ZoomStep};
 use px_ui::menu::MenuItem;
 use px_ui::shortcuts::{Command, keys_of};
@@ -18,24 +18,49 @@ const ZOOMS: [u32; 15] = [
 /// Longest selection that the find bar starts from.
 const SEED: usize = 200;
 
-/// What the find bar looks for.
+/// What the find bar looks for, in the page of the tab and in those in its frames.
 #[derive(Debug)]
 pub struct Seeking {
     pub what: String,
-    /// The page that was told, and what it said.
-    told: Option<DocId>,
-    found: Option<Found>,
+    /// The pages that were told, that of the tab first, and what each said.
+    told: Vec<(DocId, Option<Found>)>,
+    /// The one that has the place that is shown.
+    at: Option<DocId>,
 }
 
 impl Seeking {
     /// How much was found; `None` while nothing is looked for.
     #[must_use]
     pub fn count(&self) -> Option<px_ui::find::Found> {
-        self.found.map(|f| px_ui::find::Found {
-            at: f.at as usize,
-            of: f.of as usize,
-            more: f.more,
-        })
+        let mut all: Option<px_ui::find::Found> = None;
+        for (doc, found) in &self.told {
+            let Some(f) = found else { continue };
+            let all = all.get_or_insert(px_ui::find::Found {
+                at: 0,
+                of: 0,
+                more: false,
+            });
+            if Some(*doc) == self.at && f.at > 0 {
+                all.at = all.of + f.at as usize;
+            }
+            all.of += f.of as usize;
+            all.more |= f.more;
+        }
+        all
+    }
+
+    fn has_any(&self, doc: Option<DocId>) -> bool {
+        let of = |(d, f): &(DocId, Option<Found>)| Some(*d) == doc && f.is_some_and(|f| f.of > 0);
+        self.told.iter().any(of)
+    }
+
+    /// The next page that has any, or the one before, round the ends.
+    fn next(&self, back: bool) -> Option<DocId> {
+        let now = self.told.iter().position(|(d, _)| Some(*d) == self.at)?;
+        let n = self.told.len();
+        let step = |i: usize| (if back { now + n - i } else { now + i }) % n;
+        let mut others = (1..n).filter_map(|i| Some(self.told.get(step(i))?.0));
+        others.find(|d| self.has_any(Some(*d)))
     }
 }
 
@@ -70,68 +95,126 @@ impl Shell {
     }
 
     pub(super) fn find(&mut self, what: String) {
-        // The page that was told stays with the place it is at.
-        // It only says what has changed, so what it said last holds until it does.
-        let (told, found) = match self.seeking.take() {
-            Some(s) => (s.told, s.found),
-            None => (None, None),
-        };
-        self.seeking = Some(Seeking { what, told, found });
-        if let Some(doc) = told {
+        // The page that shows a place stays with it. A page only says what has changed.
+        let s = self.seeking.get_or_insert_with(|| Seeking {
+            what: String::new(),
+            told: Vec::new(),
+            at: None,
+        });
+        s.what = what;
+        for (_, found) in &mut s.told {
+            *found = None;
+        }
+        let told: Vec<DocId> = s.told.iter().map(|(d, _)| *d).collect();
+        for doc in told {
             self.tell_find(doc);
         }
     }
 
     fn tell_find(&mut self, doc: DocId) {
-        if let Some(s) = &mut self.seeking {
-            if s.told.replace(doc) != Some(doc) {
-                s.found = None;
-            }
-            let what = ShortText::truncated(s.what.clone());
-            let page = doc.page();
-            self.pages.tell(ToPage::Find { page, what });
-        }
+        let Some(s) = &self.seeking else { return };
+        let what = ShortText::truncated(s.what.clone());
+        let page = doc.page();
+        self.pages.tell(if s.at == Some(doc) {
+            ToPage::Find { page, what }
+        } else {
+            ToPage::FindBeside { page, what }
+        });
     }
 
-    /// Have the page that is shown look for it, and the one that was no longer.
+    /// Have the page that is shown look for it and those in it, and others no longer.
     pub(super) fn tell_what_is_sought(&mut self) {
+        let Some(s) = &self.seeking else { return };
         let active = self.active_doc_id();
-        let Some(told) = self.seeking.as_ref().map(|s| s.told) else {
-            return;
-        };
-        if told == active {
+        let all = active.map(|d| self.tree_of(d)).unwrap_or_default();
+        if s.told.iter().map(|(d, _)| d).eq(&all) {
             return;
         }
-        if let Some(old) = told {
-            let (page, select) = (old.page(), false);
+        let stays = s.told.first().map(|(d, _)| *d) == active;
+        let at = s.at.filter(|d| stays && all.contains(d)).or(active);
+        let old = s.told.iter().map(|(d, _)| *d);
+        let gone: Vec<DocId> = old.filter(|d| !all.contains(d)).collect();
+        for doc in gone {
+            let (page, select) = (doc.page(), false);
             self.pages.tell(ToPage::FindEnd { page, select });
         }
-        match active {
-            Some(doc) => self.tell_find(doc),
-            None => self.seeking.iter_mut().for_each(|s| s.told = None),
+        let Some(s) = &mut self.seeking else { return };
+        s.at = at;
+        let known = std::mem::take(&mut s.told);
+        let known = |d: &DocId| known.iter().find(|(k, _)| k == d).copied();
+        s.told = all.iter().map(|d| known(d).unwrap_or((*d, None))).collect();
+        for doc in all.iter().filter(|d| known(d).is_none()) {
+            self.tell_find(*doc);
         }
     }
 
     pub(super) fn find_step(&mut self, back: bool) {
-        if let Some(doc) = self.seeking.as_ref().and_then(|s| s.told) {
-            let page = doc.page();
-            self.pages.tell(ToPage::FindStep { page, back });
+        let Some(s) = &self.seeking else { return };
+        let Some(now) = s.at else { return };
+        let found = s.told.iter().find(|(d, _)| *d == now).and_then(|t| t.1);
+        let is_end = found.is_none_or(|f| f.at == if back { 1 } else { f.of });
+        match s.next(back).filter(|_| is_end) {
+            Some(next) => self.find_in(next, if back { FindAt::Last } else { FindAt::First }),
+            None => {
+                let page = now.page();
+                self.pages.tell(ToPage::FindStep { page, back });
+            }
         }
+    }
+
+    /// Go to a place in another page than the one that shows one.
+    fn find_in(&mut self, next: DocId, at: FindAt) {
+        let Some(s) = &mut self.seeking else { return };
+        if let Some(old) = s.at.replace(next) {
+            let page = old.page();
+            let at = FindAt::Nothing;
+            self.pages.tell(ToPage::FindAt { page, at });
+        }
+        let page = next.page();
+        self.pages.tell(ToPage::FindAt { page, at });
     }
 
     /// The bar is gone. What it showed last stays selected.
     pub(super) fn find_closed(&mut self) {
-        if let Some(doc) = self.seeking.take().and_then(|s| s.told) {
-            let (page, select) = (doc.page(), true);
+        let Some(s) = self.seeking.take() else { return };
+        for (doc, _) in s.told {
+            let (page, select) = (doc.page(), s.at == Some(doc));
             self.pages.tell(ToPage::FindEnd { page, select });
         }
     }
 
     pub(super) fn has_found(&mut self, doc: DocId, found: Option<Found>) {
-        if let Some(s) = self.seeking.as_mut().filter(|s| s.told == Some(doc)) {
-            s.found = found;
-            let count = s.count();
-            self.chrome.set_found(count);
+        let Some(s) = &mut self.seeking else { return };
+        let Some(told) = s.told.iter_mut().find(|(d, _)| *d == doc) else {
+            return;
+        };
+        told.1 = found;
+        // Where the page that shows one has none, the first that has any does.
+        let now = s.told.iter().find(|(d, _)| Some(*d) == s.at);
+        let has_none = now.is_some_and(|(_, f)| f.is_some_and(|f| f.of == 0));
+        let first = s.told.iter().map(|(d, _)| *d).find(|d| s.has_any(Some(*d)));
+        let next = first.filter(|_| has_none);
+        let count = s.count();
+        self.chrome.set_found(count);
+        if let Some(next) = next {
+            self.find_in(next, FindAt::First);
+        }
+    }
+
+    /// A page in a frame shows a place: what is around it scrolls there, but only for the
+    /// find bar.
+    pub(super) fn shows(&mut self, doc: DocId, (top, high): (i32, i32)) {
+        let at = self.seeking.as_ref().and_then(|s| s.at);
+        if !at.is_some_and(|at| self.tree_of(doc).contains(&at)) {
+            return;
+        }
+        if let Some((around, frame)) = self.docs.get(&doc).and_then(|d| d.inside) {
+            self.pages.tell(ToPage::InSight {
+                page: around.page(),
+                frame,
+                top,
+                high,
+            });
         }
     }
 

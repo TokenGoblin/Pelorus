@@ -683,6 +683,91 @@ fn going_back_goes_back_in_a_frame() {
     assert_eq!(r.address(), "http://a.test/before");
 }
 
+/// The find bar goes through the page and what is in its frames, and what is around a frame
+/// scrolls to what is found in it.
+#[test]
+fn the_find_bar_looks_in_frames_too() {
+    use px_ui::input::AppRequest;
+    let inner = page(
+        "<p>none</p><div style='height:2000px'></div>\
+         <p style='background:#0f0'>one key</p><p>two key</p>\
+         <iframe src=//c.test/ height=100></iframe>",
+    );
+    let (addr, _) = serve(&[
+        (
+            "a.test/",
+            "",
+            &page(
+                "<p>a key<p>and a key<div style='height:3000px'></div>\
+                 <iframe src=//b.test/ width=300 height=400></iframe>\
+                 <div style='height:3000px'></div>",
+            ),
+        ),
+        ("b.test/", "", &inner),
+        (
+            "c.test/",
+            "",
+            &page("<p style='background:red'>a last KEY, and a lock"),
+        ),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    let found = |r: &Reader| {
+        let c = r.shell.finding().unwrap().count().unwrap();
+        (c.at, c.of)
+    };
+    let ask = |r: &mut Reader, what: AppRequest| {
+        r.shell.apply(what);
+        r.settle();
+    };
+    let on = AppRequest::FindStep { back: false };
+    let back = AppRequest::FindStep { back: true };
+    let sees = |r: &mut Reader, what: [u8; 3]| (0..500).any(|y| r.colour(250, y) == what);
+    ask(&mut r, AppRequest::Find("key".into()));
+    assert_eq!((found(&r), r.shell.scroll()), ((1, 5), 0));
+    ask(&mut r, on.clone());
+    assert_eq!((found(&r), r.shell.scroll()), ((2, 5), 0));
+    // Into the frame, which is far down, and what is found is far down in it.
+    ask(&mut r, on.clone());
+    assert_eq!(found(&r), (3, 5));
+    assert!((2600..3400).contains(&r.shell.scroll()));
+    assert!(sees(&mut r, LIME));
+    ask(&mut r, on.clone());
+    assert_eq!(found(&r), (4, 5));
+    // And in the one that is in it.
+    ask(&mut r, on.clone());
+    assert_eq!(found(&r), (5, 5));
+    assert!(sees(&mut r, RED));
+    // Round the end and back.
+    ask(&mut r, on.clone());
+    assert_eq!((found(&r), r.shell.scroll()), ((1, 5), 0));
+    ask(&mut r, back.clone());
+    assert_eq!(found(&r), (5, 5));
+    ask(&mut r, back.clone());
+    assert_eq!(found(&r), (4, 5));
+    // Typed on, it stays in the page where it is, and goes to another if there is none.
+    ask(&mut r, AppRequest::Find("two key".into()));
+    assert_eq!(found(&r), (1, 1));
+    ask(&mut r, AppRequest::Find("lock".into()));
+    assert_eq!(found(&r), (1, 1));
+    ask(&mut r, on);
+    assert_eq!(found(&r), (1, 1));
+    ask(&mut r, AppRequest::Find("nowhere".into()));
+    assert_eq!(found(&r), (0, 0));
+    ask(&mut r, AppRequest::FindClosed);
+    assert!(r.shell.finding().is_none());
+
+    // A page does not move what is around it unless the reader looks for something in it.
+    r.shell.set_scroll(0);
+    let inner = r.shell.framed_pages()[0];
+    r.pages.pretend(px_ipc::page::FromPage::Shows {
+        page: inner,
+        top: 200,
+        high: 20,
+    });
+    r.settle();
+    assert_eq!(r.shell.scroll(), 0);
+}
+
 #[test]
 fn what_may_not_be_in_a_frame_is_not() {
     let (addr, log) = serve(&[

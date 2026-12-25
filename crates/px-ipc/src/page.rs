@@ -987,6 +987,28 @@ pub enum ToPage {
         /// It comes into the page. Otherwise it goes on from the frame that has the keyboard.
         begins: bool,
     },
+    /// Look for this in it, which is in a frame of the page that the reader looks at, and show
+    /// none of the places as the one to go on from.
+    FindBeside {
+        /// The page.
+        page: PageId,
+        /// What.
+        what: ShortText,
+    },
+    /// Show this one of the places.
+    FindAt {
+        /// The page.
+        page: PageId,
+        at: FindAt,
+    },
+    /// Have what is so far down in a frame in sight: [`FromPage::Shows`] of the page in it.
+    InSight {
+        /// The page.
+        page: PageId,
+        frame: FrameNo,
+        top: i32,
+        high: i32,
+    },
 }
 
 /// How much of an answer a script may see. The other side has taken the rest away.
@@ -1224,6 +1246,15 @@ pub enum SendAs {
         /// The body.
         bytes: Raw<MAX_BODY_BYTES>,
     },
+}
+
+/// One of the places where something was found in a page.
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
+pub enum FindAt {
+    /// None: it is in another page.
+    Nothing,
+    First,
+    Last,
 }
 
 /// What the find bar says.
@@ -1738,6 +1769,13 @@ pub enum FromPage {
         /// With all that it asks for from here on, and not only with what it says next.
         all: bool,
     },
+    /// What the find bar shows in it is this far down in what is seen of it, and this high.
+    Shows {
+        /// The page.
+        page: PageId,
+        top: i32,
+        high: i32,
+    },
 }
 
 /// How a page would have a lock ([`FromPage::Lock`]).
@@ -1838,6 +1876,7 @@ impl FromPage {
             | Self::Shelf { page, .. }
             | Self::Shelve { page, .. }
             | Self::Asks { page, .. }
+            | Self::Shows { page, .. }
             | Self::Holds { page, .. }
             | Self::Stays { page, .. }
             | Self::Takes { page, .. }
@@ -1939,6 +1978,9 @@ impl ToPage {
             | Self::Find { page, .. }
             | Self::FindStep { page, .. }
             | Self::FindEnd { page, .. }
+            | Self::FindBeside { page, .. }
+            | Self::FindAt { page, .. }
+            | Self::InSight { page, .. }
             | Self::Close { page } => Some(*page),
             Self::Begin { .. } | Self::Tick(_) | Self::Face(_) | Self::FaceBytes { .. } => None,
         }

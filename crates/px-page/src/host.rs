@@ -288,6 +288,16 @@ impl Host {
             ToPage::Find { page, what } => {
                 on(page, &mut |v| v.find(what.as_str().to_string()));
             }
+            ToPage::FindBeside { page, what } => {
+                on(page, &mut |v| v.find_beside(what.as_str().to_string()));
+            }
+            ToPage::FindAt { page, at } => on(page, &mut |v| v.find_at(at)),
+            ToPage::InSight {
+                page,
+                frame,
+                top,
+                high,
+            } => on(page, &mut |v| v.in_sight(frame, (top, high))),
             ToPage::FindStep { page, back } => on(page, &mut |v| v.find_step(back)),
             ToPage::FindEnd { page, select } => on(page, &mut |v| v.find_end(select)),
             ToPage::Close { page } => {

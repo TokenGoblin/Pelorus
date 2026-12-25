@@ -1896,7 +1896,6 @@ that sites miss most first:
   does not count any of it, and a page that loads again has its frames as at first.
 - A link in a frame that turns out to lead to a file has a note in the frame with another link
   that saves it, where other browsers save it at once.
-- The find bar looks in the page at the top only.
 - Round corners of a frame, or around it, do not cut off what is in it.
 - `transform` and filters of a frame's own do not reach what is in it.
 - The edges between the frames of a `frameset` cannot be dragged, and a `frame` is an

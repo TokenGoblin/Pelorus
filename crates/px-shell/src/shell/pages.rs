@@ -787,6 +787,7 @@ impl Shell {
                 d.selected = (any, text.map(|t| t.into_string()));
             }
             FromPage::Found { found, .. } => self.has_found(id, found),
+            FromPage::Shows { top, high, .. } => self.shows(id, (top, high)),
             FromPage::Copy { text, .. } => {
                 if std::mem::take(&mut d.grants.copy) {
                     self.errands.push(Errand::Copy(text.into_string()));

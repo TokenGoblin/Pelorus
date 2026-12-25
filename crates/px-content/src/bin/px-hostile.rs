@@ -326,6 +326,11 @@ fn act<R: std::io::Read, W: std::io::Write>(
             for number in 0..500 {
                 // Nobody asked.
                 c.send(&FromPage::Stays { page, stays: true })?;
+                c.send(&FromPage::Shows {
+                    page,
+                    top: i32::MIN,
+                    high: i32::MAX,
+                })?;
                 c.send(&FromPage::Asks {
                     page,
                     number: number % 7,

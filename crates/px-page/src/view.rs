@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 use px_dom::NodeId;
 use px_ipc::gpu::Bounded;
 use px_ipc::page::{
-    Cursor, Edit, FromPage, Head, Input, LongText, Look, MAX_FIND_BYTES, Mods, NeedId, Opening,
-    PageId, Pointer, Scrolled, SendAs, ShortText, TitleText, UrlText, Whom,
+    Cursor, Edit, FindAt, FrameNo, FromPage, Head, Input, LongText, Look, MAX_FIND_BYTES, Mods,
+    NeedId, Opening, PageId, Pointer, Scrolled, SendAs, ShortText, TitleText, UrlText, Whom,
 };
 use px_layout::scroll::Positions;
 use px_paint::raster::Canvas;
@@ -43,6 +43,8 @@ const GO_ON: Duration = Duration::from_millis(15);
 /// Two presses this close in time and place are one on a word.
 const DOUBLE: Duration = Duration::from_millis(500);
 const NEAR: i32 = 3;
+/// Further down a page nothing is.
+const FAR: i32 = 1 << 24;
 /// The reader who has not scrolled for so long is done with it.
 const DONE: Duration = Duration::from_millis(150);
 /// How often a page that changes by itself is drawn.
@@ -1586,6 +1588,47 @@ impl View {
         self.show_found();
     }
 
+    /// The same for a page in a frame, where the place to show is in another page so far.
+    pub(crate) fn find_beside(&mut self, what: String) {
+        self.ensure_layout();
+        let mut f = Finding::beside(what);
+        if let Some(laid) = &self.live.laid {
+            f.look(laid.text(), 0);
+        }
+        self.finding = Some(f);
+        self.told.found = None;
+        self.live.dirty = true;
+    }
+
+    pub(crate) fn find_at(&mut self, at: FindAt) {
+        self.ensure_layout();
+        if let Some(f) = &mut self.finding {
+            f.go_to(at);
+        }
+        self.show_found();
+    }
+
+    /// Have a part of what is seen of a frame in sight.
+    pub(crate) fn in_sight(&mut self, frame: FrameNo, (top, high): (i32, i32)) {
+        let Some(node) = self.live.frames.node_of(frame) else {
+            return;
+        };
+        // It is what the page in it says.
+        let (top, high) = (top.clamp(0, FAR), high.clamp(0, FAR));
+        self.scroll_with(|laid, at, view| laid.reveal_in_box(node, (top, high), at, view));
+        let laid = self.live.laid.as_ref();
+        let y = laid.and_then(|l| l.top_of(node, &self.live.scroll, self.view()));
+        if let Some(y) = y {
+            self.say_what_it_shows(y.saturating_add(top), high);
+        }
+    }
+
+    /// What is around the page, if anything is, may have to scroll for it.
+    fn say_what_it_shows(&mut self, top: i32, high: i32) {
+        let page = self.id;
+        self.out.push(FromPage::Shows { page, top, high });
+    }
+
     pub(crate) fn find_step(&mut self, back: bool) {
         self.ensure_layout();
         if let Some(f) = &mut self.finding {
@@ -1606,6 +1649,12 @@ impl View {
         self.live.dirty = true;
         if let Some(r) = self.finding.as_ref().and_then(Finding::shown).cloned() {
             self.scroll_with(|laid, at, view| laid.reveal_text(&r, at, view));
+            let laid = self.live.laid.as_ref();
+            let at = laid.and_then(|l| l.caret_at(r.start, &self.live.scroll, self.view()));
+            if let Some(at) = at {
+                let px = crate::page::px_of;
+                self.say_what_it_shows(px(at.y), px(at.height));
+            }
         }
     }
 
