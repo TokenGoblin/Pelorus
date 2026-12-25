@@ -9,8 +9,11 @@
 //! A shape without rounded corners is the product of a horizontal and a vertical
 //! profile, and so is its blur; only a rounded one needs the whole mask blurred.
 
-use crate::round::Curved;
+use crate::round::{Curved, Shape};
 use px_image::blur;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
 
 /// Largest blur radius drawn, in pixels; a larger one is drawn as this. It bounds
 /// the margin around the visible part that has to be computed.
@@ -134,11 +137,113 @@ pub(crate) fn blurred(shape: &Curved, blur_au: i64, win: Window) -> Vec<u8> {
     out
 }
 
+/// A blurred shape, of which only as much is worked out as differs from what is beside it.
+#[derive(Clone)]
+pub(crate) struct Soft {
+    mask: Rc<[u8]>,
+    /// How far around the shape it goes, and how wide a row of it is.
+    reach: i64,
+    wide: i64,
+    x: Along,
+    y: Along,
+}
+
+/// Where along the mask a place along the shape is.
+#[derive(Clone, Copy)]
+struct Along {
+    /// Where the shape starts, and how long it is.
+    from: i64,
+    long: i64,
+    /// How long the one that was blurred is, and which place of it stands for all between.
+    short: i64,
+    mid: i64,
+}
+
+impl Along {
+    fn at(self, v: i64) -> i64 {
+        let v = v - self.from;
+        let after = self.short - 1 - self.mid;
+        if self.long == self.short || v <= self.mid {
+            v
+        } else if v >= self.long - after {
+            v - (self.long - self.short)
+        } else {
+            self.mid
+        }
+    }
+}
+
+/// Bytes of a mask that is kept, and of all of them.
+const MASK: i64 = 1 << 18;
+const MASKS: usize = 1 << 22;
+
+type Masks = BTreeMap<(Shape, i64), Rc<[u8]>>;
+
+/// `shape` blurred, from those that were before or for the next that is like it. Boxes in all
+/// sizes with the same corners are alike. `None` for one that is too big for that.
+pub(crate) fn soft(shape: &Shape, blur_au: i64) -> Option<Soft> {
+    thread_local! {
+        static KNOWN: RefCell<(usize, Masks)> = const { RefCell::new((0, Masks::new())) };
+    }
+    let m = reach(blur_au);
+    let (short, mx, my) = shape.shrunk(m);
+    let (wide, high) = (short.x1 + 2 * m, short.y1 + 2 * m);
+    if short.x1 <= 0 || short.y1 <= 0 || wide.checked_mul(high)? > MASK {
+        return None;
+    }
+    let mask = KNOWN.with(|k| {
+        let (held, known) = &mut *k.borrow_mut();
+        if let Some(mask) = known.get(&(short, blur_au)) {
+            return mask.clone();
+        }
+        let win = Window {
+            x0: -m,
+            y0: -m,
+            x1: short.x1 + m,
+            y1: short.y1 + m,
+        };
+        let mask: Rc<[u8]> = blurred(&short.curved(), blur_au, win).into();
+        if *held + mask.len() > MASKS {
+            known.clear();
+            *held = 0;
+        }
+        *held += mask.len();
+        known.insert((short, blur_au), mask.clone());
+        mask
+    });
+    let along = |from, to, short, mid| Along {
+        from,
+        long: to - from,
+        short,
+        mid,
+    };
+    Some(Soft {
+        mask,
+        reach: m,
+        wide,
+        x: along(shape.x0, shape.x1, short.x1, mx),
+        y: along(shape.y0, shape.y1, short.y1, my),
+    })
+}
+
+impl Soft {
+    /// Its coverage of the pixels `x0..x1` of row `y`.
+    pub(crate) fn row(&self, y: i64, x0: i64, x1: i64) -> impl Iterator<Item = u32> + '_ {
+        let from = (self.y.at(y) + self.reach) * self.wide;
+        let row = usize::try_from(from).ok();
+        let row = row.and_then(|f| self.mask.get(f..f + self.wide as usize));
+        (x0..x1).map(move |x| {
+            let at = usize::try_from(self.x.at(x) + self.reach).ok();
+            let v = at.and_then(|at| row?.get(at));
+            v.copied().map_or(0, u32::from)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::display_list::{Corner, CornerShape, Rect, RoundedRect};
-    use crate::round::Shape;
     use px_layout::geom::{Au, px};
 
     fn shape(x: i32, y: i32, w: i32, h: i32, r: i32) -> Curved {
@@ -166,6 +271,40 @@ mod tests {
     };
     fn at(m: &[u8], x: i64, y: i64) -> u8 {
         m[((y - WIN.y0) * (WIN.x1 - WIN.x0) + x - WIN.x0) as usize]
+    }
+
+    /// What is kept of a shadow says the same of every pixel as blurring all of it, and boxes
+    /// of all sizes with the same corners share it.
+    #[test]
+    fn a_kept_shadow_is_the_blurred_shape() {
+        for (w, h, r, blur) in [
+            (90, 70, 8, 6),
+            (90, 70, 0, 6),
+            (30, 70, 15, 20),
+            (12, 9, 3, 30),
+            (99, 20, 40, 5),
+            (60, 40, 10, 0),
+        ] {
+            let s = shape(7, -3, w, h, r);
+            let blur = i64::from(px(blur).0);
+            let whole = blurred(&s, blur, WIN);
+            let soft = soft(&s, blur).unwrap();
+            let m = reach(blur);
+            for y in (s.y0 - m).max(WIN.y0)..(s.y1 + m).min(WIN.y1) {
+                let (x0, x1) = ((s.x0 - m).max(WIN.x0), (s.x1 + m).min(WIN.x1));
+                for (x, v) in (x0..x1).zip(soft.row(y, x0, x1)) {
+                    assert_eq!(
+                        v,
+                        u32::from(at(&whole, x, y)),
+                        "{w}x{h} {r} {blur}: {x},{y}"
+                    );
+                }
+            }
+        }
+        let (a, b) = (shape(0, 0, 400, 300, 8), shape(5, 5, 900, 70, 8));
+        let (a, b) = (soft(&a, 300).unwrap(), soft(&b, 300).unwrap());
+        assert!(Rc::ptr_eq(&a.mask, &b.mask));
+        assert!(soft(&shape(0, 0, 4000, 4000, 900), 300).is_none());
     }
 
     #[test]

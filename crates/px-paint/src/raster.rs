@@ -383,6 +383,17 @@ impl Clip {
         f
     }
 
+    /// The pixels `[a, b)` of row `y` of the rectangle that no rounded shape takes anything
+    /// from.
+    fn plain(&self, y: i64) -> (i64, i64) {
+        let all = (self.rect.x0, self.rect.x1);
+        let (a, b) = self.rounds.iter().fold(all, |(a, b), s| {
+            let (from, to) = s.solid_span(y);
+            (a.max(from), b.min(to))
+        });
+        (a, b.max(a))
+    }
+
     /// It with only what is in `shape`.
     pub(crate) fn within(&self, shape: &RoundedRect) -> Clip {
         let sh = Shape::from_item(shape);
@@ -424,6 +435,60 @@ pub(crate) fn plot(cv: &mut Canvas, clip: &Clip, x: i64, y: i64, color: Color, c
             ..color
         },
     );
+}
+
+/// Blend the rows of `r` with one colour through the clip. `r` is inside the canvas and the
+/// clip's rectangle.
+fn fill_through(cv: &mut Canvas, clip: &Clip, r: PxRect, color: Color) {
+    if clip.rounds.is_empty() {
+        cv.fill(r, color);
+        return;
+    }
+    if r.is_empty() || color.a == 0 {
+        return;
+    }
+    for y in r.y0..r.y1 {
+        let (a, b) = clip.plain(y);
+        let (a, b) = (a.clamp(r.x0, r.x1), b.clamp(r.x0, r.x1));
+        for x in (r.x0..a).chain(b..r.x1) {
+            plot(cv, clip, x, y, color, 255);
+        }
+        let row = PxRect {
+            x0: a,
+            y0: y,
+            x1: b,
+            y1: y + 1,
+        };
+        cv.fill(row, color);
+    }
+}
+
+/// Lay a row of a picture over what is at `(x0, y)` and right of it, through the clip.
+/// `solid` says that nothing is seen through any of it.
+fn lay_row(cv: &mut Canvas, clip: &Clip, (x0, y): (i64, i64), row: &[u8], solid: bool) {
+    let x1 = x0 + (row.len() / 4) as i64;
+    let (a, b) = clip.plain(y);
+    let (a, b) = (a.clamp(x0, x1), b.clamp(x0, x1));
+    let color = |[r, g, b, a]: [u8; 4]| Color { r, g, b, a };
+    for x in (x0..a).chain(b..x1) {
+        let from = (x - x0) as usize;
+        if let Some(px) = row.as_chunks::<4>().0.get(from) {
+            plot(cv, clip, x, y, color(*px), 255);
+        }
+    }
+    let from = row.get((a - x0) as usize * 4..(b - x0) as usize * 4);
+    let at = |x: i64| (y as usize * cv.width as usize + x as usize) * 4;
+    let to = at(a)..at(b);
+    if let (Some(from), Some(to)) = (from, cv.pixels.get_mut(to)) {
+        if solid {
+            to.copy_from_slice(from);
+            return;
+        }
+        let (from, to) = (from.as_chunks::<4>().0, to.as_chunks_mut::<4>().0);
+        for (from, to) in from.iter().zip(to) {
+            blend_px(to, color(*from));
+        }
+    }
 }
 
 /// Put a pixel of a picture over the one at `(x, y)`, through the clip's rounded shapes. Its
@@ -501,21 +566,13 @@ fn fill_rounded(cv: &mut Canvas, clip: &Clip, shape: &Shape, color: Color) {
         for px in vis.x0..a {
             plot(cv, clip, px, py, color, shape.coverage(px, py));
         }
-        if clip.rounds.is_empty() {
-            cv.fill(
-                PxRect {
-                    x0: a,
-                    y0: py,
-                    x1: b,
-                    y1: py + 1,
-                },
-                color,
-            );
-        } else {
-            for px in a..b {
-                plot(cv, clip, px, py, color, 255);
-            }
-        }
+        let row = PxRect {
+            x0: a,
+            y0: py,
+            x1: b,
+            y1: py + 1,
+        };
+        fill_through(cv, clip, row, color);
         for px in b..vis.x1 {
             plot(cv, clip, px, py, color, shape.coverage(px, py));
         }
@@ -670,22 +727,51 @@ fn draw_shadow(
         return;
     }
     let edge = Shape::from_item(edge).curved();
-    let caster = Shape::from_item(shape).curved();
-    let mask = shadow::blurred(
-        &caster,
-        i64::from(blur.0),
-        shadow::Window {
-            x0: vis.x0,
-            y0: vis.y0,
-            x1: vis.x1,
-            y1: vis.y1,
-        },
-    );
-    let mut mask = mask.into_iter().map(u32::from);
+    let caster = Shape::from_item(shape);
+    let blur = i64::from(blur.0);
+    if let Some(soft) = shadow::soft(&caster, blur) {
+        draw_soft(cv, clip, vis, &edge, color, inset, |y| {
+            soft.row(y, vis.x0, vis.x1)
+        });
+        return;
+    }
+    let win = shadow::Window {
+        x0: vis.x0,
+        y0: vis.y0,
+        x1: vis.x1,
+        y1: vis.y1,
+    };
+    let mask = shadow::blurred(&caster.curved(), blur, win);
+    let mut rows = mask.chunks((vis.x1 - vis.x0) as usize);
+    draw_soft(cv, clip, vis, &edge, color, inset, |_| {
+        let row = rows.next().unwrap_or_default();
+        row.iter().map(|v| u32::from(*v))
+    });
+}
+
+/// Draw a shadow, of which `row` says how much of each pixel of a row of `vis` it covers.
+fn draw_soft<R: Iterator<Item = u32>>(
+    cv: &mut Canvas,
+    clip: &Clip,
+    vis: PxRect,
+    edge: &Curved,
+    color: Color,
+    inset: bool,
+    mut row: impl FnMut(i64) -> R,
+) {
     for y in vis.y0..vis.y1 {
-        for x in vis.x0..vis.x1 {
-            let m = mask.next().unwrap_or(0);
-            let within = edge.coverage(x, y);
+        // All of these are within the edge.
+        let (from, to) = if (edge.y0..edge.y1).contains(&y) {
+            edge.solid_span(y)
+        } else {
+            (vis.x1, vis.x1)
+        };
+        for (x, m) in (vis.x0..vis.x1).zip(row(y)) {
+            let solid = from <= x && x < to;
+            if solid && !inset {
+                continue;
+            }
+            let within = if solid { 255 } else { edge.coverage(x, y) };
             let cov = if inset {
                 (255 - m) * within
             } else {
@@ -937,15 +1023,7 @@ impl Drawing<'_> {
             match item {
                 Item::FillRect { rect, color } | Item::TextRun { rect, color } => {
                     let r = snap_rect(rect).intersect(clip.rect);
-                    if clip.rounds.is_empty() {
-                        cv.fill(r, *color);
-                    } else if !r.is_empty() && color.a > 0 {
-                        for y in r.y0..r.y1 {
-                            for x in r.x0..r.x1 {
-                                plot(cv, &clip, x, y, *color, 255);
-                            }
-                        }
-                    }
+                    fill_through(cv, &clip, r, *color);
                 }
                 Item::Border { rect, sides } => {
                     let shape =
@@ -1035,16 +1113,18 @@ impl Drawing<'_> {
                     ) else {
                         continue;
                     };
-                    let px = crate::image::scale(img, dw, dh, (vx0, vx1), (vy0, vy1), *filter);
-                    let w = (vx1 - vx0) as usize;
-                    for (i, c) in px.iter().enumerate() {
-                        if c.a == 0 {
-                            continue;
-                        }
-                        let x = vis.x0 + (i % w) as i64;
-                        let y = vis.y0 + (i / w) as i64;
-                        plot(cv, &clip, x, y, *c, 255);
-                    }
+                    let (size, across) = ((dw, dh), (vx0, vx1));
+                    crate::scaled::each_row(
+                        img,
+                        size,
+                        *filter,
+                        across,
+                        (vy0, vy1),
+                        |y, row, solid| {
+                            let at = (vis.x0, dest.y0 + i64::from(y));
+                            lay_row(cv, &clip, at, row, solid);
+                        },
+                    );
                 }
                 Item::PushClip { rect } => {
                     if stack.len() >= MAX_CLIP_DEPTH {

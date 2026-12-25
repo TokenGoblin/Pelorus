@@ -25,6 +25,7 @@ pub mod pdf;
 pub mod png;
 pub mod raster;
 pub mod round;
+mod scaled;
 pub mod scene;
 pub mod shadow;
 pub mod svg;

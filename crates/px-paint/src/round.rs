@@ -101,7 +101,7 @@ fn pow16(u: u64, n16: u32) -> u64 {
 }
 
 /// One corner in shape-local sub-units.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Corner {
     rx: i64,
     ry: i64,
@@ -143,7 +143,7 @@ impl Corner {
 }
 
 /// A rounded rectangle on the pixel grid.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Shape {
     /// Half-open pixel rectangle.
     pub x0: i64,
@@ -241,6 +241,35 @@ impl Shape {
     /// Does any corner cut anything?
     pub fn is_rounded(&self) -> bool {
         self.c.iter().any(Corner::active)
+    }
+
+    /// The smallest shape that has all there is to see of this one within `reach` px of any of
+    /// its pixels: every column and row that is left out is like those beside it as far as
+    /// that. It is at `(0, 0)`, with the first column and row that stand for others.
+    pub fn shrunk(&self, reach: i64) -> (Shape, i64, i64) {
+        let of = |i: usize| self.box_px(i);
+        let along = |long: i64, near: i64, far: i64| {
+            let mid = near + reach;
+            (long.min(mid + 1 + reach + far), mid)
+        };
+        let (w, x) = along(
+            self.x1 - self.x0,
+            of(0).0.max(of(3).0),
+            of(1).0.max(of(2).0),
+        );
+        let (h, y) = along(
+            self.y1 - self.y0,
+            of(0).1.max(of(1).1),
+            of(2).1.max(of(3).1),
+        );
+        let shape = Shape {
+            x0: 0,
+            y0: 0,
+            x1: w,
+            y1: h,
+            c: self.c,
+        };
+        (shape, x, y)
     }
 
     /// Distance of sub-unit point `(sx, sy)` (relative to the origin) from the

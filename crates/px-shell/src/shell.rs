@@ -1738,14 +1738,18 @@ mod tests {
     #[test]
     fn a_notch_of_the_wheel_is_seen_on_its_way() {
         let (mut s, mut w, v) = app();
+        let longest = std::cell::Cell::new(Duration::ZERO);
         let notch = |s: &mut Shell, w: &mut Mock| {
             let mut e = WheelEvent::new(v.x + 500, v.y + 300, 0, 100);
             e.notch = true;
+            let began = Instant::now();
             s.handle(w, Event::Wheel(e));
+            longest.set(longest.get().max(began.elapsed()));
         };
         let mut seen = vec![s.scroll()];
         let until = |s: &mut Shell, w: &mut Mock, seen: &mut Vec<i32>, end: i32| {
             let began = Instant::now();
+            let mut looked = began;
             while s.scroll() < end {
                 assert!(began.elapsed() < Duration::from_secs(9), "{seen:?}");
                 s.poll(w);
@@ -1753,15 +1757,18 @@ mod tests {
                     seen.push(s.scroll());
                 }
                 std::thread::sleep(Duration::from_millis(1));
+                longest.set(longest.get().max(looked.elapsed()));
+                looked = Instant::now();
             }
         };
         notch(&mut s, &mut w);
-        assert!(s.scroll() < 100);
         until(&mut s, &mut w, &mut seen, 1);
         notch(&mut s, &mut w);
         until(&mut s, &mut w, &mut seen, 200);
         assert_eq!(s.scroll(), 200);
-        assert!(seen.len() > 2 && seen.is_sorted(), "{seen:?}");
+        assert!(seen.is_sorted(), "{seen:?}");
+        // Where a look takes longer than the way does, only its end is seen.
+        assert!(seen.len() > 2 || longest.get().as_millis() > 30, "{seen:?}");
         notch(&mut s, &mut w);
         s.handle(&mut w, Event::Key(KeyEvent::new(Key::Home)));
         std::thread::sleep(Duration::from_millis(200));

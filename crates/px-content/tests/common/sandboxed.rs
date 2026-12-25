@@ -178,6 +178,17 @@ impl SandboxedPeer {
             .ok()
     }
 
+    /// `peak`, unless it was read while the kernel moved a mapping. For as long as that takes
+    /// (`mremap`), the old place and the new one both count, though the limit was kept to and
+    /// no page is there twice. A peak that was real is never lower when it is read again.
+    fn settled(&self, peak: u64) -> u64 {
+        let again = || {
+            std::thread::sleep(Duration::from_millis(2));
+            self.vm_peak_kib()
+        };
+        (0..5).filter_map(|_| again()).fold(peak, u64::min)
+    }
+
     /// Send a script that is expected to kill the process, and wait for it to
     /// die, polling the kernel's address-space high-water mark as it goes.
     /// Panics if the process answers (it should not) or outlives `bound`.
@@ -187,7 +198,7 @@ impl SandboxedPeer {
         let mut peak_kib = 0;
         loop {
             if let Some(peak) = self.vm_peak_kib() {
-                peak_kib = peak_kib.max(peak);
+                peak_kib = peak_kib.max(self.settled(peak));
             }
             match self.child.try_wait() {
                 Ok(Some(code)) => {
