@@ -263,8 +263,7 @@ impl Filling {
     /// Choose text in that field.
     pub fn choose_text(&mut self, node: NodeId, from: usize, to: usize) {
         if self.field().is_some_and(|c| c.node == node) {
-            self.edit.place(from, false);
-            self.edit.place(to, true);
+            self.edit.choose(from, to);
         }
     }
 

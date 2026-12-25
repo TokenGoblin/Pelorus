@@ -1721,7 +1721,6 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - A redirect whose `Location` has its own `#fragment` loses it (`Loader::navigate`
   serializes without one); the fragment asked for is kept, as Fetch says when the redirect
   has none.
-- `:target` does not match: the style engine is not told the fragment.
 - Text that is no address gets a page saying so. Searching from the address bar needs a
   search service, which is the owner's choice and not made yet.
 
@@ -1767,12 +1766,10 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   its weeks on a Sunday, and does not mark today: a page's process isn't told where the
   reader's clock stands (ADR 066).
 - A `<progress>` that does not say how far it is stands still.
-- `<legend>` is a line inside its box and not in the border.
 - A form is sent in UTF-8 whatever the page's encoding and `accept-charset` say.
 - `:hover` and `:active` lay the whole page out again when a rule may ask about what the
   pointer came to or left (`StyleEngine::minds`), however little changes. The pointer on a
-  label is not on its control, and what is pressed with a key is not `:active`. `:target`
-  never matches. A page's own pointers (`cursor: url(...)`) are not drawn and `cursor: none`
+  label is not on its control, and what is pressed with a key is not `:active`. A page's own pointers (`cursor: url(...)`) are not drawn and `cursor: none`
   is an arrow, so that the reader always sees where they press (ADR 055); `grab` and
   `zoom-in` are the hand.
 - What moves (`px_css::motion`) is styled and laid out as a whole page for every picture of
@@ -1780,8 +1777,6 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   never waits for them. Scroll-driven animations and `@starting-style` are not there. A hidden page's clock goes on. The reader's wish for
   less movement (`prefers-reduced-motion`) is not asked of the system yet: every site is
   told that there is none (`px_css::media`), as the wish would tell readers apart.
-- The caret moves by character and not by what the reader sees as one (an accent on its
-  own, most emoji sequences). `px-text` has no grapheme segmentation yet.
 - A tab in a field is always eight spaces wide.
 - What was typed is kept for the last five pages of a tab, whole pages at a time. Going
   back further than that asks the site again and the form is empty.
