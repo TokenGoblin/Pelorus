@@ -294,11 +294,18 @@ impl Shell {
         if by == 0 {
             return self.reload(page);
         }
-        let Some(tab) = self.may_go(page) else { return };
-        self.commit(page);
+        let top = self.root_of(page);
+        let Some(tab) = self.may_go(top) else { return };
+        self.commit(top);
+        self.settle(tab);
         let Some(t) = self.tabs.get(tab) else { return };
         let to = i64::try_from(t.pos).unwrap_or(0) + i64::from(by);
-        if let Some(to) = usize::try_from(to).ok().filter(|to| *to < t.history.len()) {
+        // One in a frame goes where the frames were, and does not take away the page.
+        let may = |to: &usize| {
+            let e = t.history.get(*to);
+            e.is_some_and(|e| top == page || e.doc == top)
+        };
+        if let Some(to) = usize::try_from(to).ok().filter(may) {
             self.show(tab, to);
             self.goes_alone(tab);
             self.sync();
@@ -340,7 +347,10 @@ impl Shell {
         };
         if let Some(d) = self.docs.get_mut(&page).filter(|d| d.inside.is_some()) {
             // One that is written in another stays without an address.
-            d.at = d.at.take().map(|_| at);
+            d.at = d.at.take().map(|_| at.clone());
+            if let Some(nest) = d.inside {
+                self.stays_at(nest, &at);
+            }
             return;
         }
         let Some(tab) = self.tab_of(page) else { return };
@@ -370,6 +380,7 @@ impl Shell {
                 seen: true,
                 mark: Some(mark),
                 passed: false,
+                frames: here.frames.clone(),
             };
             t.put(entry, false);
             let visited = match (self.place_of(page), self.docs.get(&page)) {

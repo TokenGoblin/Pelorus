@@ -15,7 +15,8 @@ use px_shell::{Location, Shell, Target};
 use px_ui::PlatformConfig;
 use px_ui::geom::{Rect, Size};
 use px_ui::input::{
-    Button, CursorShape, Event, Key, KeyEvent, PointerEvent, PointerKind, WheelEvent, WindowAction,
+    AppRequest, Button, CursorShape, Event, Key, KeyEvent, PointerEvent, PointerKind, WheelEvent,
+    WindowAction,
 };
 use px_ui::platform::{PlatformError, PlatformWindow};
 
@@ -261,7 +262,7 @@ fn a_link_in_a_frame_changes_the_frame_and_one_for_the_page_the_page() {
     r.click(5, 25);
     assert_eq!(r.colour(5, 150), RED);
     assert_eq!(r.address(), "http://a.test/");
-    assert_eq!(r.shell.history_len(), 1);
+    assert_eq!(r.shell.history_len(), 2);
     // A link beside the frame that names it.
     r.click(5, 5);
     assert_eq!(r.colour(5, 150), WHITE);
@@ -274,7 +275,7 @@ fn a_link_in_a_frame_changes_the_frame_and_one_for_the_page_the_page() {
     r.settle();
     r.click(5, 45);
     assert_eq!(r.address(), "http://a.test/other");
-    assert_eq!(r.shell.history_len(), 2);
+    assert_eq!(r.shell.history_len(), 4);
 }
 
 #[test]
@@ -598,6 +599,88 @@ fn a_file_in_a_frame_can_be_saved_from_there() {
     assert_eq!(saved.unwrap(), "%PDF-1.4 and so on");
     assert_eq!(r.address(), "http://a.test/", "the page stays");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn going_back_goes_back_in_a_frame() {
+    let link = |to: &str| page(&format!("<title>{to}</title><a href={to}>go on</a>"));
+    let outer = page(
+        "<iframe src=//b.test/1 width=300 height=100></iframe>\
+         <iframe src=//b.test/alone width=300 height=100></iframe>\
+         <button onclick=\"document.querySelector('iframe').remove()\">x</button>",
+    );
+    let back = page("<a href='' onclick='history.back(); return false'>go back</a>");
+    let (addr, log) = serve(&[
+        ("a.test/", "", &outer),
+        ("a.test/before", "", "<p>before"),
+        ("b.test/1", "", &link("/2")),
+        ("b.test/2", "", &link("/3")),
+        ("b.test/3", "", &back),
+        (
+            "b.test/alone",
+            "",
+            "<script>setTimeout(() => location = '/alone2', 20)</script>",
+        ),
+        ("b.test/alone2", "", "<p>as if nothing was"),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/before");
+    let go = |r: &mut Reader, what: AppRequest| {
+        r.shell.apply(what);
+        r.settle();
+    };
+    go(&mut r, AppRequest::Navigate("http://a.test/".into()));
+    let first = |r: &Reader| {
+        let all = r.framed();
+        let of = |s: &str| all.iter().any(|p| p.contains(s));
+        ["/2</title", "/3</title", "go back"].map(of)
+    };
+    assert_eq!(
+        (first(&r), r.shell.history_len()),
+        ([true, false, false], 2)
+    );
+    r.click(10, 10);
+    assert_eq!(
+        (first(&r), r.shell.history_len()),
+        ([false, true, false], 3)
+    );
+    r.click(10, 10);
+    assert_eq!(
+        (first(&r), r.shell.history_len()),
+        ([false, false, true], 4)
+    );
+    assert_eq!(r.address(), "http://a.test/");
+    // By the window, and by the page in the frame.
+    go(&mut r, AppRequest::Back);
+    go(&mut r, AppRequest::Back);
+    assert_eq!(first(&r), [true, false, false]);
+    go(&mut r, AppRequest::Forward);
+    go(&mut r, AppRequest::Forward);
+    assert_eq!(first(&r), [false, false, true]);
+    r.click(10, 10);
+    assert_eq!(first(&r), [false, true, false]);
+    // One step further is another page, and what was in the frame is there afterwards.
+    go(&mut r, AppRequest::Back);
+    go(&mut r, AppRequest::Back);
+    assert_eq!(r.address(), "http://a.test/before");
+    go(&mut r, AppRequest::Forward);
+    assert_eq!(
+        (r.address().as_str(), first(&r)),
+        ("http://a.test/", [true, false, false])
+    );
+    assert_eq!(
+        log.lock()
+            .unwrap()
+            .iter()
+            .filter(|l| *l == "a.test/")
+            .count(),
+        1
+    );
+    // A frame that is gone leaves no places behind.
+    r.click(10, 10);
+    r.click(10, 210);
+    assert_eq!((first(&r), r.shell.history_len()), ([false; 3], 2));
+    go(&mut r, AppRequest::Back);
+    assert_eq!(r.address(), "http://a.test/before");
 }
 
 #[test]

@@ -43,6 +43,7 @@ mod reading;
 mod saying;
 mod shelves;
 mod windows;
+mod within;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -104,6 +105,7 @@ const TIDY: Duration = Duration::from_secs(2);
 /// How long a frame waits for a page to be drawn at the size it now has.
 const PATIENCE: Duration = Duration::from_millis(40);
 
+#[derive(Clone)]
 struct Entry {
     at: Target,
     scroll: Scrolled,
@@ -121,6 +123,8 @@ struct Entry {
     /// Its page went on from here by itself, so going back does not stop here: that
     /// would only lead to where the reader is.
     passed: bool,
+    /// Where the frames of its page are, of those that have been somewhere else.
+    frames: within::Frames,
 }
 
 struct TabState {
@@ -611,6 +615,7 @@ impl Shell {
     }
 
     fn sync(&mut self) {
+        self.settle(self.active);
         self.tabs_changed();
         let tabs: Vec<Tab> = self
             .tabs
@@ -668,6 +673,7 @@ impl Shell {
             seen: false,
             mark: None,
             passed: false,
+            frames: within::Frames::default(),
         }
     }
 
@@ -846,6 +852,7 @@ impl Shell {
     }
 
     fn go_history(&mut self, back: bool) {
+        self.settle(self.active);
         let Some(t) = self.tabs.get(self.active) else {
             return;
         };
@@ -883,16 +890,22 @@ impl Shell {
             return;
         };
         let (doc, scroll) = (entry.doc, entry.scroll.clone());
+        let place = (entry.at.clone(), entry.mark);
         let kept = t.kept.contains(&doc);
         if to != here && t.doc == Some(doc) {
+            let was = t.history.get(here).map(|e| (e.at.clone(), e.mark));
             t.pos = to;
-            self.travel(tab);
-            self.place(doc, Some(scroll), None);
+            if was != Some(place) {
+                self.travel(tab);
+                self.place(doc, Some(scroll), None);
+            }
+            self.frames_go_back(tab);
         } else if to != here && kept {
             t.pos = to;
             self.swap_doc(tab, doc);
             self.travel(tab);
             self.place(doc, Some(scroll), None);
+            self.frames_go_back(tab);
         } else if entry.post.is_some() && (!entry.warned || to != here) {
             // Loading it is sending the form again, which only the reader can want.
             entry.warned = true;

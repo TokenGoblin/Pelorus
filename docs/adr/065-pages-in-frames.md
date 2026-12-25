@@ -80,7 +80,8 @@ through, and a page that hangs would hold up what is in it.
   black to know how solid it is. Only when something is there.
 - `contentDocument` is always null, `parent.document` always an error, and scripts that
   write into an empty frame write nowhere. ADR 093 has changed that for pages of one origin.
-- A place in a frame is not in the history: going back leaves the page.
+- A place in a frame is not in the history: going back leaves the page. (ADR 118 changes
+  this.)
 - `window.open` returns null, so a page cannot talk to a window it opened. Signing in through
   a small window of another site needs that, and is in the backlog.
 

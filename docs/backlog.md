@@ -1892,7 +1892,9 @@ that sites miss most first:
   script run, or that is a picture or plain text, cannot be looked into. An element that another page's scripts still hold when its own
   page is gone answers with a `TypeError`.
 - A `MessagePort` cannot be sent to a page in another process.
-- Going back does not go back in a frame, and `history.back()` there does nothing.
+- Going back goes back in a frame, but not to what was written in the page (`srcdoc`), to
+  the answer to a form, nor to another part of the same page there (ADR 118). `history.length`
+  does not count any of it, and a page that loads again has its frames as at first.
 - A link in a frame that turns out to lead to a file has a note in the frame with another link
   that saves it, where other browsers save it at once.
 - The find bar looks in the page at the top only.
