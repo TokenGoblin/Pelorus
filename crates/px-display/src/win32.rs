@@ -101,6 +101,7 @@ mod uia;
 
 const CF_UNICODETEXT: u32 = 13;
 const MAX_CLIPBOARD_UNITS: usize = 1 << 20;
+const MAPVK_VK_TO_VSC: u32 = 0;
 const MAPVK_VK_TO_CHAR: u32 = 2;
 const INFINITE: u32 = u32::MAX;
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -314,7 +315,12 @@ fn map_key(vk: u32) -> Option<Key> {
 
 /// What a press of a key types, where it is on the keyboard, and whether it is only held down.
 fn stroke_of(vk: u32, lp: LPARAM) -> Stroke {
-    let scan = (lp >> 16 & 0xff) as u8;
+    let mut scan = (lp >> 16 & 0xff) as u8;
+    if scan == 0 {
+        // A program that types for somebody need not say where.
+        // SAFETY: it takes two numbers and gives one.
+        scan = unsafe { MapVirtualKeyW(vk, MAPVK_VK_TO_VSC) } as u8;
+    }
     let is_beside = lp >> 24 & 1 == 1;
     // Those beside the letters have the numbers of others, and a mark. They are told apart here
     // as Linux has them.

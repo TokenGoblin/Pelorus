@@ -19,6 +19,7 @@
 //! it can be shown does the history change, so stopping leaves everything as it was. A
 //! tab waits for one page at a time and a new one replaces it.
 
+mod closed;
 mod frames;
 mod going;
 mod hearing;
@@ -62,6 +63,7 @@ use px_ui::{Chrome, PlatformConfig};
 
 pub use self::reading::Seeking;
 
+use self::closed::Closed;
 use self::leaving::{Leave, Leaving};
 use self::pages::{Doc, DocId, Errand};
 use crate::arrive::Arrived;
@@ -269,6 +271,8 @@ pub struct Shell {
     font: ChromeFont,
     theme: Theme,
     tabs: Vec<TabState>,
+    /// Those that were closed, the last one last.
+    closed: Vec<Closed>,
     active: usize,
     next_id: u64,
     next_doc: u64,
@@ -343,6 +347,7 @@ impl Shell {
             font: ChromeFont::new(),
             theme,
             tabs: Vec::new(),
+            closed: Vec::new(),
             active: 0,
             next_id: 1,
             next_doc: 1,
@@ -980,6 +985,7 @@ impl Shell {
             self.programs.reader_acts(t.id);
         }
         match r {
+            AppRequest::ReopenTab => self.reopen_tab(),
             AppRequest::NewTab => {
                 self.open_tab(Location::welcome().into());
             }
@@ -998,9 +1004,10 @@ impl Shell {
                     if let Some(to) = back.and_then(|b| self.tabs.iter().position(|t| t.id == b)) {
                         self.active = to;
                     }
-                    for doc in t.kept.into_iter().chain(t.doc) {
+                    for doc in t.kept.iter().copied().chain(t.doc) {
                         self.drop_doc(doc);
                     }
+                    self.keep_closed(i, t);
                     self.kept.forget_tab(id);
                     self.programs.forget_tab(id);
                 }
@@ -1069,10 +1076,14 @@ impl Shell {
             AppRequest::Reply(reply) => self.answer_page(reply),
             AppRequest::ForgetPlace { tab, url } => {
                 self.library.forget(&self.net, tab, &url);
+                if tab == PlacesTab::History {
+                    self.forget_closed(Some(&url));
+                }
                 self.show_places(tab);
             }
             AppRequest::ForgetHistory => {
                 self.library.forget_history(&self.net);
+                self.forget_closed(None);
                 self.show_places(PlacesTab::History);
             }
             AppRequest::ToggleBookmark => {
@@ -1514,6 +1525,52 @@ mod tests {
         assert!(src.contains("could not be opened"), "{src}");
         assert!(src.contains("http://127.0.0.1:9/"));
         assert!(!src.contains("<script"));
+    }
+
+    #[test]
+    fn a_tab_that_was_closed_comes_back_as_it_was() {
+        let p = tmp("closed.html", PARTS);
+        let at = Location::File(p.clone());
+        let mut s = shell(&[Location::welcome(), at, Location::About("flex".into())]);
+        let mut w = Mock::default();
+        let id = s.tabs[1].id;
+        s.apply(AppRequest::ActivateTab(id));
+        settle(&mut s, &mut w);
+        let v = s.view();
+        click(&mut s, &mut w, v.x + 10, v.y + 8);
+        s.frame();
+        let (address, there) = (s.address_text(), s.scroll());
+        assert!(there > 1800, "{there}");
+        s.apply(AppRequest::CloseTab(id));
+        // One with nothing in it is not worth keeping.
+        s.apply(AppRequest::NewTab);
+        s.apply(AppRequest::CloseTab(s.tabs[s.active].id));
+        assert_eq!(s.tabs.len(), 2);
+
+        use px_ui::input::Modifiers;
+        let keys = Modifiers {
+            shift: true,
+            ..Modifiers::only(PlatformConfig::desktop().primary)
+        };
+        let again = |s: &mut Shell, w: &mut Mock| {
+            s.handle(w, Event::Key(KeyEvent::with(Key::Char('t'), keys)));
+            settle(s, w);
+        };
+        again(&mut s, &mut w);
+        assert_eq!((s.tabs.len(), s.active), (3, 1));
+        assert_eq!((s.address_text(), s.scroll()), (address, there));
+        s.apply(AppRequest::Back);
+        settle(&mut s, &mut w);
+        assert_eq!(s.scroll(), 0, "the page before is there as well");
+        again(&mut s, &mut w);
+        assert_eq!(s.tabs.len(), 3, "there is no other");
+
+        // What is forgotten in the history does not come back this way.
+        s.apply(AppRequest::CloseTab(s.tabs[1].id));
+        s.apply(AppRequest::ForgetHistory);
+        again(&mut s, &mut w);
+        assert_eq!(s.tabs.len(), 2);
+        std::fs::remove_file(&p).unwrap();
     }
 
     #[test]

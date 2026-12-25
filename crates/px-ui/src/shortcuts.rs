@@ -11,6 +11,8 @@ use crate::input::{Key, KeyEvent, PrimaryModifier};
 pub enum Command {
     FocusAddress,
     NewTab,
+    /// Open the tab again that was closed last.
+    ReopenTab,
     CloseTab,
     NextTab,
     PrevTab,
@@ -97,6 +99,7 @@ pub fn resolve(ev: KeyEvent, primary: PrimaryModifier) -> Option<Command> {
         Key::Char('l') | Key::Char('k') if cmd && !m.alt && !m.shift => Some(Command::FocusAddress),
         Key::F(6) if !cmd && !m.alt => Some(Command::FocusAddress),
         Key::Char('t') if cmd && !m.alt && !m.shift => Some(Command::NewTab),
+        Key::Char('t') if cmd && !m.alt => Some(Command::ReopenTab),
         Key::Char('w') | Key::F(4) if cmd && !m.alt && !m.shift => Some(Command::CloseTab),
         // Tab cycling is Control+Tab on every OS, including macOS.
         Key::Tab if m.ctrl && !m.alt => Some(if m.shift {
@@ -194,6 +197,8 @@ mod tests {
         let c = m(true, false, false, false);
         assert_eq!(r(Key::Char('l'), c, p), Some(Command::FocusAddress));
         assert_eq!(r(Key::Char('t'), c, p), Some(Command::NewTab));
+        let again = m(true, true, false, false);
+        assert_eq!(r(Key::Char('t'), again, p), Some(Command::ReopenTab));
         assert_eq!(r(Key::Char('w'), c, p), Some(Command::CloseTab));
         assert_eq!(r(Key::Char('r'), c, p), Some(Command::Reload));
         assert_eq!(r(Key::Char('1'), c, p), Some(Command::SelectTab(0)));
@@ -256,6 +261,6 @@ mod tests {
         }
         assert_eq!(r(Key::Left, Modifiers::NONE, p), None);
         assert_eq!(r(Key::Char('t'), Modifiers::NONE, p), None);
-        assert_eq!(r(Key::Char('t'), m(true, true, false, false), p), None);
+        assert_eq!(r(Key::Char('t'), m(true, false, true, false), p), None);
     }
 }
