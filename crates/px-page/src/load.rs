@@ -130,8 +130,9 @@ enum What {
     /// A stylesheet, and where it was in the end and whether script may read it.
     Sheet(String, Option<(String, bool)>),
     Script(Wanted),
-    /// A picture, and whether script may read it.
-    Picture(String, bool),
+    /// A picture, whether script may read it, and whether it was asked for as its site may
+    /// refuse it.
+    Picture(String, bool, bool),
     Font(String),
     /// What a script asked for, by its number, and what is known of the answer.
     Data(u32, Option<Head>),
@@ -237,8 +238,11 @@ pub struct Load {
     scripting: bool,
     /// Where it is.
     pub(crate) address: String,
-    /// What the elements of these pictures and stylesheets say (`referrerpolicy`).
-    refers: HashMap<String, ReferrerPolicy>,
+    /// What the elements of these pictures and stylesheets say about how they are asked for.
+    how: HashMap<String, How>,
+    /// The pictures that are asked for as their site may refuse it, and those that it did.
+    sharing: HashSet<String>,
+    refused: HashSet<String>,
     /// Where its server says that it leads by itself (`Refresh`).
     pub(crate) leads_on: Option<String>,
     /// The origin of its scripts.
@@ -322,19 +326,44 @@ fn attr<'a>(node: &'a Node, name: &str) -> Option<&'a str> {
 
 /// The `Wanted` of a `<script src>`.
 /// What a worker wants to run: itself, or something that it takes in.
-/// What elements with a `referrerpolicy` ask for, but for scripts.
-fn said_to_refer(arena: &Arena, res: &page::Resources) -> HashMap<String, ReferrerPolicy> {
+/// What the element of a picture or a stylesheet says about how it is asked for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct How {
+    /// `referrerpolicy`.
+    refers: Option<ReferrerPolicy>,
+    /// `crossorigin`: whether with cookies.
+    cors: Option<bool>,
+}
+
+impl How {
+    fn of(node: &Node) -> How {
+        How {
+            refers: attr(node, "referrerpolicy").and_then(referrer::parse_attribute),
+            cors: attr(node, "crossorigin")
+                .map(|c| c.trim().eq_ignore_ascii_case("use-credentials")),
+        }
+    }
+
+    fn says_nothing(self) -> bool {
+        self == How::default()
+    }
+}
+
+/// What elements ask for that say something about how, but for scripts.
+fn said_to_be_asked(arena: &Arena, res: &page::Resources) -> HashMap<String, How> {
     let mut out = HashMap::new();
     for id in arena.with_shadows(arena.document()) {
         let Some(node) = arena.get(id) else { continue };
-        let said = attr(node, "referrerpolicy").and_then(referrer::parse_attribute);
-        let Some(policy) = said else { continue };
+        let how = How::of(node);
+        if how.says_nothing() {
+            continue;
+        }
         if node.is_html("img") {
             let all = images::candidates(arena, id, images::PLAN);
-            out.extend(all.iter().filter_map(|r| Some((res.key(r)?, policy))));
+            out.extend(all.iter().filter_map(|r| Some((res.key(r)?, how))));
         } else if node.is_html("link") {
             let sheet = attr(node, "href").and_then(|h| res.sheet_key(h));
-            out.extend(sheet.map(|k| (k, policy)));
+            out.extend(sheet.map(|k| (k, how)));
         }
     }
     out
@@ -538,7 +567,9 @@ impl Load {
             policy,
             scripting,
             address,
-            refers: HashMap::new(),
+            how: HashMap::new(),
+            sharing: HashSet::new(),
+            refused: HashSet::new(),
             leads_on: opening.leads_on.map(ShortText::into_string),
             origin: opening.scripts_of.map(|o| o.into_string()),
             within: opening.within,
@@ -735,9 +766,10 @@ impl Load {
             ),
         };
         let url = match &need {
-            Need::Sheet(u) | Need::Picture(u) | Need::Font(u) | Need::Script { url: u, .. } => {
-                u.as_str()
-            }
+            Need::Sheet(u, _)
+            | Need::Picture(u, _)
+            | Need::Font(u)
+            | Need::Script { url: u, .. } => u.as_str(),
             Need::Fetch(f) => f.url.as_str(),
             Need::Talk { url, .. } => url.as_str(),
             _ => "",
@@ -753,7 +785,9 @@ impl Load {
         let page = self.page;
         cx.live.tell_cookies(page, cx.out);
         let refers = match &what {
-            What::Sheet(key, _) | What::Picture(key, _) => self.refers.get(key).copied(),
+            What::Sheet(key, _) | What::Picture(key, ..) => {
+                self.how.get(key).and_then(|h| h.refers)
+            }
             What::Script(w) => w.refers,
             _ => None,
         };
@@ -889,7 +923,18 @@ impl Load {
                 let said = said.map(|b| Rc::from(decode_html(&b, None)));
                 self.files.insert(w, Some(said));
             }
-            (What::Picture(key, own), said) => {
+            (What::Picture(key, own, shared), said) => {
+                if shared {
+                    self.sharing.remove(&key);
+                    if said.is_none() {
+                        self.refused.insert(key.clone());
+                        if !live.res.images.contains_key(&key) {
+                            // The reader can see it all the same.
+                            self.ask_for_picture(key, None, cx);
+                        }
+                        return;
+                    }
+                }
                 let picture = said.and_then(|b| images::decode_with_vector(&b));
                 if own {
                     live.res.own_pictures.insert(key.clone());
@@ -973,7 +1018,7 @@ impl Load {
         let used = live.pictures_in_use();
         let coming: HashSet<&String> = (self.waiting.values())
             .filter_map(|w| match &w.what {
-                What::Picture(key, _) => Some(key),
+                What::Picture(key, ..) => Some(key),
                 _ => None,
             })
             .collect();
@@ -1084,7 +1129,7 @@ impl Load {
                     // What scripts wait for is nothing the page waits for.
                     let waits = self.is_waiting(|w| match w {
                         What::Data(..) | What::Module(..) => false,
-                        What::Picture(key, _) => !self.unhurried.contains(key),
+                        What::Picture(key, ..) => !self.unhurried.contains(key),
                         _ => true,
                     });
                     let frames = cx.live.frames_old || cx.live.frames.are_awaited();
@@ -1136,7 +1181,7 @@ impl Load {
         if let Some(policy) = self.plan.refers {
             cx.out.push(crate::view::refers(self.page, policy, true));
         }
-        self.refers = said_to_refer(&doc.arena.borrow(), &live.res);
+        self.how = said_to_be_asked(&doc.arena.borrow(), &live.res);
         let (links, styles) = sheets_of(&live.res, doc);
         self.below = links;
         self.look_at_styles(styles, live);
@@ -1183,7 +1228,8 @@ impl Load {
                 }
                 let url = UrlText::new(key.clone()).ok();
                 let what = What::Sheet(key.clone(), None);
-                if !url.is_some_and(|u| self.need(what, Need::Sheet(u), cx)) {
+                let cors = self.how.get(&key).and_then(|h| h.cors);
+                if !url.is_some_and(|u| self.need(what, Need::Sheet(u, cors), cx)) {
                     self.lost.insert(key);
                 }
             }
@@ -1404,7 +1450,7 @@ impl Load {
         {
             *from = Some((head.url.into_string(), head.seen == Seen::Own));
         } else if let Some(w) = self.waiting.get_mut(&need)
-            && let What::Picture(_, own) = &mut w.what
+            && let What::Picture(_, own, _) = &mut w.what
         {
             *own = head.seen == Seen::Own;
         }
@@ -1828,7 +1874,13 @@ impl Load {
 
     /// Ask for a picture, once.
     fn fetch_picture(&mut self, key: String, cx: &mut Around<'_>) {
+        let cors = self.how.get(&key).and_then(|h| h.cors);
         if !self.pictures.insert(key.clone()) {
+            // One that is here to be looked at may not be here for scripts to read.
+            let is_new = !self.sharing.contains(&key) && !self.refused.contains(&key);
+            if cors.is_some() && is_new && !cx.live.res.is_own_picture(&key) {
+                self.ask_for_picture(key, cors, cx);
+            }
             return;
         }
         if is_inside(&key) {
@@ -1839,9 +1891,17 @@ impl Load {
             }
             return;
         }
+        self.ask_for_picture(key, cors, cx);
+    }
+
+    fn ask_for_picture(&mut self, key: String, cors: Option<bool>, cx: &mut Around<'_>) {
         let url = UrlText::new(key.clone()).ok();
-        let what = What::Picture(key.clone(), false);
-        if !url.is_some_and(|u| self.need(what, Need::Picture(u), cx)) {
+        let what = What::Picture(key.clone(), false, cors.is_some());
+        if url.is_some_and(|u| self.need(what, Need::Picture(u, cors), cx)) {
+            if cors.is_some() {
+                self.sharing.insert(key);
+            }
+        } else if !cx.live.res.images.contains_key(&key) {
             cx.live.res.lost_pictures.insert(key.clone());
             self.lost.insert(key);
             if self.stage == Stage::Whole {
@@ -1973,10 +2033,14 @@ impl Load {
             self.loose.push(node);
         }
         if let Some(doc) = &cx.live.doc
-            && let Some(p) = doc.arena.borrow().attribute(node, "referrerpolicy")
-            && let Some(p) = referrer::parse_attribute(p)
+            && let Some(node) = doc.arena.borrow().get(node)
         {
-            self.refers.insert(key.clone(), p);
+            let how = How::of(node);
+            if how.says_nothing() {
+                self.how.remove(&key);
+            } else {
+                self.how.insert(key.clone(), how);
+            }
         }
         if self.may_have_another(cx.live) {
             self.fetch_picture(key, cx);
@@ -2017,7 +2081,12 @@ impl Load {
                     let Some(key) = raw.find_map(|raw| live.res.key(&raw)) else {
                         continue;
                     };
-                    let became = self.became(&key, live);
+                    let shared = attr(node, "crossorigin").is_some();
+                    let became = match () {
+                        () if shared && self.sharing.contains(&key) => None,
+                        () if shared && self.refused.contains(&key) => Some("error"),
+                        () => self.became(&key, live),
+                    };
                     (key, became)
                 } else if node.is_html("link") {
                     match stylesheet_href(node) {

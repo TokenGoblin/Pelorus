@@ -55,9 +55,13 @@ fn serve_and_note(all: &[(&str, &str, &str)], note: fn(&str, &str) -> String) ->
                     Some((h, b)) => (format!("200 OK{h}"), b.as_str()),
                     None => ("404 Not Found".to_string(), "<p>nothing"),
                 };
+                let kind = match head.contains("Content-Type") {
+                    true => "",
+                    false => "Content-Type: text/html\r\n",
+                };
                 let _ = write!(
                     s,
-                    "HTTP/1.1 {head}\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\
+                    "HTTP/1.1 {head}\r\n{kind}Content-Length: {}\r\n\
                      Connection: close\r\n\r\n{body}",
                     body.len()
                 );
@@ -1362,4 +1366,42 @@ fn a_picture_may_have_links_in_it() {
         r.settle();
     }
     assert_eq!(r.address(), "http://a.test/road");
+}
+
+/// Shops have their photos on a server of their own, and what lets the reader design
+/// something reads them from there.
+#[test]
+fn a_picture_that_is_shared_may_be_read_by_scripts() {
+    let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'>\
+               <rect width='20' height='20' fill='#00f'/></svg>";
+    let kind = "\r\nContent-Type: image/svg+xml";
+    let shared = format!("{kind}\r\nAccess-Control-Allow-Origin: *");
+    let outer = page(
+        "<img src=//b.test/shared.svg><img id=own src=//b.test/own.svg crossorigin>\
+         <script>let said = [];\
+         function read(i) { let c = document.createElement('canvas').getContext('2d');\
+         c.drawImage(i, 0, 0);\
+         try { return c.getImageData(5, 5, 1, 1).data.join() } catch (e) { return e.name } }\
+         function say(what) { said.push(what); if (said.length == 3)\
+         document.title = said.sort().join(' ') }\
+         own.onerror = () => say('refused'); own.onload = () => say('no');\
+         onload = () => { say(read(document.images[0]));\
+         let i = new Image; i.crossOrigin = 'anonymous'; i.src = '//b.test/shared.svg';\
+         i.onload = () => say(read(i)); }</script>",
+    );
+    let (addr, log) = serve_and_note(
+        &[
+            ("a.test/", "", &outer),
+            ("b.test/shared.svg", &shared, svg),
+            ("b.test/own.svg", kind, svg),
+        ],
+        |at, req| format!("{at} {}", req.contains("Origin: ")),
+    );
+    let r = Reader::at(addr, "http://a.test/");
+    assert_eq!(
+        r.shell.active_title(),
+        "0,0,255,255 SecurityError refused",
+        "{:?}",
+        log.lock().unwrap()
+    );
 }

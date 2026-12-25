@@ -181,8 +181,8 @@ fn site_of(url: &str) -> String {
 #[must_use]
 pub fn beside(page: &Path, need: &Need) -> Option<Vec<u8>> {
     let (path, most) = match need {
-        Need::Sheet(p) => (p, MAX_STYLESHEET_BYTES),
-        Need::Picture(p) => (p, MAX_IMAGE_BYTES),
+        Need::Sheet(p, _) => (p, MAX_STYLESHEET_BYTES),
+        Need::Picture(p, _) => (p, MAX_IMAGE_BYTES),
         Need::Font(p) => (p, MAX_FONT_BYTES),
         Need::Script { url, .. } => (url, MAX_SCRIPT_BYTES),
         // A file has no policy to ask.
@@ -225,7 +225,7 @@ mod tests {
         let page = dir.join("site/p.html");
         let ask = |p: std::path::PathBuf| {
             let p = p.to_string_lossy().into_owned();
-            beside(&page, &Need::Sheet(UrlText::new(p).unwrap()))
+            beside(&page, &Need::Sheet(UrlText::new(p).unwrap(), None))
         };
         assert!(ask(dir.join("site/a.css")).is_some());
         assert!(ask(dir.join("site/deep/b.css")).is_some());

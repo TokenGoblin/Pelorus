@@ -1592,7 +1592,7 @@ sites showed, none of it fixed here:
 - **`srcset`/`sizes`** are evaluated at a device pixel ratio of 1; `sizes` knows
   `px`, `vw`, `em` and `(min|max)-width` conditions, not `calc()`. A page resized
   after load falls back on what was fetched for the plan width (1024 px).
-  `decoding`, `crossorigin` and `image-set()` are not honoured. The areas of an image map
+  `decoding` and `image-set()` are not honoured. The areas of an image map
   can be pressed and reached with Tab, and are not among what an assistant is told.
 - A `referrerpolicy` on `<script type=module>`, and on a stylesheet that a script puts in,
   is not honoured; one on the page is (`<meta name=referrer>`), and those on links, forms,

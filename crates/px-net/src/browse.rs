@@ -495,7 +495,8 @@ pub struct FetchedScript {
 pub struct FetchedSheet {
     /// Where it was in the end, which is what the addresses in it are relative to.
     pub url: String,
-    /// It is of the document's own origin, so the scripts there may read it.
+    /// It is of the document's own origin, or is shared with it, so the scripts there may
+    /// read it.
     pub own: bool,
     pub body: Vec<u8>,
 }
@@ -515,12 +516,36 @@ pub struct ScriptAsk<'a> {
     pub refers: Option<ReferrerPolicy>,
 }
 
+/// What the element of a picture or a stylesheet says about how it is asked for.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct As {
+    /// `referrerpolicy`.
+    pub refers: Option<ReferrerPolicy>,
+    /// `crossorigin`: whether with cookies.
+    pub cors: Option<bool>,
+}
+
+impl As {
+    fn say(self, ctx: &mut FetchContext) {
+        ctx.request_referrer_policy = self.refers;
+        if let Some(with_cookies) = self.cors {
+            ctx.mode = RequestMode::Cors;
+            ctx.credentials = if with_cookies {
+                CredentialsMode::Include
+            } else {
+                CredentialsMode::SameOrigin
+            };
+        }
+    }
+}
+
 /// An image body that passed the loader's checks.
 #[derive(Debug)]
 pub struct FetchedImage {
     /// The URL after redirects.
     pub url: String,
-    /// The document's own origin served it, so the scripts there may read its pixels.
+    /// The document's own origin served it, or shares it, so the scripts there may read its
+    /// pixels.
     pub own: bool,
     /// What its first bytes say it is.
     pub kind: ImageKind,
@@ -1002,20 +1027,16 @@ impl Loader<'_> {
         let mut ctx = doc.context(destination).ok_or(LoadError::BadAddress)?;
         ctx.nonce = ask.nonce.map(str::to_string);
         ctx.parser_inserted = ask.parsed;
-        ctx.request_referrer_policy = ask.refers;
         ctx.integrity = (!ask.integrity.is_empty()).then(|| ask.integrity.to_string());
         let module = matches!(ask.read_as, ScriptAs::Module | ScriptAs::Json);
         if ask.read_as == ScriptAs::Worker {
             ctx.mode = RequestMode::SameOrigin;
         }
-        if let Some(with_cookies) = ask.cors.or(module.then_some(false)) {
-            ctx.mode = RequestMode::Cors;
-            ctx.credentials = if with_cookies {
-                CredentialsMode::Include
-            } else {
-                CredentialsMode::SameOrigin
-            };
-        }
+        let how = As {
+            refers: ask.refers,
+            cors: ask.cors.or(module.then_some(false)),
+        };
+        how.say(&mut ctx);
         let mut out = self.fetcher.fetch(&ctx, &target);
         let Some(resp) = out.response.take() else {
             return Err(failure(out));
@@ -1190,15 +1211,11 @@ impl Loader<'_> {
     /// from another origin if it says anything: whoever reads the result may not be
     /// trusted with another site's page.
     pub fn stylesheet(&self, href: &str) -> Result<FetchedSheet, LoadError> {
-        self.stylesheet_as(href, None)
+        self.stylesheet_as(href, As::default())
     }
 
-    /// The same for a link that has a `referrerpolicy`.
-    pub fn stylesheet_as(
-        &self,
-        href: &str,
-        refers: Option<ReferrerPolicy>,
-    ) -> Result<FetchedSheet, LoadError> {
+    /// The same with what the link says of it.
+    pub fn stylesheet_as(&self, href: &str, how: As) -> Result<FetchedSheet, LoadError> {
         if data_url::is_data_url(href) {
             let d = self.inline_resource(Destination::Style, href, MAX_STYLESHEET_BYTES)?;
             if d.essence != "text/css" {
@@ -1214,7 +1231,7 @@ impl Loader<'_> {
         let target = resolve(&doc.url, href).ok_or(LoadError::BadAddress)?;
         let ctx = doc.context(Destination::Style);
         let mut ctx = ctx.ok_or(LoadError::BadAddress)?;
-        ctx.request_referrer_policy = refers;
+        how.say(&mut ctx);
         let mut out = self.fetcher.fetch(&ctx, &target);
         let Some(resp) = out.response.take() else {
             return Err(failure(out));
@@ -1234,7 +1251,7 @@ impl Loader<'_> {
         Ok(FetchedSheet {
             url: resp.url.serialize(true),
             // A document in a sandbox is of no origin, wherever it came from.
-            own: same && doc.origin().is_some(),
+            own: same && doc.origin().is_some() || resp.tainting == Tainting::Cors,
             body: body.to_vec(),
         })
     }
@@ -1305,15 +1322,11 @@ impl Loader<'_> {
     /// A `data:` picture is decoded in place, under the same `img-src` and size
     /// cap, by [`inline_image`].
     pub fn image(&self, src: &str) -> Result<FetchedImage, LoadError> {
-        self.image_as(src, None)
+        self.image_as(src, As::default())
     }
 
-    /// The same for a picture that has a `referrerpolicy`.
-    pub fn image_as(
-        &self,
-        src: &str,
-        refers: Option<ReferrerPolicy>,
-    ) -> Result<FetchedImage, LoadError> {
+    /// The same with what the element says of it.
+    pub fn image_as(&self, src: &str, how: As) -> Result<FetchedImage, LoadError> {
         if data_url::is_data_url(src) {
             let d = self.inline_resource(Destination::Image, src, MAX_IMAGE_BYTES)?;
             return checked_inline_image(d).ok_or(LoadError::NoResponse);
@@ -1322,7 +1335,7 @@ impl Loader<'_> {
         let target = resolve(&doc.url, src).ok_or(LoadError::BadAddress)?;
         let ctx = doc.context(Destination::Image);
         let mut ctx = ctx.ok_or(LoadError::BadAddress)?;
-        ctx.request_referrer_policy = refers;
+        how.say(&mut ctx);
         let mut out = self.fetcher.fetch(&ctx, &target);
         let Some(resp) = out.response.take() else {
             return Err(failure(out));
@@ -1352,6 +1365,7 @@ impl Loader<'_> {
         let own = doc
             .origin()
             .is_some_and(|o| o == WOrigin::from_url(&resp.url).serialize());
+        let own = own || resp.tainting == Tainting::Cors;
         Ok(FetchedImage {
             url: resp.url.serialize(true),
             own,

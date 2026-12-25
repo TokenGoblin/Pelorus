@@ -535,9 +535,10 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// The address of something that is fetched.
 fn address(need: &Need) -> Option<&str> {
     match need {
-        Need::Sheet(url) | Need::Picture(url) | Need::Font(url) | Need::Script { url, .. } => {
-            Some(url.as_str())
-        }
+        Need::Sheet(url, _)
+        | Need::Picture(url, _)
+        | Need::Font(url)
+        | Need::Script { url, .. } => Some(url.as_str()),
         Need::Fetch(f) => Some(f.url.as_str()),
         // A talk has a connection of its own; the others are questions.
         Need::Talk { .. } | Need::Policy | Need::Cookies | Need::Kept | Need::Base(_) => None,
@@ -782,12 +783,20 @@ fn answer(
         let head = named.then(|| Box::new(plain_head(true, got.url)));
         return Ok((head, got.body));
     }
-    if let Need::Sheet(url) = need {
-        let got = loader.stylesheet_as(url.as_str(), refers)?;
+    if let Need::Sheet(url, cors) = need {
+        let how = px_net::browse::As {
+            refers,
+            cors: *cors,
+        };
+        let got = loader.stylesheet_as(url.as_str(), how)?;
         return Ok((Some(Box::new(plain_head(got.own, got.url))), got.body));
     }
-    if let Need::Picture(url) = need {
-        let got = loader.image_as(url.as_str(), refers)?;
+    if let Need::Picture(url, cors) = need {
+        let how = px_net::browse::As {
+            refers,
+            cors: *cors,
+        };
+        let got = loader.image_as(url.as_str(), how)?;
         return Ok((Some(Box::new(plain_head(got.own, got.url))), got.body));
     }
     let bytes = match need {
@@ -806,8 +815,8 @@ fn answer(
         Need::Fetch(_)
         | Need::Talk { .. }
         | Need::Script { .. }
-        | Need::Sheet(_)
-        | Need::Picture(_) => Err(LoadError::NoResponse),
+        | Need::Sheet(..)
+        | Need::Picture(..) => Err(LoadError::NoResponse),
     };
     Ok((None, bytes?))
 }

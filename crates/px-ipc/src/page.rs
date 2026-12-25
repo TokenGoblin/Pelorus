@@ -1136,10 +1136,12 @@ pub enum ReadAs {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum Need {
     /// The stylesheet at this address. Answered with a [`ToPage::Head`] first, that says
-    /// where it was in the end and whether the page's scripts may read it.
-    Sheet(UrlText),
-    /// The picture. Answered as a sheet is.
-    Picture(UrlText),
+    /// where it was in the end and whether the page's scripts may read it. With it whether it
+    /// is asked for as another site may refuse it, and then whether with cookies
+    /// (`crossorigin`).
+    Sheet(UrlText, Option<bool>),
+    /// The picture. Asked for and answered as a sheet is.
+    Picture(UrlText, Option<bool>),
     /// The font.
     Font(UrlText),
     /// The script, or a module of one.
