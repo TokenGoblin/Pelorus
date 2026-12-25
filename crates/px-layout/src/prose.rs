@@ -200,6 +200,8 @@ pub struct PageText {
     /// What the page does not let be selected, in order.
     apart: Vec<Range<usize>>,
     folded: OnceLock<Folded>,
+    /// The same without accents.
+    plain: OnceLock<Folded>,
 }
 
 /// The text as it is searched: lower case, any white space one space. With the byte of
@@ -210,7 +212,75 @@ struct Folded {
     from: Vec<usize>,
 }
 
-fn fold(text: &str) -> Folded {
+/// The letter that a small one is without its accents, and whatever else is in it or through
+/// it that not every keyboard has.
+fn bare(c: char) -> char {
+    match c {
+        'à'..='å' | 'ā' | 'ă' | 'ą' | 'ǎ' | 'ǟ' | 'ǡ' | 'ǻ' | 'ȁ' | 'ȃ' | 'ȧ' | 'ḁ' => {
+            'a'
+        }
+        'ạ' | 'ả' | 'ấ' | 'ầ' | 'ẩ' | 'ẫ' | 'ậ' | 'ắ' | 'ằ' | 'ẳ' | 'ẵ' | 'ặ' => {
+            'a'
+        }
+        'ḃ' | 'ḅ' | 'ḇ' => 'b',
+        'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' | 'ḉ' => 'c',
+        'ď' | 'đ' | 'ḋ' | 'ḍ' | 'ḏ' | 'ḑ' | 'ḓ' => 'd',
+        'è'..='ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' | 'ȅ' | 'ȇ' | 'ȩ' | 'ḕ' | 'ḗ' | 'ḙ' | 'ḛ' => {
+            'e'
+        }
+        'ḝ' | 'ẹ' | 'ẻ' | 'ẽ' | 'ế' | 'ề' | 'ể' | 'ễ' | 'ệ' => 'e',
+        'ḟ' => 'f',
+        'ĝ' | 'ğ' | 'ġ' | 'ģ' | 'ǧ' | 'ǵ' | 'ḡ' => 'g',
+        'ĥ' | 'ħ' | 'ȟ' | 'ḣ' | 'ḥ' | 'ḧ' | 'ḩ' | 'ḫ' | 'ẖ' => 'h',
+        'ì'..='ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' | 'ǐ' | 'ȉ' | 'ȋ' | 'ḭ' | 'ḯ' | 'ỉ' | 'ị' => {
+            'i'
+        }
+        'ĵ' | 'ǰ' => 'j',
+        'ķ' | 'ǩ' | 'ḱ' | 'ḳ' | 'ḵ' => 'k',
+        'ĺ' | 'ļ' | 'ľ' | 'ŀ' | 'ł' | 'ḷ' | 'ḹ' | 'ḻ' | 'ḽ' => 'l',
+        'ḿ' | 'ṁ' | 'ṃ' => 'm',
+        'ñ' | 'ń' | 'ņ' | 'ň' | 'ǹ' | 'ṅ' | 'ṇ' | 'ṉ' | 'ṋ' => 'n',
+        'ò'..='ö' | 'ø' | 'ō' | 'ŏ' | 'ő' | 'ơ' | 'ǒ' | 'ǫ' | 'ǭ' | 'ǿ' | 'ȍ' | 'ȏ' => {
+            'o'
+        }
+        'ȫ' | 'ȭ' | 'ȯ' | 'ȱ' | 'ṍ' | 'ṏ' | 'ṑ' | 'ṓ' | 'ọ' | 'ỏ' | 'ố' | 'ồ' | 'ổ' => {
+            'o'
+        }
+        'ỗ' | 'ộ' | 'ớ' | 'ờ' | 'ở' | 'ỡ' | 'ợ' => 'o',
+        'ṕ' | 'ṗ' => 'p',
+        'ŕ' | 'ŗ' | 'ř' | 'ȑ' | 'ȓ' | 'ṙ' | 'ṛ' | 'ṝ' | 'ṟ' => 'r',
+        'ś' | 'ŝ' | 'ş' | 'š' | 'ș' | 'ṡ' | 'ṣ' | 'ṥ' | 'ṧ' | 'ṩ' => 's',
+        'ţ' | 'ť' | 'ŧ' | 'ț' | 'ṫ' | 'ṭ' | 'ṯ' | 'ṱ' | 'ẗ' => 't',
+        'ù'..='ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' | 'ư' | 'ǔ' | 'ǖ' | 'ǘ' | 'ǚ' | 'ǜ' => {
+            'u'
+        }
+        'ȕ' | 'ȗ' | 'ṳ' | 'ṵ' | 'ṷ' | 'ṹ' | 'ṻ' | 'ụ' | 'ủ' | 'ứ' | 'ừ' | 'ử' | 'ữ' | 'ự' => {
+            'u'
+        }
+        'ṽ' | 'ṿ' => 'v',
+        'ŵ' | 'ẁ' | 'ẃ' | 'ẅ' | 'ẇ' | 'ẉ' | 'ẘ' => 'w',
+        'ẋ' | 'ẍ' => 'x',
+        'ý' | 'ÿ' | 'ŷ' | 'ȳ' | 'ẏ' | 'ẙ' | 'ỳ' | 'ỵ' | 'ỷ' | 'ỹ' => 'y',
+        'ź' | 'ż' | 'ž' | 'ẑ' | 'ẓ' | 'ẕ' => 'z',
+        'ά' => 'α',
+        'έ' => 'ε',
+        'ή' => 'η',
+        'ί' | 'ϊ' | 'ΐ' => 'ι',
+        'ό' => 'ο',
+        'ύ' | 'ϋ' | 'ΰ' => 'υ',
+        'ώ' => 'ω',
+        'ё' => 'е',
+        _ => c,
+    }
+}
+
+/// Whether it is put on the letter before it.
+fn is_accent(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36f}' | '\u{1ab0}'..='\u{1aff}' | '\u{1dc0}'..='\u{1dff}')
+}
+
+/// With `plain`, letters are what they are without accents.
+fn fold(text: &str, plain: bool) -> Folded {
     let mut out = Folded::default();
     let mut put = |c: char, at: usize| {
         out.text.push(c);
@@ -230,10 +300,16 @@ fn fold(text: &str) -> Folded {
             continue;
         }
         space = false;
+        if plain && is_accent(c) {
+            continue;
+        }
         match c {
             '\u{2018}' | '\u{2019}' => put('\'', at),
             '\u{201c}' | '\u{201d}' => put('"', at),
-            _ => c.to_lowercase().for_each(|c| put(c, at)),
+            _ => c
+                .to_lowercase()
+                .filter(|c| !(plain && is_accent(*c)))
+                .for_each(|c| put(if plain { bare(c) } else { c }, at)),
         }
     }
     out.from.push(text.len());
@@ -706,14 +782,17 @@ impl PageText {
     }
 
     /// Every place where `what` is, whatever the case and the white space, at most `most`
-    /// of them.
+    /// of them. Without accents in it, those of the page do not count either.
     #[must_use]
     pub fn find(&self, what: &str, most: usize) -> Vec<Range<usize>> {
-        let what = fold(what).text;
+        let (as_it_is, bare) = (fold(what, false).text, fold(what, true).text);
+        let plain = as_it_is == bare;
+        let what = as_it_is;
         if what.trim().is_empty() {
             return Vec::new();
         }
-        let folded = self.folded.get_or_init(|| fold(&self.text));
+        let folded = if plain { &self.plain } else { &self.folded };
+        let folded = folded.get_or_init(|| fold(&self.text, plain));
         folded
             .text
             .match_indices(&what)
@@ -721,7 +800,10 @@ impl PageText {
             .filter_map(|(i, m)| {
                 let from = *folded.from.get(i)?;
                 let last = *folded.from.get(i + m.len() - 1)?;
-                let end = last + self.text.get(last..)?.chars().next()?.len_utf8();
+                let mut rest = self.text.get(last..)?.chars();
+                let on_it = rest.clone().skip(1).take_while(|c| is_accent(*c));
+                let long = rest.next()?.len_utf8() + on_it.map(char::len_utf8).sum::<usize>();
+                let end = last + long;
                 Some(from..end)
             })
             .collect()

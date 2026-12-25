@@ -1802,8 +1802,8 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   nor is a file that a page holds itself (`data:`, `blob:`).
 - The size chosen for a site is forgotten with the window, and the gap for a menu's arrow
   and the scrollbars stay as they are at every size.
-- Finding does not see through accents (`e` does not find `é`), and what is in a box that
-  scrolls sideways or is cut off is found and may still be out of sight.
+- What is found in a box that scrolls sideways or is cut off may still be out of sight. Who
+  types an accent finds it only as one letter, not as a letter and a mark.
 
 ## Bold and italic (px-layout `fontset`)
 
