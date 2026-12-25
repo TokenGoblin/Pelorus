@@ -17,7 +17,7 @@
 mod common;
 
 use common::sandboxed::{SandboxedPeer, can_sandbox};
-use common::value;
+use common::{GENEROUS, value};
 use px_ipc::script::{ScriptRequest, ScriptResponse};
 use px_sandbox::Rung;
 use px_sandbox::probe::WINDOWS_ESCAPES;
@@ -159,4 +159,30 @@ fn sandbox_escape_windows_the_system_confirms_that_it_opens_nothing() {
     assert_eq!(peer.run("n"), value("7"));
     assert_eq!(peer.run("Math.random() < 1"), value("true"));
     assert!(matches!(peer.child.try_wait(), Ok(None)));
+}
+
+/// A page that asks for ever more memory ends at the job's limit, and only that page: the
+/// one beside it keeps what it has and goes on, and the next one starts as ever.
+#[test]
+fn sandbox_escape_windows_a_page_that_takes_ever_more_memory_ends_alone() {
+    if !can_sandbox() {
+        return;
+    }
+    let mut beside = SandboxedPeer::spawn(2);
+    assert_eq!(beside.run("globalThis.k = 41; k"), value("41"));
+    for (seed, source) in [
+        (3, "var s = 'x'; for (;;) s += s;"),
+        (4, "'x'.repeat(2**30).length"),
+    ] {
+        let mut peer = SandboxedPeer::spawn(seed);
+        // The watchdog, which ends a page that is too long about something, is out of the way.
+        peer.set_watchdog_ms(60_000);
+        let death = peer.run_until_death(source, GENEROUS);
+        assert_ne!(death.code, 0, "{source}: {death:?}");
+        assert!(death.elapsed.as_secs() < 30, "{source}: {death:?}");
+        println!("{source}: {death:?}");
+    }
+    assert_eq!(beside.run("k + 1"), value("42"));
+    assert!(matches!(beside.child.try_wait(), Ok(None)));
+    assert_eq!(SandboxedPeer::spawn(5).run("1+1"), value("2"));
 }
