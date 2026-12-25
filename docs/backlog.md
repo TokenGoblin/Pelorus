@@ -1021,56 +1021,17 @@ follows.
   plus this box's start margin, which is right for a box that would have been at
   the start of its line and wrong for one that would not. The block axis is exact.
 
-## px-net trusts only the roots Windows happens to have cached — **confirmed**
+## ~~px-net trusts only the roots Windows happens to have cached~~ — done 2026-12-25
 
-- **Found in:** Phase 6, pointing `px-fetch` at real sites. Two independent
-  instances: `lite.cnn.com` and `www.intel.com`.
-- **Belongs to:** Phase 3 / ADR 012 (trust anchors).
-- **Status: reproduced deliberately.** Filed first as a hypothesis, then proven by
-  the experiment the first version of this entry asked for.
+Windows is asked for the root that is missing, and the store is read again (ADR 030, "What was
+built"). Left:
 
-  ```
-  roots in Cert:\LocalMachine\Root        46
-  px-fetch https://www.intel.com          UnknownIssuer
-  curl     https://www.intel.com          301, ssl_verify_result=0
-  roots in Cert:\LocalMachine\Root        47
-  newly installed                         CN=Sectigo Public Server Authentication
-                                          Root E46, O=Sectigo Limited, C=GB
-  px-fetch https://www.intel.com          TLS handshake completes
-  ```
-
-  intel.com's chain is `*.intel.com` <- `Sectigo Public Server Authentication CA
-  OV E36`. The root that arrived is that intermediate's. Nothing was rebuilt
-  between the failing and succeeding runs.
-
-- **The mechanism:** Windows populates `LocalMachine\Root` **lazily**. The
-  Microsoft Trusted Root Program is not all on disk; the OS fetches a root the
-  first time a chain needs one, and schannel triggers that. `px-sandbox`'s
-  `platform_roots()` *enumerates* the store, so it sees a snapshot of whatever has
-  been needed before and nothing else. `root_store()` reports `Platform` with 46
-  anchors, all 46 accepted by rustls, none rejected — the store is not broken, it
-  is incomplete, and nothing distinguishes those two from inside.
-- **Why it matters:** a trust decision that depends on the machine's browsing
-  history rather than on policy. A fresh install rejects sites a browser accepts,
-  non-deterministically, and the failure presents as a site problem. It will also
-  make Phase 23's forty-site compat run flaky in a way that looks like the sites.
-- **Proposed fix: `docs/adr/030-windows-chain-verification.md`**, written in Phase 6
-  and awaiting a decision. It weighs three options and recommends asking Windows to
-  build the chain, with two non-negotiables: a negative test in CI proving a bad
-  certificate is still rejected, and no unioning of the platform and bundled stores.
-- **What to do — two options and a trade, not a patch:**
-  1. Ask Windows to build and verify the chain (`CertGetCertificateChain`) instead
-     of handing rustls a snapshot. Keeps ADR 012's property that an
-     administrator's distrust decisions are honoured, and gets auto-update for
-     free. Costs a `rustls::client::danger::ServerCertVerifier` implementation and
-     therefore a careful review, because that trait is how verification gets
-     switched off by accident.
-  2. Use the bundled Mozilla floor as the source on Windows. Deterministic, and
-     loses ADR 012's administrator override.
-
-  Either way ADR 012 gets reopened rather than amended in passing.
-- **Do not** union the platform store with the bundled one. `tls.rs` explains at
-  length why those are never merged, and that reasoning is untouched by this.
+- A server that leaves out the certificate between its own and a root is refused. Others fetch
+  it from the address in the certificate, which tells the issuer who is visited, or have a list
+  of all of them.
+- Nobody is asked whether a certificate was revoked.
+- A root that Windows no longer trusts for new certificates is trusted for them until 398 days
+  after that day.
 
 ## Table layout is in no phase at all, found in Phase 6
 

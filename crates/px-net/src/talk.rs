@@ -131,6 +131,14 @@ pub trait Wire: Send + Sync {
     fn takes_many(&self) -> bool {
         false
     }
+
+    /// A server showed these certificates and nobody that is trusted here says that it is
+    /// who it says. `true` if this computer trusts others by now than it did, so that it is
+    /// worth trying again.
+    fn ask(&self, chain: &[Vec<u8>]) -> bool {
+        let _ = chain;
+        false
+    }
 }
 
 /// Lines in this process.
@@ -409,7 +417,9 @@ impl Talk {
                 // The server is told why, if it still listens. A certificate that this
                 // browser does not accept is a TLS failure and says so.
                 let _ = self.flush(out);
-                return Err(if handshaking {
+                return Err(if let Some(chain) = tls::unknown(&e) {
+                    FetchError::Unknown(chain)
+                } else if handshaking {
                     FetchError::Tls(e.to_string())
                 } else {
                     FetchError::Io(Error::new(ErrorKind::InvalidData, e))

@@ -197,7 +197,7 @@ impl LoadError {
                     "The site could not be reached. It may be offline, or the address may have a typing slip."
                         .to_string()
                 }
-                FetchError::Tls(_) => {
+                FetchError::Tls(_) | FetchError::Unknown(_) => {
                     "A private, verified connection to the site could not be set up, so the page was not opened."
                         .to_string()
                 }

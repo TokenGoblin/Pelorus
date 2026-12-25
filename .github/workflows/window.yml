@@ -26,6 +26,15 @@ jobs:
       - name: Use the window
         shell: bash
         run: cargo test --locked --release -p px-shell --features testing --test window -- --nocapture
+      # Windows gets the roots it trusts one at a time, when they are needed. One is taken out
+      # to see that the browser has it get that (ADR 030).
+      - name: Ask Windows for a root
+        shell: pwsh
+        run: |
+          $root = 'CABD2A79A1076A31F21D253635CB039D4329A5E8'
+          Get-ChildItem Cert:\LocalMachine\Root, Cert:\LocalMachine\AuthRoot |
+            Where-Object Thumbprint -eq $root | Remove-Item
+          cargo test --locked -p px-sandbox --test roots_windows -- --include-ignored --nocapture --test-threads=1
       - name: Keep what was on the screen
         if: always()
         uses: actions/upload-artifact@v4

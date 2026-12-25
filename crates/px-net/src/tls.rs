@@ -26,8 +26,13 @@
 use std::io::{Read, Write};
 use std::sync::Arc;
 
-use rustls::pki_types::ServerName;
-use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
+use rustls::client::WebPkiServerVerifier;
+use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::{
+    CertificateError, ClientConfig, ClientConnection, DigitallySignedStruct, Error, OtherError,
+    RootCertStore, SignatureScheme, StreamOwned,
+};
 
 use crate::fetch::FetchError;
 
@@ -97,9 +102,18 @@ pub fn client_config() -> Result<Arc<ClientConfig>, FetchError> {
 
 /// As [`client_config`], for these anchors.
 pub fn config_for(roots: RootCertStore) -> Arc<ClientConfig> {
-    let mut config = ClientConfig::builder()
-        .with_root_certificates(roots)
-        .with_no_client_auth();
+    let builder = ClientConfig::builder();
+    let roots = Arc::new(roots);
+    let provider = Arc::clone(builder.crypto_provider());
+    // It is built of anything but no anchors at all, and then nobody is known.
+    let own = WebPkiServerVerifier::builder_with_provider(Arc::clone(&roots), provider).build();
+    let mut config = match own {
+        Ok(own) => builder
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(Shows(own)))
+            .with_no_client_auth(),
+        Err(_) => builder.with_root_certificates(roots).with_no_client_auth(),
+    };
 
     // Whoever can speak HTTP/2 asks for it: see `offering_many`.
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
@@ -107,6 +121,78 @@ pub fn config_for(roots: RootCertStore) -> Arc<ClientConfig> {
     // See `crate::transport`.
     config.resumption = rustls::client::Resumption::disabled();
     Arc::new(config)
+}
+
+/// What a server hears of that nobody here knows it.
+pub(crate) const UNKNOWN: &str = "invalid peer certificate: UnknownIssuer";
+
+/// The verifier of rustls, with every answer as it is but one: when it does not know who says
+/// who the server is, the certificates are in the error, so that the computer can be asked
+/// (ADR 030). Nothing in here accepts anything.
+#[derive(Debug)]
+struct Shows(Arc<WebPkiServerVerifier>);
+
+/// The certificates of a server that nobody here knows, its own first.
+#[derive(Debug)]
+struct Unknown(Vec<Vec<u8>>);
+
+impl std::fmt::Display for Unknown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "UnknownIssuer")
+    }
+}
+
+impl std::error::Error for Unknown {}
+
+/// Those that are in this error, if it is that one.
+pub(crate) fn unknown(error: &Error) -> Option<Vec<Vec<u8>>> {
+    let Error::InvalidCertificate(CertificateError::Other(OtherError(why))) = error else {
+        return None;
+    };
+    Some(why.downcast_ref::<Unknown>()?.0.clone())
+}
+
+impl ServerCertVerifier for Shows {
+    fn verify_server_cert(
+        &self,
+        server: &CertificateDer<'_>,
+        others: &[CertificateDer<'_>],
+        name: &ServerName<'_>,
+        ocsp: &[u8],
+        now: UnixTime,
+    ) -> Result<ServerCertVerified, Error> {
+        let answer = self.0.verify_server_cert(server, others, name, ocsp, now);
+        answer.map_err(|e| match e {
+            Error::InvalidCertificate(CertificateError::UnknownIssuer) => {
+                let all = std::iter::once(server).chain(others);
+                let all = Unknown(all.map(|c| c.to_vec()).collect());
+                Error::InvalidCertificate(CertificateError::Other(OtherError(Arc::new(all))))
+            }
+            e => e,
+        })
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        signed: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, Error> {
+        self.0.verify_tls12_signature(message, cert, signed)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        signed: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, Error> {
+        self.0.verify_tls13_signature(message, cert, signed)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.0.supported_verify_schemes()
+    }
 }
 
 /// The same, that offers HTTP/2 first (ADR 088). What the server picks is what is spoken.

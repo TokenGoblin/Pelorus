@@ -51,6 +51,8 @@ pub const MAX_HEADERS: usize = 256;
 /// Most bytes of one answer's head, as it goes between the two. The reader takes a quarter of that
 /// from a server, and a letter can be longer here than there.
 pub const MAX_HEAD_BYTES: usize = 1 << 20;
+/// Most certificates of a server that are asked about.
+pub const MAX_CHAIN: usize = 10;
 /// Longest reason why TLS failed.
 pub const MAX_WHY_BYTES: usize = 512;
 
@@ -64,7 +66,8 @@ pub type Piece = Raw<MAX_PIECE_BYTES>;
 /// What the window says.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ToNet {
-    /// Certificates to trust. Lines come after the last of them.
+    /// Certificates to trust. Lines come after the last of them. If there were some already,
+    /// these stand in their place from the last of them on.
     Roots {
         ders: Bounded<Raw<MAX_ROOT_BYTES>, MAX_ROOTS>,
         /// And those that were shipped with the browser, for a computer whose own could not
@@ -176,6 +179,9 @@ pub enum Why {
     Untouched,
     /// Anything else that ends a connection.
     Broken,
+    /// The server says who it is, and nobody that is trusted here says so. These are the
+    /// certificates that it showed, its own first.
+    Unknown(Bounded<Raw<MAX_ROOT_BYTES>, MAX_CHAIN>),
 }
 
 impl ToNet {
@@ -222,6 +228,10 @@ impl FromNet {
                 all.map(|(n, v)| n.as_str().len() + v.as_str().len() + 48)
                     .sum()
             }
+            Self::Failed {
+                why: Why::Unknown(chain),
+                ..
+            } => chain.as_slice().iter().map(|c| c.as_slice().len()).sum(),
             _ => 0,
         };
         held + size_of::<Self>()

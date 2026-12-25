@@ -485,6 +485,26 @@ impl Connections {
         spec: &RequestSpec,
         many: bool,
     ) -> Result<Opened, FetchError> {
+        let mut opened = self.open_once(key, spec, many);
+        // The computer may not have shown all that it trusts (ADR 030).
+        if let Err(FetchError::Unknown(chain)) = &opened
+            && self.wire.ask(chain)
+        {
+            spec.cancel.check()?;
+            opened = self.open_once(key, spec, many);
+        }
+        opened.map_err(|e| match e {
+            FetchError::Unknown(_) => FetchError::Tls(crate::tls::UNKNOWN.to_string()),
+            e => e,
+        })
+    }
+
+    fn open_once(
+        &self,
+        key: &PartitionKey,
+        spec: &RequestSpec,
+        many: bool,
+    ) -> Result<Opened, FetchError> {
         let origin = key.origin();
         #[cfg(feature = "testing")]
         let stream = match spec.connect_to {

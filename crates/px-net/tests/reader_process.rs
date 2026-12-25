@@ -12,11 +12,12 @@ use px_broker::net::NetProcess;
 use px_ipc::gpu::Bounded;
 use px_ipc::net::ToNet;
 use px_ipc::page::Raw;
+use px_net::apart;
 use px_net::fetch::{FetchError, RequestSpec, Response};
 use px_net::partition::{Origin, PartitionKey};
 use px_net::psl::PublicSuffixList;
 use px_net::transport::Connections;
-use px_shell::reader::Reader;
+use px_shell::reader::{Computer, Reader};
 use px_shell::web::Net;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
@@ -123,6 +124,54 @@ fn sandbox_reader_it_reads_tls_and_refuses_whoever_is_not_who_they_say() {
     let c = Connections::over(Arc::new(trusting()));
     let e = get(&c, "https", "localhost", plain).unwrap_err();
     assert!(!matches!(e, FetchError::Connect(_)), "{e:?}");
+}
+
+/// A computer that has not shown all that it trusts is asked, and what it says then holds from
+/// the next connection on. What the server showed is asked about and never believed.
+#[test]
+fn sandbox_reader_a_computer_that_trusts_more_than_it_showed_is_asked() {
+    if !can_sandbox() {
+        return;
+    }
+    static ASKED: AtomicUsize = AtomicUsize::new(0);
+    static IN_VAIN: AtomicUsize = AtomicUsize::new(0);
+    let ask = |chain: &[Vec<u8>]| {
+        assert_eq!(chain, [file("server.der")]);
+        ASKED.fetch_add(1, Ordering::SeqCst);
+    };
+    let trusted = || {
+        let mut all = apart::trusted();
+        if ASKED.load(Ordering::SeqCst) > 0 {
+            all.ders.push(file("ca.der"));
+        }
+        all
+    };
+    let (port, had) = serve(true);
+    let computer = Computer { trusted, ask };
+    let reader = Arc::new(Reader::on(program(), computer));
+    let c = Connections::over(Arc::clone(&reader) as Arc<_>);
+    assert_eq!(get(&c, "https", "localhost", port).unwrap().body, PAGE);
+    assert_eq!(ASKED.load(Ordering::SeqCst), 1);
+    assert_eq!(had.load(Ordering::SeqCst), 2);
+    // Another site, with the same process, which knows now.
+    let c = Connections::over(Arc::clone(&reader) as Arc<_>);
+    assert_eq!(get(&c, "https", "localhost", port).unwrap().body, PAGE);
+    assert_eq!(ASKED.load(Ordering::SeqCst), 1);
+    assert_eq!(had.load(Ordering::SeqCst), 3);
+
+    // One that does not know it either, and is asked once.
+    let ask = |_: &[Vec<u8>]| {
+        IN_VAIN.fetch_add(1, Ordering::SeqCst);
+    };
+    let trusted = apart::trusted;
+    let (port, had) = serve(true);
+    let c = Connections::over(Arc::new(Reader::on(program(), Computer { trusted, ask })));
+    for _ in 0..2 {
+        let e = get(&c, "https", "localhost", port).unwrap_err();
+        assert!(e.to_string().ends_with("UnknownIssuer"), "{e}");
+    }
+    assert_eq!(IN_VAIN.load(Ordering::SeqCst), 1);
+    assert_eq!(had.load(Ordering::SeqCst), 2);
 }
 
 #[test]

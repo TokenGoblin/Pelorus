@@ -92,24 +92,21 @@ fn serve() -> Result<(), IpcError> {
     loop {
         let message = channel.recv::<ToNet>()?;
         let line = message.line();
-        let config = match (&message, &config) {
-            (
-                ToNet::Roots {
-                    ders,
-                    built_in,
-                    last,
-                },
-                None,
-            ) => {
-                roots.add(ders.as_slice().iter().map(|d| d.as_slice()), *built_in);
-                if *last {
-                    let one = std::mem::take(&mut roots).config();
-                    config = Some([tls::offering_many(&one), one]);
-                }
-                continue;
+        if let ToNet::Roots {
+            ders,
+            built_in,
+            last,
+        } = &message
+        {
+            roots.add(ders.as_slice().iter().map(|d| d.as_slice()), *built_in);
+            if *last {
+                let one = std::mem::take(&mut roots).config();
+                config = Some([tls::offering_many(&one), one]);
             }
-            (ToNet::Roots { .. }, Some(_)) | (_, None) => return Err(IpcError::Malformed),
-            (_, Some(c)) => c,
+            continue;
+        }
+        let Some(config) = &config else {
+            return Err(IpcError::Malformed);
         };
         let Some(line) = line else {
             return Err(IpcError::Malformed);

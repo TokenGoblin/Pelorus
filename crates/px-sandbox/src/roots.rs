@@ -20,6 +20,9 @@
 //! turning a deliberate distrust decision into a no-op. Whoever administers
 //! the machine outranks whatever we shipped.
 
+#[cfg(target_os = "windows")]
+mod usage;
+
 /// Why the platform store could not be used.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RootStoreError {
@@ -72,35 +75,147 @@ pub fn platform_roots() -> Result<Vec<Vec<u8>>, RootStoreError> {
     }
 }
 
+/// Ask the platform about the certificates of a server, its own first (ADR 030).
+///
+/// Windows trusts more than is in its store: it gets the rest of its list from Microsoft one
+/// at a time, when a chain is built that needs one. This has it build that chain. What it
+/// makes of it is not asked, for [`platform_roots`] says it: a root that Windows trusts is in
+/// the store from then on, and one that an administrator or Windows does not want is not.
+///
+/// Nobody else is asked anything. The addresses that a certificate names are not fetched,
+/// which would tell its issuer who is visited, nor is it asked whether one was revoked.
+///
+/// On Linux the whole list is in a file, and there is nothing to ask.
+pub fn ask(chain: &[Vec<u8>]) {
+    #[cfg(target_os = "windows")]
+    windows_ask(chain);
+    #[cfg(not(target_os = "windows"))]
+    let _ = chain;
+}
+
+/// How long Windows may take to get one, in milliseconds.
+#[cfg(target_os = "windows")]
+const ASK_AT_MOST: u32 = 10_000;
+
+#[cfg(target_os = "windows")]
+fn windows_ask(chain: &[Vec<u8>]) {
+    use windows_sys::Win32::Security::Cryptography::{
+        CERT_CHAIN_CONTEXT, CERT_CHAIN_DISABLE_AIA, CERT_CHAIN_PARA, CERT_CONTEXT,
+        CERT_STORE_ADD_ALWAYS, CERT_STORE_PROV_MEMORY, CertAddEncodedCertificateToStore,
+        CertCloseStore, CertFreeCertificateChain, CertFreeCertificateContext,
+        CertGetCertificateChain, CertOpenStore, X509_ASN_ENCODING,
+    };
+
+    // SAFETY: a store in memory takes no parameter, no provider handle and no flags, all of
+    // which are zero here. The handle is owned by us and closed below.
+    let store = unsafe { CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, std::ptr::null()) };
+    if store.is_null() {
+        return;
+    }
+    let mut first: *const CERT_CONTEXT = std::ptr::null();
+    for der in chain {
+        let Ok(len) = u32::try_from(der.len()) else {
+            continue;
+        };
+        let mut context: *mut CERT_CONTEXT = std::ptr::null_mut();
+        // SAFETY: `store` is a live store handle, and `der` is `len` readable bytes that
+        // outlive the call, which copies them. The context that is written to `context` is
+        // owned by us and freed once, here or below.
+        let added = unsafe {
+            CertAddEncodedCertificateToStore(
+                store,
+                X509_ASN_ENCODING,
+                der.as_ptr(),
+                len,
+                CERT_STORE_ADD_ALWAYS,
+                &raw mut context,
+            )
+        };
+        if added == 0 || context.is_null() {
+            // Without that of the server there is nothing to ask about.
+            if first.is_null() {
+                break;
+            }
+        } else if first.is_null() {
+            first = context;
+        } else {
+            // SAFETY: a live context that we own, and that nothing here names again. The
+            // store has its own.
+            unsafe { CertFreeCertificateContext(context) };
+        }
+    }
+    if !first.is_null() {
+        let para = CERT_CHAIN_PARA {
+            cbSize: u32::try_from(size_of::<CERT_CHAIN_PARA>()).unwrap_or(0),
+            dwUrlRetrievalTimeout: ASK_AT_MOST,
+            ..CERT_CHAIN_PARA::default()
+        };
+        let mut built: *mut CERT_CHAIN_CONTEXT = std::ptr::null_mut();
+        // SAFETY: the engine of the current user is a null handle, and the time a null
+        // pointer for now. `first` and `store` are live and ours, `para` says its own size,
+        // its pointers are null, which it allows, and it outlives the call. The chain that is
+        // written to `built` is owned by us and freed below.
+        let done = unsafe {
+            CertGetCertificateChain(
+                std::ptr::null_mut(),
+                first,
+                std::ptr::null(),
+                store,
+                &raw const para,
+                CERT_CHAIN_DISABLE_AIA,
+                std::ptr::null(),
+                &raw mut built,
+            )
+        };
+        if done != 0 && !built.is_null() {
+            // SAFETY: the chain that was just built, not yet freed and not named again.
+            unsafe { CertFreeCertificateChain(built) };
+        }
+        // SAFETY: a live context that we own, and that nothing here names again.
+        unsafe { CertFreeCertificateContext(first) };
+    }
+    // SAFETY: the handle that was opened above, closed once. No context of it is held.
+    unsafe { CertCloseStore(store, 0) };
+}
+
 /// The Windows `ROOT` system store, which is where enterprise MDM roots and
-/// user-added roots land.
+/// user-added roots land. Those in it that Windows does not trust for the server of a site
+/// are left out ([`usage`]), and so are those that are in `Disallowed`.
 #[cfg(target_os = "windows")]
 fn windows_roots() -> Result<Vec<Vec<u8>>, RootStoreError> {
+    let all = windows_store(windows_sys::core::w!("ROOT")).ok_or(RootStoreError::Unavailable(
+        "CertOpenSystemStoreW(ROOT) failed",
+    ))?;
+    // Whether the store is broken goes by all that is in it.
+    if all.len() < PLAUSIBLE_MINIMUM {
+        return Err(RootStoreError::ImplausiblyFew(all.len()));
+    }
+    let not = windows_store(windows_sys::core::w!("Disallowed")).unwrap_or_default();
+    let all = all.into_iter().filter(|(_, serves)| *serves);
+    let all = all.map(|(der, _)| der);
+    Ok(all
+        .filter(|der| !not.iter().any(|(n, _)| n == der))
+        .collect())
+}
+
+/// The certificates in a store of the current user, which has those of the computer in it, and
+/// whether Windows takes each for the server of a site.
+#[cfg(target_os = "windows")]
+fn windows_store(name: windows_sys::core::PCWSTR) -> Option<Vec<(Vec<u8>, bool)>> {
     use windows_sys::Win32::Security::Cryptography::{
         CERT_CONTEXT, CertCloseStore, CertEnumCertificatesInStore, CertOpenSystemStoreW,
     };
 
-    // UTF-16, NUL-terminated: "ROOT".
-    let name: [u16; 5] = [
-        u16::from(b'R'),
-        u16::from(b'O'),
-        u16::from(b'O'),
-        u16::from(b'T'),
-        0,
-    ];
-
     // SAFETY: the first argument is the legacy provider handle, documented as
-    // unused and required to be zero. `name` is a NUL-terminated UTF-16 buffer
-    // that outlives the call. The returned store handle is owned by us and is
+    // unused and required to be zero. `name` is a NUL-terminated UTF-16 literal
+    // of the callers above. The returned store handle is owned by us and is
     // closed on every path below.
-    let store = unsafe { CertOpenSystemStoreW(0, name.as_ptr()) };
+    let store = unsafe { CertOpenSystemStoreW(0, name) };
     if store.is_null() {
-        return Err(RootStoreError::Unavailable(
-            "CertOpenSystemStoreW(ROOT) failed",
-        ));
+        return None;
     }
 
-    let mut anchors: Vec<Vec<u8>> = Vec::new();
+    let mut anchors: Vec<(Vec<u8>, bool)> = Vec::new();
     let mut context: *const CERT_CONTEXT = std::ptr::null();
 
     loop {
@@ -127,7 +242,9 @@ fn windows_roots() -> Result<Vec<Vec<u8>>, RootStoreError> {
         // valid until the next enumeration call, and this copies them out
         // immediately rather than retaining the pointer.
         let der = unsafe { std::slice::from_raw_parts(blob, len) }.to_vec();
-        anchors.push(der);
+        // SAFETY: `context` is live until the next enumeration call.
+        let serves = unsafe { usage::serves(context) };
+        anchors.push((der, serves));
     }
 
     // SAFETY: `store` is the handle opened above, not yet closed, and the
@@ -137,10 +254,7 @@ fn windows_roots() -> Result<Vec<Vec<u8>>, RootStoreError> {
         CertCloseStore(store, 0);
     }
 
-    if anchors.len() < PLAUSIBLE_MINIMUM {
-        return Err(RootStoreError::ImplausiblyFew(anchors.len()));
-    }
-    Ok(anchors)
+    Some(anchors)
 }
 
 /// The distribution's CA bundle.
@@ -250,11 +364,9 @@ mod tests {
     fn roots_the_platform_store_is_readable_here() {
         match platform_roots() {
             Ok(anchors) => {
-                assert!(
-                    anchors.len() >= PLAUSIBLE_MINIMUM,
-                    "the store returned {} anchors",
-                    anchors.len()
-                );
+                // On Windows some of what makes it plausible is not for servers.
+                assert!(!anchors.is_empty(), "no anchor for servers");
+                println!("{} anchors", anchors.len());
                 // Every anchor must at least look like DER: a SEQUENCE tag.
                 for der in &anchors {
                     assert_eq!(der.first(), Some(&0x30), "an anchor is not a DER SEQUENCE");

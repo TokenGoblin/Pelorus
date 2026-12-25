@@ -4,8 +4,9 @@
 //! what comes out of that goes to the process and nowhere else. The window makes sense of
 //! an answer only once TLS, HTTP and the codings have been taken off it there.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use px_broker::net::{NetLine, NetProcess, Teller, program};
@@ -25,7 +26,42 @@ const LOOK_UP: Duration = Duration::from_millis(100);
 const PATIENCE: Duration = Duration::from_secs(30);
 
 /// See the module documentation.
-pub struct Reader(NetProcess);
+pub struct Reader {
+    process: NetProcess,
+    said: Arc<Said>,
+}
+
+/// Whom this computer trusts, for tests that have another.
+pub struct Computer {
+    /// All of those.
+    pub trusted: fn() -> apart::Trusted,
+    /// To ask it about the certificates of a server, after which it may trust more.
+    pub ask: fn(&[Vec<u8>]),
+}
+
+impl Default for Computer {
+    fn default() -> Computer {
+        Computer {
+            trusted: apart::trusted,
+            ask: apart::ask,
+        }
+    }
+}
+
+/// What was said of whom this computer trusts.
+#[derive(Default)]
+struct Said {
+    computer: Computer,
+    /// What was last said, as a number.
+    last: Mutex<u64>,
+    /// When that was something else than before.
+    changed: Mutex<Option<Instant>>,
+    /// The certificates that the computer was asked about, newest last.
+    asked: Mutex<Vec<Vec<u8>>>,
+}
+
+/// So many of them are remembered.
+const ASKED: usize = 64;
 
 impl Reader {
     /// The program that was shipped with this one.
@@ -37,25 +73,50 @@ impl Reader {
     /// `program`, for tests that know where it is.
     #[must_use]
     pub fn of(program: PathBuf) -> Reader {
-        Reader(NetProcess::new(program, Box::new(roots)))
+        Reader::on(program, Computer::default())
+    }
+
+    /// `program`, on `computer`.
+    #[must_use]
+    pub fn on(program: PathBuf, computer: Computer) -> Reader {
+        let said = Arc::new(Said {
+            computer,
+            ..Said::default()
+        });
+        let here = Arc::clone(&said);
+        let begin = move || {
+            let trusted = (here.computer.trusted)();
+            *held(&here.last) = number(&trusted.ders);
+            roots(trusted)
+        };
+        let process = NetProcess::new(program, Box::new(begin));
+        Reader { process, said }
     }
 
     /// Have the process run before anything needs it.
     pub fn start(&self) {
         // What goes wrong is said by the first who needs it.
-        let _ = self.0.start();
+        let _ = self.process.start();
     }
 
     /// The number of the process, for tests.
     #[must_use]
     pub fn process_id(&self) -> Option<u32> {
-        self.0.process_id()
+        self.process.process_id()
     }
 }
 
 impl From<NetProcess> for Reader {
-    fn from(p: NetProcess) -> Reader {
-        Reader(p)
+    fn from(process: NetProcess) -> Reader {
+        let computer = Computer {
+            trusted: apart::nobody,
+            ask: |_| (),
+        };
+        let said = Arc::new(Said {
+            computer,
+            ..Said::default()
+        });
+        Reader { process, said }
     }
 }
 
@@ -65,9 +126,22 @@ impl Default for Reader {
     }
 }
 
+fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The same for the same certificates in any order.
+fn number(ders: &[Vec<u8>]) -> u64 {
+    let each = ders.iter().map(|der| {
+        let mut one = DefaultHasher::new();
+        der.hash(&mut one);
+        one.finish()
+    });
+    each.fold(0, u64::wrapping_add)
+}
+
 /// What this computer trusts, in messages.
-fn roots() -> Vec<ToNet> {
-    let trusted = apart::trusted();
+fn roots(trusted: apart::Trusted) -> Vec<ToNet> {
     let ders = trusted.ders.into_iter();
     // One that is longer than any certificate is none.
     let mut ders: Vec<_> = ders.filter_map(|d| Raw::new(d).ok()).collect();
@@ -92,7 +166,7 @@ impl Wire for Reader {
             Ok(name) => name,
             Err(_) => return Err(FetchError::Tls("the name is too long".to_string())),
         };
-        let line = self.0.line().map_err(|e| lost(&e))?;
+        let line = self.process.line().map_err(|e| lost(&e))?;
         Ok(Box::new(Apart {
             line,
             name,
@@ -103,6 +177,32 @@ impl Wire for Reader {
 
     fn takes_many(&self) -> bool {
         true
+    }
+
+    /// Windows has a part of what it trusts at hand and gets the rest once it is asked about
+    /// it (ADR 030). On Linux the list may have been renewed since it was read. What is
+    /// trusted is still what the computer says and nothing of what the server showed.
+    fn ask(&self, chain: &[Vec<u8>]) -> bool {
+        let Some(top) = chain.last() else {
+            return false;
+        };
+        // One after the other, so that those who wait for the same find it answered.
+        let mut asked = held(&self.said.asked);
+        let before = *held(&self.said.last);
+        if !asked.contains(top) {
+            (self.said.computer.ask)(chain);
+            if asked.len() >= ASKED {
+                asked.remove(0);
+            }
+            asked.push(top.clone());
+        }
+        let mut changed = held(&self.said.changed);
+        if number(&(self.said.computer.trusted)().ders) == before {
+            // This one may have been refused before another brought what it wants.
+            return changed.is_some_and(|c| c.elapsed() < PATIENCE);
+        }
+        *changed = Some(Instant::now());
+        self.process.begin_again().is_ok()
     }
 }
 
@@ -365,7 +465,7 @@ mod tests {
     #[test]
     fn what_is_trusted_goes_over_whole() {
         let want = apart::trusted().ders.len();
-        let all = roots();
+        let all = roots(apart::trusted());
         let mut got = 0;
         for (i, m) in all.iter().enumerate() {
             let ToNet::Roots { ders, last, .. } = m else {

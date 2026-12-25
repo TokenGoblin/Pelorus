@@ -77,6 +77,16 @@ impl NetProcess {
         self.live()?.line()
     }
 
+    /// Tell it once more what it is told first, for something of that has changed. One that
+    /// does not run hears it when it does.
+    pub fn begin_again(&self) -> Result<(), Lost> {
+        let live = lock(&self.live).as_ref().map(Arc::clone);
+        let Some(live) = live.filter(|l| !l.is_over()) else {
+            return Ok(());
+        };
+        (self.begin)().iter().try_for_each(|m| live.tell(m))
+    }
+
     /// The operating system's number for it, for tests that ask the kernel about it.
     #[must_use]
     pub fn process_id(&self) -> Option<u32> {

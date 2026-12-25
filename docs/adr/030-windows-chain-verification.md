@@ -1,7 +1,7 @@
 # 030 — Trust anchors on Windows: ask the platform, do not enumerate it
 
-*Status: **proposed**, awaiting a decision. Blocks nothing today and breaks real
-sites today.*
+*Status: **accepted**, 2026-12-25, in the shape of "What was built" below, which is
+none of A, B and C.*
 
 *Amends ADR 012's implementation, not its decision.*
 
@@ -121,6 +121,57 @@ Whichever is chosen, two things are not negotiable:
    length why those are never merged and this finding does not touch that
    reasoning.
 
+## What was built
+
+**D. Ask Windows to build the chain, throw away what it says, and read the store again.**
+
+A was going to replace the verifier. What is wrong is not the verifier but the list it goes
+by, so the list is what is repaired:
+
+1. rustls verifies with the roots that the store has, as before. Its verifier is wrapped
+   (`px_net::tls::Shows`), and the wrapper changes one answer: "unknown issuer" carries the
+   certificates that the server showed. It cannot say yes to anything.
+2. The process that reads TLS (ADR 064) passes those on (`net::Why::Unknown`). The window
+   gives them to `px_sandbox::roots::ask`, which has `CertGetCertificateChain` build a chain.
+   When that needs a root of Microsoft's list that is not on this computer, Windows gets it,
+   checks it against the list that Microsoft signed and puts it into the store. The answer of
+   the call is not looked at.
+3. The store is read again. If it is not what was last said to the other process, it is said
+   whole once more, and the connection is made once more, verified by rustls from the start.
+
+So nothing that a server showed is ever trusted because it showed it, there is no second
+verifier to get wrong, and a mistake in the new code can only refuse a site. The platform still
+decides, as ADR 012 wants: a root that an administrator took out is not brought back unless
+Windows itself would do so.
+
+**What Windows is allowed to do for it.** `CERT_CHAIN_DISABLE_AIA`: the addresses that a
+certificate names are not fetched, since that would tell its issuer which site is visited.
+Nothing is asked about revocation, for the same reason. What is left is the root itself, from
+Microsoft, once per root and computer. Microsoft learns that some program needed that root, as
+from every program on Windows, and not for which site. Whoever has switched the update of
+roots off by policy has switched it off here.
+
+**What else is read of the store.** Windows has roots in it that it does not trust for sites:
+for programs, for the time, or not for certificates made after a day. That is said beside
+the certificate and not in it, and `platform_roots` did not look. It does now
+(`roots/usage.rs`), and at the store `Disallowed` too. A root that is not to vouch for *new*
+certificates is kept until 398 days after that day, when none of the older ones can be good
+any more; until then this browser is laxer than Windows, which looks at the day of each.
+
+**On Linux** the same way is used for something smaller: when the bundle of the distribution
+was renewed while the browser runs, it is read again.
+
+**What it costs.** The window process gives bytes that a server chose to `crypt32`, which
+parses them: ten certificates of 16 KiB at most, each chain once. Every program on Windows that
+uses the system's TLS does. The process that reads TLS is shut in and could not have Windows
+write to the store.
+
+**Verified** by `sandbox_reader_a_computer_that_trusts_more_than_it_showed_is_asked` (the way
+there and back, that a computer that knows no better changes nothing and is asked once), by
+the tests in `tls.rs` that a wrong name and an unknown authority are refused, and on Windows by
+the workflow `window`, which takes a root out of the store of the machine and sees it come
+back.
+
 ## Not decided here
 
 Whether Linux should move to the same shape. `/etc/ssl/certs` is a directory read
@@ -134,5 +185,4 @@ is one machine, and "Windows populates roots lazily" is documented behaviour but
 the count going 46 → 47 with exactly the needed root is the only direct evidence
 here.
 
-Wrong in the expensive direction if A ships and a negative test is not written,
-because then the defect this ADR fixes is replaced by one nobody can see.
+Wrong if there is a way for `Shows` to answer `Ok` where the verifier in it does not.
