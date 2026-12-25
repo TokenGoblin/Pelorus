@@ -631,6 +631,7 @@ impl Engine {
         px_layout::text::measure_letters();
         let mut style = StyleEngine::new_on(on, media(width), media(height), doc.quirks);
         style.motion = motion;
+        style.set_base(&res.sheet_base());
         add_ua_sheets(&mut style, doc.scripting);
         if zoom != 100 {
             // A drawing is made larger as a whole.
@@ -661,6 +662,7 @@ impl Engine {
         core::mem::discriminant(&doc.quirks).hash(&mut h);
         number_of_sheets(res, &doc.arena.borrow(), &mut h);
         doc.sheets.version.hash(&mut h);
+        res.sheet_base().hash(&mut h);
         h.finish()
     }
 
@@ -1029,6 +1031,7 @@ fn layout_inner(
             set: mut images,
             mut sizes,
             ratio_only,
+            shapeless,
             wants,
             lazy,
         } = {
@@ -1071,7 +1074,7 @@ fn layout_inner(
                 (px(width as i32), Some(px(height as i32))),
                 (&sizes, &ratio_only),
                 controls.clone(),
-                images.frames.clone(),
+                images.frames.union(&shapeless).copied().collect(),
                 keep,
             )
         };
@@ -1178,6 +1181,8 @@ struct Pictures {
     sizes: BTreeMap<px_dom::NodeId, (u32, u32)>,
     /// Those that have a shape and no size.
     ratio_only: BTreeSet<px_dom::NodeId>,
+    /// Those that have no shape.
+    shapeless: BTreeSet<px_dom::NodeId>,
     /// What there is none of, by key.
     wants: Vec<String>,
     /// What there is none of yet, and need not be before it is nearly in sight.
@@ -1197,7 +1202,7 @@ fn image_tables(
         ..px_paint::ImageSet::default()
     };
     let mut sizes = BTreeMap::new();
-    let mut ratio_only = BTreeSet::new();
+    let (mut ratio_only, mut shapeless) = (BTreeSet::new(), BTreeSet::new());
     // Inline `<svg>` elements are pictures drawn from the document itself.
     let inline = px_css::view::with_dom(arena, root, |dom| {
         px_paint::svg::inline_images(
@@ -1216,6 +1221,9 @@ fn image_tables(
         sizes.insert(item.node, item.image.natural);
         if item.ratio_only {
             ratio_only.insert(item.node);
+        }
+        if item.shapeless {
+            shapeless.insert(item.node);
         }
         set.vectors.insert(item.node, item.vector);
         set.elements.insert(item.node, item.image);
@@ -1256,6 +1264,9 @@ fn image_tables(
                 if doc.is_ratio_only() {
                     ratio_only.insert(id);
                 }
+                if doc.is_shapeless() {
+                    shapeless.insert(id);
+                }
                 set.vectors.insert(
                     id,
                     px_paint::Vector {
@@ -1288,6 +1299,7 @@ fn image_tables(
         set,
         sizes,
         ratio_only,
+        shapeless,
         wants,
         lazy,
     }
@@ -1306,6 +1318,22 @@ fn is_told_in_words(img: &px_dom::Node, keys: &[String], res: &Resources) -> boo
 pub fn image_plan(source: &str, res: &Resources) -> Vec<String> {
     let doc = Document::read(source, false);
     doc.map_or_else(Vec::new, |d| plan_of(&d, res).0)
+}
+
+/// The pictures that the markup of a document says are in it, whatever its stylesheets and scripts
+/// make of them, but for those that can wait.
+pub(crate) fn pictures_of(doc: &Document, res: &Resources) -> Vec<String> {
+    let arena = doc.arena.borrow();
+    let mut wanted = crate::images::Wanted::default();
+    for id in arena.descendants(arena.document()) {
+        if arena.get(id).is_some_and(shows_picture)
+            && !crate::images::is_lazy(&arena, id)
+            && let Some(key) = (res.pictures_of(&arena, id, crate::images::PLAN).into_iter()).next()
+        {
+            wanted.add(key);
+        }
+    }
+    wanted.keys
 }
 
 /// What a document needs once its stylesheets are here, before it is laid out: its
@@ -2604,6 +2632,18 @@ impl Laid {
             })
             .max_by_key(|(area, id)| (*area, std::cmp::Reverse(*id)))
             .map_or(SpaceId::DOCUMENT, |(_, id)| id)
+    }
+
+    /// The scrollbar that a point of the page area is before or after the thumb of.
+    #[must_use]
+    pub fn beside_bar(
+        &self,
+        point: (i32, i32),
+        at: &Positions,
+        view: (i32, i32),
+    ) -> Option<(Bar, bool)> {
+        self.scene()
+            .beside_bar(point, at, view_size(view.0, view.1))
     }
 
     /// The scrollbar under a point of the page area.

@@ -17,6 +17,9 @@ Full specification: `docs/build-spec.md`. Root working agreement:
 - Every entry point takes the most bytes it may produce and checks it before each
   append, so a decompression bomb stops at the caller's number. No allocation is
   sized by a length field in the input.
+- Everything can stop at any byte and go on from there (`stream`, `bits::Machine`): what the
+  input ends in the middle of is undone up to the last thing that was read whole. There is one
+  decoder for each format, whether its input is here or comes.
 - A checksum the format carries is checked. A stream that is cut short is an
   error, never a shorter result.
 - Hostile-input tests, the reference encoder's vectors, and the `decompress` fuzz

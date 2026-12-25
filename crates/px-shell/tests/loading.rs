@@ -71,6 +71,7 @@ fn settle(s: &mut Shell, w: &mut Mock) {
 #[derive(Default)]
 struct Gate {
     held: Mutex<Vec<&'static str>>,
+    asked: Mutex<Vec<String>>,
     change: Condvar,
 }
 
@@ -103,13 +104,49 @@ fn page(path: &str) -> (&'static str, &'static [u8]) {
               <div style='height:3000px'></div>",
         ),
         "/c" => ("text/html", b"<title>C</title><p>c"),
-        "/dot.png" => (
+        "/later.js" => ("text/javascript", b"document.title += ' later'"),
+        "/dot.png" | "/far.png" => (
             "image/svg+xml",
             b"<svg xmlns='http://www.w3.org/2000/svg' \
               width='40' height='40'><rect width='40' height='40' fill='red'/></svg>",
         ),
         _ => ("text/html", b"<title>nothing here</title>"),
     }
+}
+
+/// A page that comes in three parts, each of which waits for the gate of its number.
+fn parts() -> [String; 3] {
+    let far = "far ".repeat(400);
+    [
+        format!(
+            "<!doctype html><title>First</title><script>let n = 0; \
+             addEventListener('DOMContentLoaded', () => document.title += ' whole ' + ++n); \
+             </script><script defer src=/later.js></script><!-- {far} --><body>\
+             <p id=p>One</p><img src=/far.png><script>document.title += ' ran'</script><p>caf\u{e9}"
+        ),
+        "s are open</p><script>document.title = p.nextElementSibling.tagName + ' ' + \
+         document.readyState + ' ' + document.body.lastElementChild.previousElementSibling \
+         .textContent; onload = () => document.title += ' loaded'</script><p"
+            .to_owned(),
+        " title=last>End</p>".to_owned(),
+    ]
+}
+
+/// Answer with [`parts`], or with the first two and an end that nobody announced.
+fn in_parts(s: &mut impl Write, gate: &Gate, whole: bool) {
+    let head = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\
+                Transfer-Encoding: chunked\r\n\r\n";
+    let _ = s.write_all(head.as_bytes());
+    let gates = ["/part1", "/part2", "/part3"];
+    for (part, name) in parts().iter().zip(gates) {
+        gate.wait(name);
+        // The last sign of the first part comes with the next.
+        let _ = s.write_all(format!("{:x}\r\n{part}\r\n", part.len()).as_bytes());
+        if !whole && name == "/part2" {
+            return;
+        }
+    }
+    let _ = s.write_all(b"0\r\n\r\n");
 }
 
 fn site(gate: &Arc<Gate>) -> (Shell, Mock) {
@@ -125,7 +162,15 @@ fn site(gate: &Arc<Gate>) -> (Shell, Mock) {
                 while let Ok(n @ 1..) = s.read(&mut buf) {
                     let req = String::from_utf8_lossy(&buf[..n]).into_owned();
                     let path = req.split(' ').nth(1).unwrap_or("/").to_string();
+                    gate.asked.lock().unwrap().push(path.clone());
                     gate.wait(&path);
+                    if let "/parts" | "/cut" = path.as_str() {
+                        in_parts(&mut s, &gate, path == "/parts");
+                        if path == "/cut" {
+                            return;
+                        }
+                        continue;
+                    }
                     let (kind, body) = page(&path);
                     let head = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\n\
@@ -160,7 +205,11 @@ fn go(s: &mut Shell, url: &str) {
 fn until(s: &mut Shell, w: &mut Mock, done: impl Fn(&Shell) -> bool) {
     let limit = Instant::now() + Duration::from_secs(20);
     while !done(s) {
-        assert!(Instant::now() < limit, "it never happened");
+        assert!(
+            Instant::now() < limit,
+            "it never happened: {:?}",
+            s.tab_titles()
+        );
         s.poll(w);
         s.frame();
         std::thread::sleep(Duration::from_millis(5));
@@ -238,6 +287,49 @@ fn a_page_is_shown_before_its_pictures() {
     settle(&mut s, &mut w);
     assert_eq!((title(&s).as_str(), pictures(&s)), ("A", 1));
     assert_eq!(s.history_len(), 1);
+}
+
+#[test]
+fn a_page_is_shown_while_it_comes() {
+    let gate = Arc::<Gate>::default();
+    let (mut s, mut w) = site(&gate);
+    settle(&mut s, &mut w);
+    for g in ["/part2", "/part3"] {
+        gate.hold(g);
+    }
+    go(&mut s, "http://site.test/parts");
+    // What is there of it runs, and what that needs is fetched.
+    until(&mut s, &mut w, |s| {
+        let asked = gate.asked.lock().unwrap();
+        title(s) == "First ran" && asked.iter().any(|a| a == "/far.png")
+    });
+    assert!(s.is_loading());
+    assert_eq!(s.address_text(), "site.test/parts");
+    gate.release("/part2");
+    let so_far = "IMG loading caf\u{e9}s are open";
+    until(&mut s, &mut w, |s| title(s) == so_far);
+    gate.release("/part3");
+    settle(&mut s, &mut w);
+    assert_eq!(title(&s), format!("{so_far} later whole 1 loaded"));
+    assert_eq!(s.history_len(), 2);
+
+    // What there is of one whose connection breaks is what there is.
+    go(&mut s, "http://site.test/cut");
+    settle(&mut s, &mut w);
+    assert_eq!(title(&s), format!("{so_far} later whole 1 loaded"));
+    assert!(!s.is_loading());
+
+    // The reader can make do with it too.
+    gate.hold("/part2");
+    go(&mut s, "http://site.test/parts");
+    until(&mut s, &mut w, |s| title(s) == "First ran");
+    s.apply(AppRequest::Stop);
+    settle(&mut s, &mut w);
+    assert_eq!(s.address_text(), "site.test/parts");
+    assert!(title(&s).starts_with("First ran"), "{}", title(&s));
+    gate.release("/part2");
+    settle(&mut s, &mut w);
+    assert!(title(&s).starts_with("First ran"), "{}", title(&s));
 }
 
 #[test]

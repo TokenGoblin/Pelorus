@@ -885,3 +885,50 @@ fn a_filter_changes_what_is_drawn() {
     // A filter without steps shows nothing.
     assert_eq!(px(&draw(">", square), 15, 15), [0; 4]);
 }
+
+/// A picture in another, a symbol and a marker are cut off at their edges.
+#[test]
+fn what_reaches_out_of_a_box_is_cut_off() {
+    let big = "<rect x='-50' y='-50' width='200' height='200' fill='#f00'/>";
+    let seen = |inside: &str| {
+        let i = render(&format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' \
+             width='40' height='40'>{inside}</svg>"
+        ));
+        let red = |p: &&[u8]| p[3] == 255 && p[0] == 255;
+        let (mut n, mut first) = (0, None);
+        for (at, _) in i.rgba.chunks(4).enumerate().filter(|(_, p)| red(p)) {
+            n += 1;
+            first = first.or(Some((at % 40, at / 40)));
+        }
+        (n, first.unwrap_or_default())
+    };
+    let at = "x='10' y='5' width='20' height='10'";
+    assert_eq!(seen(&format!("<svg {at}>{big}</svg>")), (200, (10, 5)));
+    assert_eq!(
+        seen(&format!("<svg {at} overflow='visible'>{big}</svg>")).0,
+        1600
+    );
+    let open = "style='overflow: visible'";
+    assert_eq!(seen(&format!("<svg {at} {open}>{big}</svg>")).0, 1600);
+    // One in the other, and what comes after is not cut.
+    let two = format!("<svg {at}><svg x='15' width='20' height='4'>{big}</svg></svg>");
+    assert_eq!(seen(&two), (20, (25, 5)));
+    let after = format!("<svg {at}/><rect width='40' height='1' fill='#f00'/>");
+    assert_eq!(seen(&after).0, 40);
+    let of = |more: &str| {
+        format!("<symbol id='a' viewBox='0 0 4 4' {more}>{big}</symbol><use xlink:href='#a' {at}/>")
+    };
+    assert_eq!(seen(&of("")), (200, (10, 5)));
+    assert_eq!(seen(&of("overflow='visible'")).0, 1600);
+    let line = "<path d='M20 20h1' stroke-width='2' stroke='none' marker-start='url(#m)'/>";
+    let marker = format!("<marker id='m' markerWidth='3' markerHeight='3'>{big}</marker>{line}");
+    assert_eq!(seen(&marker), (36, (20, 20)));
+    // A tile begins again with a box of its own.
+    let tile = format!(
+        "<pattern id='p' width='8' height='8' patternUnits='userSpaceOnUse'>\
+         <rect width='8' height='8' fill='#f00'/></pattern>\
+         <svg {at}><rect width='99' height='99' fill='url(#p)'/></svg>"
+    );
+    assert_eq!(seen(&tile), (200, (10, 5)));
+}

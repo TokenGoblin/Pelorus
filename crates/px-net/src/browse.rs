@@ -25,6 +25,7 @@
 //! content/network process split is Phase 19.
 
 use std::borrow::Cow;
+use std::io::Write;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use px_websec::coop;
@@ -41,15 +42,15 @@ use crate::fetch::FetchError;
 use px_block::known::Known;
 
 use crate::hsts::PreloadList;
-use crate::live::Live;
+use crate::live::{self, Live};
 use crate::partition::{Origin, PartitionKey};
 use crate::psl::PublicSuffixList;
 use crate::safer;
 use crate::save::Taker;
 pub use crate::secure::RedirectMode;
 use crate::secure::{
-    Destination, DocumentFacts, FetchContext, FetchOutcome, Keep, Led, SecureFetcher, State,
-    ViolationKind,
+    Destination, DocumentFacts, FetchContext, FetchOutcome, Keep, Led, ResponseView, SecureFetcher,
+    State, ViolationKind,
 };
 use crate::sock::Mouth;
 use crate::talk::{Here, Wire};
@@ -196,7 +197,7 @@ impl LoadError {
                     "The site could not be reached. It may be offline, or the address may have a typing slip."
                         .to_string()
                 }
-                FetchError::Tls(_) => {
+                FetchError::Tls(_) | FetchError::Unknown(_) => {
                     "A private, verified connection to the site could not be set up, so the page was not opened."
                         .to_string()
                 }
@@ -433,6 +434,35 @@ impl Frame {
     }
 }
 
+/// Somebody who shows a page while it comes.
+pub trait Coming: Send + Sync {
+    /// It begins, and this is what is known of it but for its body, which goes where this says as
+    /// it comes. `None` to have it once it is whole and not before. Whoever navigated is told as
+    /// ever once all of it is here.
+    fn begins(&self, page: Document) -> Option<Box<dyn Write + Send>>;
+}
+
+impl std::fmt::Debug for dyn Coming {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Coming")
+    }
+}
+
+/// [`Coming`], as the request of a page has it.
+struct Begins {
+    by: Arc<dyn Coming>,
+    /// What it is in, if it is for a frame.
+    within: Vec<Arc<Source>>,
+}
+
+impl live::Page for Begins {
+    fn begins(&self, view: ResponseView, facts: DocumentFacts) -> Option<Box<dyn Write + Send>> {
+        let body = Vec::new();
+        self.by
+            .begins(document(view, body, Some(facts), self.within.clone()))
+    }
+}
+
 /// A page being asked for.
 #[derive(Debug, Clone, Default)]
 pub struct Ask {
@@ -457,6 +487,8 @@ pub struct Ask {
     /// Who may take the answer to save it. One that is taken comes back with no body and
     /// [`Document::taken`].
     pub taker: Option<Arc<dyn Taker>>,
+    /// Who shows it while it comes.
+    pub coming: Option<Arc<dyn Coming>>,
     /// The reader wants it as it is now: the server is asked, however good what is here
     /// already may be.
     pub anew: bool,
@@ -792,6 +824,46 @@ fn failure(out: FetchOutcome) -> LoadError {
     }
 }
 
+/// A page from what answered.
+fn document(
+    resp: ResponseView,
+    body: Vec<u8>,
+    facts: Option<DocumentFacts>,
+    within: Vec<Arc<Source>>,
+) -> Document {
+    let url = resp.url.serialize(true);
+    let said = |name: &str| {
+        let mut all = resp.headers.iter();
+        let found = all.find(|h| h.name.eq_ignore_ascii_case(name));
+        found.map(|h| String::from_utf8_lossy(&h.value).into_owned())
+    };
+    let no_store = resp.headers.iter().any(|h| {
+        h.name.eq_ignore_ascii_case("cache-control")
+            && String::from_utf8_lossy(&h.value)
+                .to_ascii_lowercase()
+                .split(',')
+                .any(|d| d.trim() == "no-store")
+    });
+    Document {
+        status: resp.status,
+        content_type: said_type(&resp.headers),
+        body,
+        no_store,
+        posted: resp.method == "POST",
+        taken: false,
+        asks: None,
+        fragment: resp.url.fragment().map(str::to_owned),
+        leads_on: said("refresh"),
+        source: Arc::new(Source {
+            url: url.clone(),
+            facts,
+            within,
+            said: Mutex::default(),
+        }),
+        url,
+    }
+}
+
 impl Loader<'_> {
     /// Stop this load, and whatever it is waiting for, when `cancel` says so.
     pub fn stop_with(&mut self, cancel: Cancel) {
@@ -841,15 +913,17 @@ impl Loader<'_> {
             return self.go_to(ask);
         };
         let begun = ask.taker.clone().map(|t| Arc::new(safer::Seen::new(t)));
+        let shows = ask.coming.clone().map(|c| Arc::new(safer::Seen::new(c)));
         let first = Ask {
             url,
             taker: begun.clone().map(|b| b as Arc<dyn Taker>),
+            coming: shows.clone().map(|b| b as Arc<dyn Coming>),
             ..ask.clone()
         };
         self.fetcher.hurry = Some(safer::PATIENCE);
         let came = self.go_to(&first);
         self.fetcher.hurry = None;
-        if begun.is_some_and(|b| b.has_begun()) {
+        if begun.is_some_and(|b| b.has_begun()) || shows.is_some_and(|b| b.has_begun()) {
             return came;
         }
         match &came {
@@ -914,6 +988,11 @@ impl Loader<'_> {
             ));
         }
         ctx.taker.clone_from(&ask.taker);
+        let within = ask.frame.as_ref().map(Frame::within).unwrap_or_default();
+        ctx.page = ask.coming.clone().map(|by| {
+            let within = within.clone();
+            Arc::new(Begins { by, within }) as Arc<dyn live::Page>
+        });
         if ask.anew {
             ctx.cache = CacheMode::NoCache;
         }
@@ -921,38 +1000,13 @@ impl Loader<'_> {
         let Some(resp) = out.response.take() else {
             return Err(failure(out));
         };
-        let final_url = resp.url.serialize(true);
-        let fragment = resp.url.fragment().map(str::to_owned);
-        let content_type = said_type(&resp.headers);
-        let mut headers = resp.headers.iter();
-        let refresh = headers.find(|h| h.name.eq_ignore_ascii_case("refresh"));
-        let leads_on = refresh.map(|h| String::from_utf8_lossy(&h.value).into_owned());
-        let source = Arc::new(Source {
-            url: final_url.clone(),
-            facts: out.document.take(),
-            within: ask.frame.as_ref().map(Frame::within).unwrap_or_default(),
-            said: Mutex::default(),
-        });
-        self.document = Some(Arc::clone(&source));
-        let no_store = resp.headers.iter().any(|h| {
-            h.name.eq_ignore_ascii_case("cache-control")
-                && String::from_utf8_lossy(&h.value)
-                    .to_ascii_lowercase()
-                    .split(',')
-                    .any(|d| d.trim() == "no-store")
-        });
+        let body = resp.embedder_body().to_vec();
+        let page = document(resp, body, out.document.take(), within);
+        self.document = Some(Arc::clone(&page.source));
         Ok(Document {
-            url: final_url,
-            status: resp.status,
-            content_type,
-            body: resp.embedder_body().to_vec(),
-            no_store,
-            posted: resp.method == "POST",
             taken: out.taken,
             asks: out.asks,
-            fragment,
-            leads_on,
-            source,
+            ..page
         })
     }
 

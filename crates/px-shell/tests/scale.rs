@@ -50,9 +50,13 @@ struct Window {
 
 const PAGE: &str = "<!doctype html><title></title><style>body { margin: 0; height: 3000px }\
      #a { position: absolute; left: 100px; top: 40px; width: 20px; height: 10px;\
-          background: #f00 }</style><div id=a></div><script>\
+          background: #f00 }</style><div id=a></div><p id=c style='\
+     display: grid; grid-template-columns: 10px 1fr; width: 30px; height: 10px; margin: 0;\
+     position: absolute; left: 4px; transform: translate(50%, 6px)'></p><script>\
      let say = (...all) => document.title = all.join(' ');\
      say(innerWidth, innerHeight, devicePixelRatio, screen.width, a.getBoundingClientRect().x);\
+     const g = getComputedStyle(c);\
+     say(document.title, g.transform, g.gridTemplateColumns, g.transformOrigin, c.offsetLeft, g.left);\
      onclick = e => say(e.target.id, e.clientX, e.clientY);\
      onscroll = () => say(scrollY);\
      </script><select id=b style='position: absolute; left: 200px; top: 40px; height: 20px'\
@@ -112,6 +116,8 @@ fn a_page_is_drawn_in_the_pixels_of_the_screen_and_told_nothing_of_it() {
     let said = open(96).title();
     let width = open(96).s.view().w;
     assert!(said.starts_with(&format!("{width} ")), "{said}");
+    let moved = "matrix(1, 0, 0, 1, 15, 6) 10px 20px 15px 5px 4 4px";
+    assert!(said.ends_with(moved), "{said}");
     for dpi in [120, 144, 168, 192, 288] {
         let mut w = open(dpi);
         let k = w.w.scale();

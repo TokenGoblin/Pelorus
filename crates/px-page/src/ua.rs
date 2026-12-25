@@ -100,7 +100,7 @@ details[open] > summary:first-of-type { list-style-type: disclosure-open }
 
 dialog:not([open]) { display: none }
 dialog { position: absolute; left: 0; right: 0; width: fit-content; height: fit-content;
-  margin: auto; border: 1px solid #c9c9d2; border-radius: 14px; corner-shape: superellipse(2.125);
+  margin: auto; border: 1px solid #c9c9d2; border-radius: 13.98px; corner-shape: superellipse(2.125);
   padding: 1em; background: #fff; color: #1b1b1f }
 dialog:modal { position: fixed; overflow: auto; top: 0; bottom: 0;
   max-width: calc(100% - 38px); max-height: calc(100% - 38px) }
@@ -108,7 +108,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.3) }
 [popover]:not(:popover-open):not(dialog[open]) { display: none }
 dialog:popover-open { display: block }
 [popover] { position: fixed; inset: 0; width: fit-content; height: fit-content; margin: auto;
-  border: 1px solid #c9c9d2; border-radius: 10px; corner-shape: superellipse(2.125); padding: 0.25em;
+  border: 1px solid #c9c9d2; border-radius: 9.98px; corner-shape: superellipse(2.125); padding: 0.25em;
   overflow: auto; background: #fff; color: #1b1b1f }
 :not(:root):fullscreen { position: fixed !important; inset: 0 !important; margin: 0 !important;
   box-sizing: border-box !important; width: 100% !important; height: 100% !important;

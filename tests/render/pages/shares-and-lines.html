@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 12px; background: #fff; font: 16px/20px "Noto Sans"; color: #222 }
+  .c { float: left; width: 220px; height: 130px; margin: 6px }
+  table { border-collapse: collapse }
+  td { padding: 4px 8px }
+</style>
+<!-- Padding that is a part of the box around: of a field and of what is behind a box. -->
+<div class="c"><input value="words" style="box-sizing: border-box; width: 200px; padding: 5% 10%"><p style="margin: 8px 0; padding: 5% 15%; background: #cde content-box; outline: 1px solid #89a">inside</p></div>
+<!-- Lines that two cells share. -->
+<div class="c"><table><tr><td style="border: 2px dashed #a00">dash<td style="border: 2px dotted #00a">dot<tr><td style="border: 6px double #060">two<td style="border: 6px inset #888">ridge</table></div>
+<div class="c" style="columns: 2; column-gap: 20px; column-rule: 2px dashed #888">one two three four five six seven eight nine ten eleven twelve</div>
+<!-- What is drawn in a box of its own ends where that does. -->
+<div class="c"><svg width="200" height="60"><symbol id="s" viewBox="0 0 10 10"><circle cx="5" cy="5" r="8" fill="#c60"/></symbol><use href="#s" width="50" height="50"/><use href="#s" x="75" width="50" height="50" style="opacity: .5"/><svg x="140" y="10" width="30" height="30"><rect width="99" height="99" fill="#06c"/></svg></svg></div>
+<div class="c"><svg width="200" height="60"><symbol id="t" viewBox="0 0 10 10" overflow="visible"><circle cx="5" cy="5" r="6" fill="#c60"/></symbol><use href="#t" x="10" y="10" width="40" height="40"/></svg></div>

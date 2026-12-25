@@ -247,7 +247,9 @@ pub fn parse_color(s: &str) -> Option<Color> {
     }
     let lower = t.to_ascii_lowercase();
     if let Some(open) = lower.find('(') {
-        let inner = lower.get(open + 1..)?.strip_suffix(')')?;
+        // What the value ends in the middle of, its end closes.
+        let inner = lower.get(open + 1..)?;
+        let inner = inner.strip_suffix(')').unwrap_or(inner);
         let name = lower.get(..open)?.trim();
         let a = func_args(inner);
         let alpha = |v: Option<&(Q, bool)>| match v {
@@ -544,6 +546,10 @@ mod tests {
             Some(Color::Rgba([0x66, 0x33, 0x99, 255]))
         );
         assert_eq!(parse_color("currentColor"), Some(Color::Current));
+        assert_eq!(
+            parse_color("rgba(255,255,255,0.5"),
+            Some(Color::Rgba([255, 255, 255, 128]))
+        );
         assert_eq!(parse_color("nope"), None);
         assert_eq!(parse_color("#12"), None);
         let mut sorted = NAMED.to_vec();

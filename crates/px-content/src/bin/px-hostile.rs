@@ -17,7 +17,6 @@ use px_ipc::page::{
 use px_ipc::{Channel, FrameId, IpcError, Request, Response};
 
 fn main() -> ExitCode {
-    #[cfg(target_os = "linux")]
     if px_sandbox::enter_content_profile().is_err() {
         return ExitCode::FAILURE;
     }
@@ -106,6 +105,7 @@ fn act<R: std::io::Read, W: std::io::Write>(
                 page,
                 what: Box::default(),
             })?;
+            c.send(&FromPage::Adrift { page })?;
             c.send(&FromPage::Choose {
                 page,
                 many: true,

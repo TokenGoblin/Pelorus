@@ -90,6 +90,8 @@ pub(super) struct Grants {
     pub beside: Option<Side>,
     /// Have a menu at this point of the window.
     pub menu: Option<Point>,
+    /// Go on by itself from this point of the window (ADR 125).
+    pub drift: Option<Point>,
 }
 
 impl Grants {
@@ -231,6 +233,10 @@ impl Shell {
         let found = self.docs.iter_mut().find(|(_, d)| d.load == Some(load));
         match (step, found) {
             (Step::Base(url), Some((_, d))) => d.base = Some(url),
+            (Step::Body(bytes, last), Some((id, _))) => {
+                let id = *id;
+                self.send_body(id, &bytes, last);
+            }
             (Step::Tracker, Some((id, _))) => {
                 let id = *id;
                 self.count_tracker(id);
@@ -262,7 +268,14 @@ impl Shell {
                 cookies: LongText::truncated(all),
             }),
             // It is gone.
-            (Step::Base(_) | Step::Got { .. } | Step::Goes { .. } | Step::Cookies(_), None) => {}
+            (
+                Step::Base(_)
+                | Step::Body(..)
+                | Step::Got { .. }
+                | Step::Goes { .. }
+                | Step::Cookies(_),
+                None,
+            ) => {}
             (other, _) => return Some(other),
         }
         None
@@ -469,7 +482,7 @@ impl Shell {
             body = px_pages::in_window(own, dark, self.net.is_private()).into_bytes();
         }
         opening.opened = self.still_opened(tab, page.from.as_deref());
-        let asks = page.asks;
+        let (asks, more) = (page.asks, page.more);
         self.docs.insert(id, Doc::new(of, page, load));
         if let Some(asks) = asks {
             self.asks_who(id, asks);
@@ -479,12 +492,14 @@ impl Shell {
         self.tell_looks();
         self.tell_size(id);
         self.place(id, at, fragment);
-        self.send_body(id, &body);
+        self.send_body(id, &body, !more);
     }
 
-    pub(super) fn send_body(&mut self, doc: DocId, body: &[u8]) {
+    /// Give a page more of its body, and say whether that is the end of it.
+    pub(super) fn send_body(&mut self, doc: DocId, body: &[u8], ends: bool) {
         for (bytes, last) in pieces(body) {
             let page = doc.page();
+            let last = last && ends;
             self.pages.tell(ToPage::Body { page, bytes, last });
         }
     }
@@ -844,6 +859,13 @@ impl Shell {
                 self.open_for(id, number, address.as_str(), name, may);
             }
             FromPage::Close { whom, .. } => self.close_for(id, whom),
+            FromPage::Adrift { .. } => {
+                if let Some(at) = d.grants.drift.take()
+                    && is_attended
+                {
+                    self.drift(id, at, at, false);
+                }
+            }
             FromPage::Menu { what, .. } => {
                 if let Some(at) = d.grants.menu.take()
                     && is_attended
@@ -1157,7 +1179,7 @@ impl Shell {
 
     /// Have the pointer look like this.
     fn point(&mut self, cursor: Cursor) {
-        let shape = match cursor {
+        let shape = match self.drifting().unwrap_or(cursor) {
             Cursor::Default => CursorShape::Default,
             Cursor::Text => CursorShape::Text,
             Cursor::Hand => CursorShape::Pointer,

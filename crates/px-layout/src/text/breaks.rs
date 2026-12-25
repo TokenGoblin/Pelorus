@@ -74,20 +74,29 @@ fn of_text(asked: &Asked<'_>) -> Vec<Opportunity> {
 fn in_one(asked: &Asked<'_>, style: &Options) -> Vec<Opportunity> {
     let text = asked.text;
     let mut all = linebreak::opportunities(text, style);
-    if asked.atomics.is_empty() || !wraps(style.white_space) {
+    // What holds an empty box glues, and that box may begin a line all the same.
+    let holds = |(at, _): (usize, &str)| {
+        let before = text.get(..at)?.chars().next_back()?;
+        (before == ' ').then_some(at)
+    };
+    let held: Vec<usize> = text
+        .match_indices(crate::inline::HOLDS)
+        .filter_map(holds)
+        .collect();
+    if asked.atomics.is_empty() && held.is_empty() || !wraps(style.white_space) {
         return all;
     }
     // CSS Inline 3: an atomic inline is a wrap opportunity on both sides, whatever UAX #14
     // says of U+FFFC.
-    for a in asked.atomics {
-        for offset in [a.offset, a.offset + OBJECT.len_utf8()] {
-            if offset > 0 && offset < text.len() {
-                all.push(Opportunity {
-                    offset,
-                    kind: Kind::Soft,
-                    hyphen: false,
-                });
-            }
+    let atomics = asked.atomics.iter();
+    let atomics = atomics.flat_map(|a| [a.offset, a.offset + OBJECT.len_utf8()]);
+    for offset in atomics.chain(held) {
+        if offset > 0 && offset < text.len() {
+            all.push(Opportunity {
+                offset,
+                kind: Kind::Soft,
+                hyphen: false,
+            });
         }
     }
     // Stable, so an existing (possibly stronger) entry wins the dedup.

@@ -1021,56 +1021,17 @@ follows.
   plus this box's start margin, which is right for a box that would have been at
   the start of its line and wrong for one that would not. The block axis is exact.
 
-## px-net trusts only the roots Windows happens to have cached — **confirmed**
+## ~~px-net trusts only the roots Windows happens to have cached~~ — done 2026-12-25
 
-- **Found in:** Phase 6, pointing `px-fetch` at real sites. Two independent
-  instances: `lite.cnn.com` and `www.intel.com`.
-- **Belongs to:** Phase 3 / ADR 012 (trust anchors).
-- **Status: reproduced deliberately.** Filed first as a hypothesis, then proven by
-  the experiment the first version of this entry asked for.
+Windows is asked for the root that is missing, and the store is read again (ADR 030, "What was
+built"). Left:
 
-  ```
-  roots in Cert:\LocalMachine\Root        46
-  px-fetch https://www.intel.com          UnknownIssuer
-  curl     https://www.intel.com          301, ssl_verify_result=0
-  roots in Cert:\LocalMachine\Root        47
-  newly installed                         CN=Sectigo Public Server Authentication
-                                          Root E46, O=Sectigo Limited, C=GB
-  px-fetch https://www.intel.com          TLS handshake completes
-  ```
-
-  intel.com's chain is `*.intel.com` <- `Sectigo Public Server Authentication CA
-  OV E36`. The root that arrived is that intermediate's. Nothing was rebuilt
-  between the failing and succeeding runs.
-
-- **The mechanism:** Windows populates `LocalMachine\Root` **lazily**. The
-  Microsoft Trusted Root Program is not all on disk; the OS fetches a root the
-  first time a chain needs one, and schannel triggers that. `px-sandbox`'s
-  `platform_roots()` *enumerates* the store, so it sees a snapshot of whatever has
-  been needed before and nothing else. `root_store()` reports `Platform` with 46
-  anchors, all 46 accepted by rustls, none rejected — the store is not broken, it
-  is incomplete, and nothing distinguishes those two from inside.
-- **Why it matters:** a trust decision that depends on the machine's browsing
-  history rather than on policy. A fresh install rejects sites a browser accepts,
-  non-deterministically, and the failure presents as a site problem. It will also
-  make Phase 23's forty-site compat run flaky in a way that looks like the sites.
-- **Proposed fix: `docs/adr/030-windows-chain-verification.md`**, written in Phase 6
-  and awaiting a decision. It weighs three options and recommends asking Windows to
-  build the chain, with two non-negotiables: a negative test in CI proving a bad
-  certificate is still rejected, and no unioning of the platform and bundled stores.
-- **What to do — two options and a trade, not a patch:**
-  1. Ask Windows to build and verify the chain (`CertGetCertificateChain`) instead
-     of handing rustls a snapshot. Keeps ADR 012's property that an
-     administrator's distrust decisions are honoured, and gets auto-update for
-     free. Costs a `rustls::client::danger::ServerCertVerifier` implementation and
-     therefore a careful review, because that trait is how verification gets
-     switched off by accident.
-  2. Use the bundled Mozilla floor as the source on Windows. Deterministic, and
-     loses ADR 012's administrator override.
-
-  Either way ADR 012 gets reopened rather than amended in passing.
-- **Do not** union the platform store with the bundled one. `tls.rs` explains at
-  length why those are never merged, and that reasoning is untouched by this.
+- A server that leaves out the certificate between its own and a root is refused. Others fetch
+  it from the address in the certificate, which tells the issuer who is visited, or have a list
+  of all of them.
+- Nobody is asked whether a certificate was revoked.
+- A root that Windows no longer trusts for new certificates is trusted for them until 398 days
+  after that day.
 
 ## Table layout is in no phase at all, found in Phase 6
 
@@ -1336,17 +1297,13 @@ follows.
     aborts itself and cannot be denied by number. The user-namespace rung (separate PID
     namespace) would close it and is not applied. The suite prints `KNOWN GAP` there.
 - **Not done:**
-  - **Windows.** Creation-time profile written, unrun (ADR 048: job limits, low integrity,
-    mitigation policies; no AppContainer, so file reads and network are NOT blocked). There is
-    no stage two and no escape suite on Windows; the
-    Phase 17 gate ("fails every attempt on both OSes") is NOT met. `enter_content_profile`
-    refuses there, so the content binary does not call it on Windows.
+  - **Windows** has a second stage since ADR 122 (2026-12-25): the process opens no file, no
+    pipe and no registry key and reaches no network, and a suite of its own tries
+    (`sandbox_escape_windows`). What the process may ask of Windows with what it holds is
+    not narrowed any further than the switched-off window system does.
   - **An allow list.** The gate wants one; the profile is still two deny lists
     (`docs/research/phase-17-syscall-audit.md` says how far it is and what the measured set
     suggests).
-  - **The broker does not yet call `verify_stage_two` on spawn** (`ContentProcess` now
-    exposes it); wiring waits for the broker to drive `RunScript`. Until it does, nothing
-    refuses a content process whose stage two failed except that the process exits.
   - **Landlock is best effort for the content process** (no Landlock on the kernel: stage two
     is seccomp alone, still verified by the filter count). The ladder floor is unchanged.
   - The user-namespace rung (mount/PID/network isolation) and cgroup membership are still
@@ -1508,7 +1465,9 @@ follows.
     today.
   - Radii of an inline box piece are resolved against the piece, not the whole
     inline box, and a corner shared across line fragments is square on the cut
-    edge (`box-decoration-break: slice` only).
+    edge (`box-decoration-break: slice`). `clone` is of inline boxes only: what is cut by
+    the end of a page or a column has its edges once. The narrowest that a box can be
+    (`min-content`) does not count the edges that its pieces have again.
 
 ## Page effects (2026-12-22): what is approximated
 
@@ -1681,8 +1640,8 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - Words are drawn (ADR 082) but not selected, found with Ctrl+F or underlined, and
   `textPath`, `rotate`, `textLength` and `baseline-shift` do nothing.
 - Not drawn: an `image` that the document doesn't hold itself (`data:`), one that is an SVG,
-  `foreignObject`, animation, `context-stroke` in a `marker`. What goes over the edge
-  of a nested `svg`, a `symbol` or a `marker` isn't cut off.
+  `foreignObject`, animation, `context-stroke` in a `marker`. The box of a nested `svg`, a
+  `symbol` or a `marker` that is turned cuts off by the box around it.
 - A filter with `feImage`, `feDiffuseLighting`, `feSpecularLighting` or `feConvolveMatrix` is
   left out as a whole, and `stitchTiles` does nothing. A step's own part of the region is a box
   of whole pixels, also where the drawing is turned.
@@ -1718,19 +1677,16 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
   wheel with notches does. How many lines a notch is comes from no setting of the system.
 - `scroll-snap-*` counts for what scripts scroll and not for the wheel, whose steps are
   shorter than a card: it would never get to the next one. `scroll-snap-stop` is not read.
-- `background-attachment: fixed` scrolls with its box.
 - Every frame goes through the page's whole display list and draws all that is in sight again,
   also what only moved: only the window is told which rows did. On a screen with four times the
   pixels that is half of what a page that scrolls costs. Pictures in the size they are drawn
   in, shadows and letters are kept from one frame to the next.
 - A box's own bar is painted under positioned boxes that scroll in it.
-- Pressing beside a thumb does nothing; it should go a page that way. Middle-click
-  scrolling does not exist.
+- Middle-click scrolling (ADR 125) puts no mark where the button was pressed: only the pointer
+  says that the page goes on.
 
 ## Borders and `text-overflow` (px-paint, px-layout)
 
-- Collapsed table borders are still filled rectangles, one per edge, whatever their style:
-  `border-collapse: collapse` with `dashed` draws a solid line, and so does `column-rule`.
 - `border-image`: an SVG is drawn in its own size and then enlarged.
 - `text-underline-position` is not read. A line under text stops for the letters it meets
   (px-paint `build/ink`), but for those as wide as they are high, as Chinese and Japanese ones
@@ -1761,8 +1717,6 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - What was typed is kept for the last five pages of a tab, whole pages at a time. Going
   back further than that asks the site again and the form is empty.
 - Nothing marks a password field on an `http` page by itself (its address is marked, ADR 104).
-- Percentages in the padding of a control are resolved against zero when its text is
-  placed.
 - A password cannot be shown, generated or remembered.
 
 ## Reading a page (px-layout `prose`, px-shell `marks` and `shell/reading`)
@@ -1860,8 +1814,6 @@ Ctrl+Shift+O, Ctrl+H; ADR 056). Not done:
 - **Pixels go through the pipe.** A page that changes everywhere sends about 2.5 MB for
   each frame of a 1000 by 640 window, copied four times. Measure on a real display before
   choosing shared memory.
-- **Windows has no second stage** (ADR 048), so the check before the first page is Linux
-  only.
 - **The seccomp list was written for script.** Drawing pages passes under it as it is; it
   has not been made narrower for what pages do not need.
 - **A page that is slow holds its own frame.** Scrolling is drawn by the process, so a
@@ -2019,8 +1971,7 @@ ones that sites miss most first:
 - `performance` says nothing of what was fetched, nor when anything was drawn. A
   `FontFace` that script makes says it has loaded before it is here.
 - **Answers that go on** (ADR 073) are those that say so by their type or by `no-store`,
-  and only for `fetch` and `EventSource`: an `XMLHttpRequest` is told of its progress once,
-  and a packed answer is read whole. A `WebSocket` (ADR 074) has no compression. An
+  and only for `fetch` and `EventSource`: an `XMLHttpRequest` is told of its progress once. A `WebSocket` (ADR 074) has no compression. An
   address from `URL.createObjectURL` cannot be opened in a tab or a frame when it is of a
   page; `keepalive`, and what `sendBeacon` says, ends with its page.
 - A paste is told to the page with its text (`DataTransfer`); a copy and a cut are not, so
@@ -2071,8 +2022,7 @@ ones that sites miss most first:
   while nothing is said; `px-display` has no way to.
 - Windows tells of a key that is let go; neither side tells of modifier keys alone.
 - Streams (`px_script::dom::streams`): an answer whose length is not said is handed over as it
-  comes, but not one that is packed (`px-compress` has no streaming form) or that is kept for
-  the next time. Nothing is sent piece by piece. There is no reading into the caller's own buffer
+  comes, but not one that is kept for the next time. Nothing is sent piece by piece. There is no reading into the caller's own buffer
   (`getReader({mode: 'byob'})`), and a stream cannot be given to another window.
 - `console` has no place to be read in the window. The last 100 lines are kept for tests.
 - Of a slider's thumb and track (`::-webkit-slider-thumb`, `::slider-track`) the size, the

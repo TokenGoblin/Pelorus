@@ -44,6 +44,10 @@ pub enum FetchError {
     /// The TLS handshake failed — a bad certificate, an untrusted chain, a
     /// name mismatch. Never downgraded to plaintext: invariant 8.
     Tls(String),
+    /// The server says who it is, and nobody that is trusted here says so. These are the
+    /// certificates that it showed, its own first. Whoever opens a connection asks whether
+    /// the computer knows better ([`crate::talk::Wire::ask`]) and says [`Self::Tls`] if not.
+    Unknown(Vec<Vec<u8>>),
     /// The response was not a well-formed HTTP/1.1 message.
     Protocol(Http1Error),
     /// The body does not decode the way its `Content-Encoding` says.
@@ -81,6 +85,7 @@ impl std::fmt::Display for FetchError {
         match self {
             Self::Connect(error) => write!(f, "could not connect: {error}"),
             Self::Tls(detail) => write!(f, "TLS failed: {detail}"),
+            Self::Unknown(_) => write!(f, "TLS failed: {}", crate::tls::UNKNOWN),
             Self::Protocol(error) => write!(f, "malformed response: {error}"),
             Self::Encoding(error) => write!(f, "undecodable response: {error}"),
             Self::Io(error) => write!(f, "transport error: {error}"),

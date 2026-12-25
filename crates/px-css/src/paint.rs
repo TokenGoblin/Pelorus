@@ -423,6 +423,23 @@ pub struct CollapsedSide {
     pub color: Rgba,
 }
 
+impl CollapsedSide {
+    /// How the line is drawn (section 17.6.2): it belongs to the boxes on both its sides, so
+    /// what is set into the page all around is a ridge here, and what is raised is a groove.
+    #[must_use]
+    pub fn line(&self) -> LineStyle {
+        match self.style {
+            0 => LineStyle::None,
+            1 | 4 => LineStyle::Ridge,
+            2 | 3 => LineStyle::Groove,
+            5 => LineStyle::Dotted,
+            6 => LineStyle::Dashed,
+            8 => LineStyle::Double,
+            _ => LineStyle::Solid,
+        }
+    }
+}
+
 /// The four borders of `style` for the collapsing model, in order top, right,
 /// bottom, left. Unlike [`paint_style_of`] this is not zeroed for table boxes.
 #[must_use]
@@ -533,12 +550,8 @@ type InSpace = euclid::default::Transform3D<f64>;
 
 /// The same with the depth that it has.
 fn in_space(style: &ComputedValues, w: Au, h: Au) -> Option<InSpace> {
-    use style::values::computed::Length;
     use style::values::computed::transform::TransformOperation as Op;
-    use style::values::generics::transform::{
-        GenericRotate, GenericScale, GenericTransform, GenericTranslate,
-    };
-    let own = style.clone_transform();
+    use style::values::generics::transform::{GenericRotate, GenericScale, GenericTranslate};
     let (to, by, times) = (
         style.clone_translate(),
         style.clone_rotate(),
@@ -556,13 +569,23 @@ fn in_space(style: &ComputedValues, w: Au, h: Au) -> Option<InSpace> {
     if let GenericScale::Scale(x, y, z) = times {
         all.push(Op::Scale3D(x, y, z));
     }
-    all.extend(own.0.iter().cloned());
+    all.extend(style.clone_transform().0.iter().cloned());
+    multiplied(all, w, h)
+}
+
+/// What all of these do to a border box of this size, one after the other. `None` for nothing.
+fn multiplied(
+    all: Vec<style::values::computed::transform::TransformOperation>,
+    w: Au,
+    h: Au,
+) -> Option<InSpace> {
+    use style::values::computed::Length;
     if all.is_empty() {
         return None;
     }
     let size = euclid::default::Size2D::new(Length::from(w), Length::from(h));
     let size = euclid::default::Rect::new(euclid::default::Point2D::zero(), size);
-    let all = GenericTransform(all.into());
+    let all = style::values::generics::transform::GenericTransform(all.into());
     let (m, _) = all
         .to_transform_3d_matrix_f64(Some(&size.cast_unit()))
         .ok()?;
@@ -598,6 +621,57 @@ fn turned_away(dom: Dom<'_>, node: NodeId, style: &ComputedValues) -> bool {
 pub fn moved(style: &ComputedValues, w: Au, h: Au) -> (Au, Au) {
     let by = matrix(style, w, h).map_or((0.0, 0.0), |m| m.1);
     (Au::from_f64_px(by.0), Au::from_f64_px(by.1))
+}
+
+/// The `transform` of an element that has been styled as a script reads it: what it comes to
+/// for a border box of this size, as a matrix (css-transforms-2, section 14.1).
+#[must_use]
+pub fn transform_text(root: &crate::view::StyleRoot, id: NodeId, w: Au, h: Au) -> Option<String> {
+    let data = root.data().borrow(id)?;
+    let style = data.styles.get_primary()?;
+    let Some(mut m) = multiplied(style.clone_transform().0.to_vec(), w, h) else {
+        return Some("none".to_owned());
+    };
+    // The page's own pixels, however large it is shown.
+    let zoom = f64::from(style.effective_zoom.value());
+    for v in [&mut m.m41, &mut m.m42, &mut m.m43] {
+        *v /= zoom;
+    }
+    for v in [&mut m.m14, &mut m.m24, &mut m.m34] {
+        *v *= zoom;
+    }
+    let list = |all: &[f64]| {
+        let one = |v: &f64| {
+            let text = format!("{v:.6}");
+            let text = text.trim_end_matches('0').trim_end_matches('.');
+            if text == "-0" { "0" } else { text }.to_owned()
+        };
+        all.iter().map(one).collect::<Vec<_>>().join(", ")
+    };
+    Some(if m.is_2d() {
+        let flat = [m.m11, m.m12, m.m21, m.m22, m.m41, m.m42];
+        format!("matrix({})", list(&flat))
+    } else {
+        format!("matrix3d({})", list(&m.to_array()))
+    })
+}
+
+/// How far an element that has been styled moves by what it says itself, with a border box
+/// of this size. `None` for one that is where layout put it.
+#[must_use]
+pub fn moves_by(root: &crate::view::StyleRoot, id: NodeId, w: Au, h: Au) -> Option<(Au, Au)> {
+    let data = root.data().borrow(id)?;
+    let by = moved(data.styles.get_primary()?, w, h);
+    (by != (Au(0), Au(0))).then_some(by)
+}
+
+/// Whether what is placed in an element that has been styled is placed by it, though it may
+/// not be placed itself.
+#[must_use]
+pub fn is_held_in(root: &crate::view::StyleRoot, id: NodeId) -> bool {
+    let data = root.data().borrow(id);
+    let style = data.as_ref().and_then(|d| d.styles.get_primary());
+    style.is_some_and(|s| contains_fixed(s))
 }
 
 /// How a box is turned. That does not go by its size.
@@ -657,12 +731,19 @@ pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
             _ => BackgroundClip::BorderBox,
         }
     };
+    let look = std::cell::OnceCell::new();
+    let keeps_look = || *look.get_or_init(|| crate::controls::keeps_look(style));
     let corner = |r: &style::values::computed::BorderCornerRadius,
                   shape: style::values::computed::corner_shape::CornerShape| {
-        let (x, y) = (radius_len(&r.0.width), radius_len(&r.0.height));
+        let (mut x, mut y) = (radius_len(&r.0.width), radius_len(&r.0.height));
+        let mut own = crate::controls::is_own_corner(style, x);
+        if own && !keeps_look() {
+            own = false;
+            (x, y) = (RadiusLen::default(), RadiusLen::default());
+        }
         let kind = match corner_kind(shape) {
             // Ours are for the corners that we gave it.
-            crate::controls::CORNERS if crate::controls::is_own_corner(style, x) => SQUIRCLE,
+            crate::controls::CORNERS if own => SQUIRCLE,
             crate::controls::CORNERS => CornerKind::ROUND,
             kind => kind,
         };

@@ -106,12 +106,21 @@ struct Window {
 }
 
 fn browser(addr: SocketAddr, profile: Option<&Path>) -> Arc<Shared> {
-    let mut net = Net::default();
-    if let Some(p) = profile {
-        net = net.with_profile(p.to_path_buf());
+    let limit = Instant::now() + Duration::from_secs(20);
+    loop {
+        let mut net = Net::default();
+        if let Some(p) = profile {
+            net = net.with_profile(p.to_path_buf());
+        }
+        net.connect_to = Some(addr);
+        // One browser has a profile at a time, and a thread of the last one may still be at
+        // its end.
+        if profile.is_none() || net.settings().is_ok() {
+            return Shared::new(net);
+        }
+        assert!(Instant::now() < limit, "the profile is never free");
+        std::thread::sleep(Duration::from_millis(5));
     }
-    net.connect_to = Some(addr);
-    Shared::new(net)
 }
 
 fn window(shared: &Arc<Shared>, start: &[Target]) -> Window {

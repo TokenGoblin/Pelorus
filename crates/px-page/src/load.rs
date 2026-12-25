@@ -13,6 +13,10 @@
 //! 4. its pictures and fonts are asked for;
 //! 5. when those are here, or refused, or too late, it is whole ([`Load::is_whole`]).
 //!
+//! One that takes a while to come is begun with what there is of it, once its head is here
+//! ([`Load::look_at_body`]): what is there is read and shown, and what it needs is asked for,
+//! and the rest of it follows.
+//!
 //! Whatever does not come is simply not there: a page shows without it. Scripts may go on
 //! changing the page for as long as it is there, and what it then needs is asked for the
 //! same way ([`Load::look_again`]).
@@ -25,6 +29,7 @@ use std::time::{Duration, Instant};
 
 use px_css::font_face::{FontDisplay, FontFaceDecl, FontSource};
 use px_css::import::import_urls;
+use px_dom::encoding::Decoder;
 use px_dom::{Arena, Node, NodeId, Pause, Reader};
 use px_ipc::page::{
     Base, Chunk, Fetch, FetchCache, FetchCredentials, FetchMode, FetchRedirect, FetchReferrer,
@@ -42,7 +47,7 @@ use px_websec::reference::file_url;
 use px_websec::referrer::{self, ReferrerPolicy};
 use px_websec::storage::{Area, MAX_ENCODED};
 
-use crate::decode::decode_html;
+use crate::decode::{self, decode_html};
 use crate::files::in_pieces;
 use crate::images;
 use crate::live::Live;
@@ -73,6 +78,15 @@ const MOST_TOLD: usize = 4096;
 
 /// The most pictures that its scripts may have in it, beyond those it came with.
 pub const MAX_LATER_PICTURES: usize = 1024;
+
+/// How long a page may take to come before what there is of it is looked at.
+const PATIENCE: Duration = Duration::from_millis(50);
+/// How long after that the next of it is looked at. Each time it is twice as long, up to the
+/// second one: everything on the page is laid out again.
+const FIRST_PAUSE: Duration = Duration::from_millis(100);
+const LONGEST_PAUSE: Duration = Duration::from_secs(1);
+/// Where the head of a page has to be over for it to be begun.
+const MAX_HEAD_BYTES: usize = 256 << 10;
 
 /// How long a page waits for its fonts: what CSS Fonts 4 gives a font to block text.
 /// The page is laid out once with those that are here by then, and nothing is swapped in
@@ -156,6 +170,18 @@ impl What {
     fn is_rule(&self) -> bool {
         matches!(self, What::Base | What::Policy | What::Cookies | What::Kept)
     }
+}
+
+/// A page of which there is more to come.
+struct Coming {
+    decoder: Decoder,
+    /// When its text was last added to, and how long to wait from then on.
+    fed: Instant,
+    pause: Duration,
+    /// When it was last looked through for what it needs, and how long that took.
+    looked: (Instant, Duration),
+    /// All that is here has been read.
+    dry: bool,
 }
 
 struct Waiting {
@@ -251,7 +277,15 @@ pub struct Load {
     pub(crate) within: Option<Within>,
     /// The name of its window, when a script of another page opened that.
     opened: Option<String>,
+    /// What has come of it and has not been read.
     body: Vec<u8>,
+    /// How much has come, and since when.
+    got: usize,
+    since: Option<Instant>,
+    /// It was begun, and more of it is to come.
+    coming: Option<Coming>,
+    /// How many of its policies are heeded.
+    heeded: usize,
     stage: Stage,
     /// The reader wants no more of it.
     stopped: bool,
@@ -304,6 +338,21 @@ pub struct Load {
     enough: (usize, usize),
     pub title: String,
     pub source: String,
+}
+
+/// Whether the head of a page is over in what there is of it, so that everything is there that it
+/// says of the page as a whole.
+fn has_a_head(body: &[u8]) -> bool {
+    let head = body.get(..body.len().min(MAX_HEAD_BYTES));
+    let mut tags = head.unwrap_or_default().split(|b| *b == b'<').skip(1);
+    tags.any(|t| {
+        let is = |name: &[u8]| {
+            let (start, next) = (t.get(..name.len()), t.get(name.len()));
+            start.is_some_and(|s| s.eq_ignore_ascii_case(name))
+                && next.is_some_and(|n| matches!(n, b'>' | b' ' | b'\n' | b'\t' | b'\r'))
+        };
+        is(b"/head") || is(b"body")
+    })
 }
 
 fn escape(s: &str) -> String {
@@ -575,6 +624,10 @@ impl Load {
             within: opening.within,
             opened: opening.opened.map(ShortText::into_string),
             body: Vec::new(),
+            got: 0,
+            since: None,
+            coming: None,
+            heeded: 0,
             stage: Stage::Body,
             stopped: false,
             written: false,
@@ -623,24 +676,166 @@ impl Load {
     /// When to look at the clock again ([`Load::late`]).
     #[must_use]
     pub fn wakes(&self) -> Option<Duration> {
+        let fonts = self.fonts_wait();
+        let body = match &self.coming {
+            Some(c) if !self.body.is_empty() => Some(c.pause.saturating_sub(c.fed.elapsed())),
+            None if self.may_begin() => {
+                let since = self.since.map(|s| s.elapsed()).unwrap_or_default();
+                Some(PATIENCE.saturating_sub(since))
+            }
+            _ => None,
+        };
+        fonts.into_iter().chain(body).min()
+    }
+
+    /// How long its fonts still have, if it waits for any.
+    fn fonts_wait(&self) -> Option<Duration> {
         let since = self.fonts_since.filter(|_| self.stage >= Stage::Rest)?;
         Some(FONT_BUDGET.saturating_sub(since.elapsed()))
+    }
+
+    /// Whether what has come of it is enough to begin with.
+    fn may_begin(&self) -> bool {
+        self.stage == Stage::Body
+            && self.scripting
+            && self.is_page()
+            && self.body.len() >= decode::ENOUGH
+            && has_a_head(&self.body)
     }
 
     // -- what arrives -------------------------------------------------------------
 
     /// More of the page's own bytes.
     pub(crate) fn body(&mut self, bytes: &[u8], last: bool, cx: &mut Around<'_>) {
-        if self.stage != Stage::Body {
+        if self.stage != Stage::Body && self.coming.is_none() {
             return;
         }
-        let room = MAX_PAGE_BYTES.saturating_sub(self.body.len());
-        self.body
-            .extend_from_slice(bytes.get(..bytes.len().min(room)).unwrap_or_default());
+        let room = MAX_PAGE_BYTES.saturating_sub(self.got);
+        let bytes = bytes.get(..bytes.len().min(room)).unwrap_or_default();
+        self.got += bytes.len();
+        self.body.extend_from_slice(bytes);
+        self.since.get_or_insert_with(Instant::now);
         if last {
-            let body = std::mem::take(&mut self.body);
-            self.begin(&body, cx);
+            self.is_here_whole(cx);
+        } else {
+            self.look_at_body(cx);
         }
+    }
+
+    /// No more of it comes.
+    fn is_here_whole(&mut self, cx: &mut Around<'_>) {
+        let body = std::mem::take(&mut self.body);
+        match self.coming.take() {
+            None => self.begin(&body, cx),
+            Some(mut c) => {
+                let text = c.decoder.decode(&body, true).0;
+                self.grow(&text, cx);
+            }
+        }
+    }
+
+    /// Begin with what there is of the page, or go on with what has come since, if it is time.
+    fn look_at_body(&mut self, cx: &mut Around<'_>) {
+        if let Some(c) = &mut self.coming {
+            if self.body.is_empty() || c.fed.elapsed() < c.pause {
+                return;
+            }
+            let text = c.decoder.decode(&std::mem::take(&mut self.body), false).0;
+            c.pause = (c.pause * 2).min(LONGEST_PAUSE);
+            self.grow(&text, cx);
+            if let Some(c) = &mut self.coming {
+                c.fed = Instant::now();
+            }
+            return;
+        }
+        if self.since.is_none_or(|s| s.elapsed() < PATIENCE) || !self.may_begin() {
+            return;
+        }
+        let body = std::mem::take(&mut self.body);
+        let (mut decoder, skip) = decode::decoder(&body, self.content_type.as_deref());
+        self.source = decoder
+            .decode(body.get(skip..).unwrap_or_default(), false)
+            .0;
+        let now = Instant::now();
+        self.coming = Some(Coming {
+            decoder,
+            fed: now,
+            pause: FIRST_PAUSE,
+            looked: (now, Duration::ZERO),
+            dry: false,
+        });
+        self.have_source(cx);
+    }
+
+    /// This is more of its text.
+    fn grow(&mut self, text: &str, cx: &mut Around<'_>) {
+        self.source.push_str(text);
+        let more = self.coming.is_some();
+        if let Some(r) = &mut self.reader {
+            r.have(text, more);
+        }
+        let began = Instant::now();
+        let looks = match &mut self.coming {
+            Some(c) => {
+                c.dry = false;
+                c.looked.0.elapsed() > c.looked.1 * 10
+            }
+            None => true,
+        };
+        if looks {
+            self.look_ahead(cx);
+            if let Some(c) = &mut self.coming {
+                c.looked = (Instant::now(), began.elapsed());
+            }
+        }
+        self.advance(cx);
+    }
+
+    /// See what there is by now for what the page needs, before it is read.
+    fn look_ahead(&mut self, cx: &mut Around<'_>) {
+        let Some(doc) = Document::read(&self.source, self.scripting) else {
+            return;
+        };
+        let mut plan = Plan::of(&doc.arena.borrow());
+        self.title = title_of(&doc.arena.borrow());
+        let runs = plan.runs;
+        plan.runs |= self.coming.is_some() || self.is_near();
+        if self.stage == Stage::Rules {
+            plan.base = None;
+            self.plan = plan;
+            self.ahead = Some(doc);
+            return;
+        }
+        let live = &mut *cx.live;
+        for p in plan.policies.drain(..).skip(self.heeded) {
+            self.heeded += 1;
+            live.res.rules.add_meta(&p);
+        }
+        let how = said_to_be_asked(&doc.arena.borrow(), &live.res);
+        self.how.extend(how);
+        let (links, styles) = sheets_of(&live.res, &doc);
+        self.below.extend(links);
+        self.look_at_styles(styles, live);
+        if self.scripting && plan.runs {
+            let pictures = page::pictures_of(&doc, &live.res);
+            self.ask_ahead(plan.scripts, cx);
+            self.ask_for_sheets(cx);
+            for key in pictures {
+                self.fetch_picture(key, cx);
+            }
+        }
+        if !self.scripting || !runs && !plan.runs && cx.scripts.is_none() {
+            // Nothing in it runs, so it need not be read bit by bit.
+            self.plan.runs = false;
+            self.reader = None;
+            self.ahead = Some(doc);
+            self.stage = Stage::Sheets;
+        }
+    }
+
+    /// One that others may look into is there for their scripts, if it has none.
+    fn is_near(&self) -> bool {
+        self.within.as_ref().is_some_and(|w| w.of.is_some())
     }
 
     /// All of it is here: it was empty.
@@ -710,6 +905,10 @@ impl Load {
 
     /// Make do with what is here. No script that has not run yet does.
     pub(crate) fn stop(&mut self, cx: &mut Around<'_>) {
+        if self.since.is_some() && (self.stage == Stage::Body || self.coming.is_some()) {
+            self.scripting &= self.coming.is_some();
+            self.is_here_whole(cx);
+        }
         self.stopped = true;
         while let Some((_, w)) = self.waiting.pop_first() {
             self.take(w.what, None, w.since, cx);
@@ -726,7 +925,8 @@ impl Load {
 
     /// Look at the clock: fonts that are not here by now are not coming.
     pub(crate) fn late(&mut self, cx: &mut Around<'_>) {
-        if self.wakes() != Some(Duration::ZERO) {
+        self.look_at_body(cx);
+        if self.fonts_wait() != Some(Duration::ZERO) {
             return;
         }
         let of_fonts = |w: &Waiting| matches!(w.what, What::Font(_));
@@ -834,14 +1034,18 @@ impl Load {
                 return;
             }
         };
+        self.have_source(cx);
+    }
+
+    /// Its text is here, or the beginning of it.
+    fn have_source(&mut self, cx: &mut Around<'_>) {
+        self.stage = Stage::Rules;
         let doc = Document::read(&self.source, self.scripting);
         if let Some(doc) = &doc {
             let arena = doc.arena.borrow();
             self.title = title_of(&arena);
             self.plan = Plan::of(&arena);
-            // One that others may look into is there for their scripts, if it has none.
-            let near = self.within.as_ref().is_some_and(|w| w.of.is_some());
-            self.plan.runs |= self.is_work() || near;
+            self.plan.runs |= self.is_work() || self.is_near() || self.coming.is_some();
         }
         self.ahead = doc;
         if self.policy {
@@ -1010,7 +1214,8 @@ impl Load {
 
     /// Whether there are so many pictures that it is worth a look which of them are needed.
     pub(crate) fn has_many_pictures(&self) -> bool {
-        self.pixels > self.enough.0 || self.pictures.len() >= self.enough.1
+        self.stage >= Stage::Rest
+            && (self.pixels > self.enough.0 || self.pictures.len() >= self.enough.1)
     }
 
     /// Let go of the pictures that nothing shows any more. They may be asked for again.
@@ -1094,8 +1299,13 @@ impl Load {
                     if self.is_waiting(What::is_rule) {
                         return;
                     }
-                    self.know_the_rules(cx);
+                    let pictures = self.know_the_rules(cx);
                     self.stage = Stage::Sheets;
+                    self.ask_for_sheets(cx);
+                    // Its scripts may take long.
+                    for key in pictures {
+                        self.fetch_picture(key, cx);
+                    }
                 }
                 Stage::Sheets => {
                     if self.is_waiting(|w| matches!(w, What::Sheet(..))) {
@@ -1107,6 +1317,8 @@ impl Load {
                     if self.scripting && self.plan.runs {
                         self.start_reading(cx);
                         self.stage = Stage::Reading;
+                    } else if self.coming.is_some() {
+                        return;
                     } else {
                         let doc = self.ahead.take();
                         self.have_document(doc, cx);
@@ -1167,29 +1379,42 @@ impl Load {
         }
     }
 
-    /// The policy and the base are known: see what the page may use of its own.
-    fn know_the_rules(&mut self, cx: &mut Around<'_>) {
+    /// The policy and the base are known: see what the page may use of its own. Returns the
+    /// pictures that a page with scripts can ask for before those have run.
+    fn know_the_rules(&mut self, cx: &mut Around<'_>) -> Vec<String> {
         let live = &mut *cx.live;
         for p in self.plan.policies.drain(..) {
+            self.heeded += 1;
             live.res.rules.add_meta(&p);
         }
         if self.scripting && !live.res.rules.runs_scripts() {
             self.scripting = false;
             self.ahead = Document::read(&self.source, false);
         }
-        let Some(doc) = &self.ahead else { return };
+        let Some(doc) = &self.ahead else {
+            return Vec::new();
+        };
         if let Some(policy) = self.plan.refers {
             cx.out.push(crate::view::refers(self.page, policy, true));
         }
         self.how = said_to_be_asked(&doc.arena.borrow(), &live.res);
+        let pictures = page::pictures_of(doc, &live.res);
         let (links, styles) = sheets_of(&live.res, doc);
         self.below = links;
         self.look_at_styles(styles, live);
-        if self.scripting && self.plan.runs {
-            for w in std::mem::take(&mut self.plan.scripts) {
-                if let Some(key) = cx.live.res.key(&w.key) {
-                    self.fetch_script(Wanted { key, ..w }, cx);
-                }
+        if !self.scripting || !self.plan.runs {
+            return Vec::new();
+        }
+        let scripts = std::mem::take(&mut self.plan.scripts);
+        self.ask_ahead(scripts, cx);
+        pictures
+    }
+
+    /// Ask for scripts that are in the markup and will be met.
+    fn ask_ahead(&mut self, scripts: Vec<Wanted>, cx: &mut Around<'_>) {
+        for w in scripts {
+            if let Some(key) = cx.live.res.key(&w.key) {
+                self.fetch_script(Wanted { key, ..w }, cx);
             }
         }
     }
@@ -1545,7 +1770,9 @@ impl Load {
     fn start_reading(&mut self, cx: &mut Around<'_>) {
         self.ahead = None;
         let arena = Rc::new(RefCell::new(Arena::new()));
-        self.reader = Some(Reader::new(self.source.clone(), Rc::clone(&arena)));
+        let mut reader = Reader::new(self.source.clone(), Rc::clone(&arena));
+        reader.have("", self.coming.is_some());
+        self.reader = Some(reader);
         cx.live.read(Some(Document {
             arena,
             quirks: px_css::engine::QuirksMode::NoQuirks,
@@ -1683,6 +1910,9 @@ impl Load {
     /// The page wrote itself anew, so this is what it is now.
     pub(crate) fn begin_again(&mut self, source: String, cx: &mut Around<'_>) {
         self.source = source;
+        // What there was to come of the page is not of this one.
+        self.coming = None;
+        self.body.clear();
         self.blocks = None;
         self.deferred.clear();
         self.ordered.clear();
@@ -1722,7 +1952,22 @@ impl Load {
                 doc.quirks = px_css::engine::quirks_mode_from(reader.quirks_mode());
             }
             match pause {
+                Pause::More => {
+                    let dry = self.coming.as_mut().map(|c| &mut c.dry);
+                    if !dry.is_some_and(|d| std::mem::replace(d, true)) {
+                        cx.live.changed();
+                        cx.script(|h| {
+                            h.changed();
+                            h.grew(grown);
+                        });
+                    }
+                    self.show_so_far(cx);
+                    return false;
+                }
                 Pause::Script(node) => {
+                    if let Some(c) = &mut self.coming {
+                        c.dry = false;
+                    }
                     if !grown.is_empty() {
                         cx.live.changed();
                         cx.script(|h| {

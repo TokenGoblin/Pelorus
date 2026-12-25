@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use px_ipc::gpu::Bounded;
 use px_ipc::net::{self, FromNet, LineId, Why};
+use px_ipc::page::Raw;
 use px_ipc::script::BoundedStr;
 use rustls::pki_types::CertificateDer;
 use rustls::{ClientConfig, RootCertStore};
@@ -35,6 +36,21 @@ pub fn trusted() -> Trusted {
     #[cfg(feature = "testing")]
     ders.extend(crate::testing_proxy::anchors().unwrap_or_default());
     Trusted { ders, built_in }
+}
+
+/// Those of a computer that says nothing.
+#[must_use]
+pub fn nobody() -> Trusted {
+    Trusted {
+        ders: Vec::new(),
+        built_in: false,
+    }
+}
+
+/// Ask the computer whether it knows who vouches for the first of these. What it says is in
+/// what it trusts afterwards ([`trusted`]).
+pub fn ask(chain: &[Vec<u8>]) {
+    px_sandbox::roots::ask(chain);
 }
 
 /// Those that have come so far.
@@ -161,6 +177,7 @@ pub fn failed(line: LineId, error: &FetchError, answered: bool) -> FromNet {
         FetchError::Protocol(_) => Why::Malformed,
         FetchError::Encoding(_) => Why::Encoding,
         FetchError::Untouched => Why::Untouched,
+        FetchError::Unknown(chain) => unknown(chain),
         _ => Why::Broken,
     };
     FromNet::Failed {
@@ -168,6 +185,18 @@ pub fn failed(line: LineId, error: &FetchError, answered: bool) -> FromNet {
         why,
         answered,
     }
+}
+
+/// All of them, or it cannot be asked about.
+fn unknown(chain: &[Vec<u8>]) -> Why {
+    let all = chain.iter().map(|c| Raw::new(c.clone()).ok());
+    let all = all
+        .collect::<Option<Vec<_>>>()
+        .and_then(|a| Bounded::new(a).ok());
+    all.map_or_else(
+        || Why::Tls(BoundedStr::truncated(tls::UNKNOWN.to_string())),
+        Why::Unknown,
+    )
 }
 
 /// A failure, heard.
@@ -180,6 +209,10 @@ pub fn error_of(why: Why) -> FetchError {
         Why::Malformed => FetchError::Protocol(Http1Error::BadHeader),
         Why::Encoding => FetchError::Encoding(px_compress::Error::Malformed("content coding")),
         Why::Untouched => FetchError::Untouched,
+        Why::Unknown(chain) => {
+            let chain = chain.into_vec().into_iter();
+            FetchError::Unknown(chain.map(Raw::into_vec).collect())
+        }
         Why::Broken => FetchError::Io(std::io::Error::other("the connection broke")),
     }
 }

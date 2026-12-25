@@ -125,6 +125,58 @@ impl host::PermissionStatusHost for Page {
     }
 }
 
+impl Page {
+    fn notice(&self, of: H<host::Notification>, which: usize) -> R<String> {
+        match self.things.get(key(of)) {
+            Some(Thing::Notice(said)) => Ok(said.get(which).cloned().unwrap_or_default()),
+            _ => Err(rt::HostError::Stale),
+        }
+    }
+}
+
+impl host::NotificationHost for Page {
+    fn permission(&mut self) -> R<String> {
+        Ok("denied".to_owned())
+    }
+
+    fn max_actions(&mut self) -> R<u32> {
+        Ok(0)
+    }
+
+    fn title(&mut self, this: H<host::Notification>) -> R<String> {
+        self.notice(this, 0)
+    }
+
+    fn body(&mut self, this: H<host::Notification>) -> R<String> {
+        self.notice(this, 1)
+    }
+
+    fn tag(&mut self, this: H<host::Notification>) -> R<String> {
+        self.notice(this, 2)
+    }
+
+    fn close(&mut self, _: H<host::Notification>) -> R<()> {
+        Ok(())
+    }
+}
+
+impl host::GeolocationHost for Page {
+    // Nothing is watched, so there is nothing to stop.
+    fn clear_watch(&mut self, _: H<host::Geolocation>, _: i32) -> R<()> {
+        Ok(())
+    }
+}
+
+impl host::GeolocationPositionErrorHost for Page {
+    fn code(&mut self, _: H<host::GeolocationPositionError>) -> R<u16> {
+        Ok(host::GeolocationPositionError::PERMISSION_DENIED)
+    }
+
+    fn message(&mut self, _: H<host::GeolocationPositionError>) -> R<String> {
+        Ok("No site is told where the reader is".to_owned())
+    }
+}
+
 impl host::UserActivationHost for Page {
     fn has_been_active(&mut self, _: H<host::UserActivation>) -> R<bool> {
         Ok(self.pressed_at.is_some())
@@ -177,6 +229,58 @@ pub(super) fn query(
         from_key(page.borrow_mut().things.add(Thing::Permission(name)));
     let status = boa::wrap::<Page, _>(ctx, "PermissionStatus", status)?;
     soon(ctx, status)
+}
+
+/// `new Notification(title)`: it is not shown, and hears so.
+pub(super) fn notify(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    title: String,
+    options: host::NotificationOptions,
+) -> H<host::Notification> {
+    let said = [title, options.body, options.tag];
+    let at = page.borrow_mut().things.add(Thing::Notice(said));
+    crate::runtime::as_a_task(ctx, page, move |ctx, page| {
+        let error = super::events::Fired::plain("error");
+        super::events::fire(ctx, page, at, &error, false).map(|_| ())
+    });
+    from_key(at)
+}
+
+/// `Notification.requestPermission()`: the reader hears nothing of it.
+pub(super) fn may_notify(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    tell: &JsValue,
+) -> JsResult<JsValue> {
+    let answer: JsValue = js_string!("denied").into();
+    if let Some(f) = tell.as_object().filter(|f| f.is_callable()) {
+        crate::runtime::tell_later(page, f.clone(), vec![answer.clone()]);
+    }
+    soon(ctx, answer)
+}
+
+/// `navigator.geolocation.getCurrentPosition(found, failed)` and `watchPosition`: no site is
+/// told where the reader is.
+pub(super) fn where_is_it(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    found: &JsValue,
+    failed: &JsValue,
+) -> JsResult<()> {
+    let is_function = |v: &JsValue| v.as_object().is_some_and(|f| f.is_callable());
+    if !is_function(found) || !(failed.is_null_or_undefined() || is_function(failed)) {
+        return Err(JsNativeError::typ()
+            .with_message("a function is needed here")
+            .into());
+    }
+    if let Some(f) = failed.as_object() {
+        let error: H<host::GeolocationPositionError> =
+            page.borrow_mut().single("GeolocationPositionError");
+        let error = boa::wrap::<Page, _>(ctx, "GeolocationPositionError", error)?;
+        crate::runtime::tell_later(page, f.clone(), vec![error]);
+    }
+    Ok(())
 }
 
 /// `navigator.storage.persisted()` and `persist()`: nothing is kept for longer than the

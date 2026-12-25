@@ -45,7 +45,9 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   child to itself after startup, and only ever tightens. The broker verifies it
   from the kernel's account (`verify_gpu_profile`), never from the child. The
   stage-two deny list is a deny list and says so; the allow list is Phase 17's.
-  Windows refuses both calls until its profile exists. `probe` is
+  Windows has no GPU profile and refuses it. The content profile there is a token that opens
+  nothing, in a container without a capability, which the process is made with and puts to use itself (`windows/lockdown.rs`, ADR
+  122), and `verify_stage_two` asks Windows about it. `probe` is
   testing-only, carries a marker the release scan looks for, and is the only
   place a socket is made.
 - Adversarial review required (§10).

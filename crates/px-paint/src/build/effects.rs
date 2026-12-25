@@ -56,8 +56,7 @@ pub(super) fn of(
             RefBox::Border => done.shape,
             RefBox::Padding => inner(borders, done.shape),
             RefBox::Content => {
-                let padding = px_css::image_style::replaced_style(styles.dom, node)
-                    .map_or([Au(0); 4], |s| s.padding);
+                let padding = styles.padding(tree, f).unwrap_or_default();
                 inner(padding, inner(borders, done.shape))
             }
         };

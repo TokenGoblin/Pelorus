@@ -143,7 +143,8 @@ pub fn layout_document_with_controls(
 }
 
 /// [`layout_document_with_controls`], and the elements that have another page in them:
-/// 300 by 150 px where nothing says how large they are, and of no particular shape. The
+/// 300 by 150 px where nothing says how large they are, and of no particular shape. A picture
+/// can be among them that has no shape either, only a size. The
 /// window and the pictures are as pairs.
 #[must_use]
 pub fn layout_document_with_frames(
@@ -347,17 +348,18 @@ fn stated_ratio(style: &ComputedValues) -> Option<(Ratio, bool)> {
 /// The width and height of the shape that a picture keeps.
 pub(crate) fn shape(node: NodeId, style: &ComputedValues) -> Option<Ratio> {
     let (w, h) = intrinsic(node)?;
+    let (w, h) = if is_frame(node) { (0, 0) } else { (w, h) };
     let stated = stated_ratio(style).filter(|(_, auto)| !auto || w == 0 || h == 0);
     let shape = stated.map_or((i64::from(w), i64::from(h)), |(ratio, _)| ratio);
     (shape.0 > 0 && shape.1 > 0).then_some(shape)
 }
 
 /// How wide the content box of `node` is in `containing` where nothing but its own style and
-/// its picture say so.
+/// its picture say so, and a height of that box where that is known.
 pub(crate) fn own_width(
     node_id: NodeId,
     style: &ComputedValues,
-    containing: Au,
+    (containing, height): (Au, Option<Au>),
     edges: &Edges,
 ) -> Option<Au> {
     let surround = (
@@ -373,7 +375,7 @@ pub(crate) fn own_width(
         unsized_container: false,
         containing_block: None,
         given: None,
-        height: None,
+        height,
         surround,
         margin: edges.margin.inline_sum(),
         width_bounds: (wide.min, wide.max),
@@ -429,10 +431,15 @@ pub(crate) fn used_size(i: &Inputs<'_>) -> Option<(Au, Au)> {
     // The shape that the style gives it, or its own; 16.16 fixed point in the first case.
     let stated = stated_ratio(i.style).filter(|(_, auto)| !auto || frame || iw * ih == 0);
     if frame {
-        // One has no shape of its own.
-        let zoom = px_css::controls::Zoom::of(i.style);
-        w = w.or((h.is_none() || stated.is_none()).then(|| zoom.px(FRAME.0)));
-        h = h.or(stated.is_none().then(|| zoom.px(FRAME.1)));
+        // One has no shape of its own. A drawing without one has a size all the same.
+        let own = if intrinsic(i.node_id).is_some() {
+            (px_to_au(iw), px_to_au(ih))
+        } else {
+            let zoom = px_css::controls::Zoom::of(i.style);
+            (zoom.px(FRAME.0), zoom.px(FRAME.1))
+        };
+        w = w.or((h.is_none() || stated.is_none()).then_some(own.0));
+        h = h.or(stated.is_none().then_some(own.1));
     }
     if let Some(own) = sideways(i.node_id) {
         (w, h) = (w.or(Some(own.0)), h.or(Some(own.1)));

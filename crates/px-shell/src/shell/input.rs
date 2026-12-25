@@ -9,6 +9,7 @@ use px_ui::input::{Button, Event, Key, KeyEvent, Modifiers, PointerKind, Stroke,
 use px_ui::platform::{PlatformWindow, pump};
 
 use super::Shell;
+use super::frames::Turning;
 use super::pages::{DocId, Errand, Grants, Side};
 
 fn mods_of(m: Modifiers) -> Mods {
@@ -70,6 +71,9 @@ impl Shell {
         }
         if *ev == Event::Listened {
             return self.is_listened_to();
+        }
+        if self.drift_hears(ev) {
+            return;
         }
         // What was pressed in the page is let go in it, wherever the pointer is by then.
         if let (Some(doc), Event::Pointer(p)) = (self.held, ev) {
@@ -235,9 +239,14 @@ impl Shell {
                 }
                 let (at, scale) = (self.in_view(w.pos), self.chrome.scale());
                 let mods = mods_of(w.mods);
-                self.wheel_at = Some((at, mods, w.notch));
+                let how = if w.notch {
+                    Turning::Notch
+                } else {
+                    Turning::Wheel
+                };
+                self.wheel_at = Some((at, mods, how));
                 let (doc, at) = self.page_at(top, at);
-                self.turn_wheel(doc, at, (w.dx * scale, w.dy * scale), (mods, w.notch));
+                self.turn_wheel(doc, at, (w.dx * scale, w.dy * scale), (mods, how));
             }
             Event::Pointer(p) => {
                 let inside = p.kind != PointerKind::Leave && self.chrome.is_page_point(p.pos);
@@ -249,6 +258,16 @@ impl Shell {
                 self.is_over(Some(doc), p.pos);
                 match p.kind {
                     PointerKind::Move => {
+                        let far = |a: i32, b: i32| (a - b).abs() > 6;
+                        if let Some((d, from)) = self
+                            .pressed_middle
+                            .filter(|(_, at)| far(at.x, p.pos.x) || far(at.y, p.pos.y))
+                            .filter(|_| self.drifts)
+                        {
+                            self.pressed_middle = None;
+                            self.drift(d, from, p.pos, true);
+                            return;
+                        }
                         self.tell_pointer(doc, Pointer::Move, p.pos, p.mods);
                     }
                     PointerKind::Down(Button::Primary) => {
@@ -274,6 +293,7 @@ impl Shell {
                             self.grant(doc, |g| {
                                 g.go = true;
                                 g.beside = Some(side);
+                                g.drift = Some(p.pos);
                             });
                             self.tell_press(doc, Other::Middle, p.pos, p.mods);
                         }

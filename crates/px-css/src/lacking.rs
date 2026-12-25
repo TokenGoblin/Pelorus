@@ -19,6 +19,8 @@ use style::values::computed::Color;
 use style::values::specified::box_::DisplayInside;
 use style_traits::ToCss;
 
+use crate::paint::LineStyle;
+
 /// Before the name of a property that is ours: a character of the private use area.
 const MARK: &str = "--\u{F8FF}";
 
@@ -49,6 +51,7 @@ const INSIDE: &str = "break-inside";
 
 const WRAP: &str = "text-wrap-style";
 const SKIP: &str = "text-decoration-skip-ink";
+const PIECES: &str = "box-decoration-break";
 const FIELD: &str = "field-sizing";
 
 /// What `@page` rules say of the paper. Stylo has them in its other half only, so they are
@@ -66,7 +69,8 @@ const PAPER: [Lacking; 6] = [
 /// The widths of a line.
 const WIDTH: &str = "<length>|thin|medium|thick";
 
-const ALL: [Lacking; 46] = [
+const ALL: [Lacking; 47] = [
+    any(PIECES, false, "slice"),
     any(FIELD, false, "fixed"),
     any(SKIP, true, "auto"),
     any(WRAP, true, "auto"),
@@ -279,7 +283,8 @@ const VALUES: [(&str, &str, &str); 27] = [
 pub const SUBGRID: &str = "--\u{F8FF}subgrid";
 
 /// Names from before a property had one of its own.
-const OLD_NAMES: [(&str, &str); 17] = [
+const OLD_NAMES: [(&str, &str); 18] = [
+    ("-webkit-box-decoration-break", PIECES),
     ("-webkit-margin-start", "margin-inline-start"),
     ("-webkit-margin-end", "margin-inline-end"),
     ("-webkit-padding-start", "padding-inline-start"),
@@ -1387,9 +1392,9 @@ pub(crate) fn text_stroke(style: &ComputedValues) -> Option<(Au, style::color::A
     (wide > Au(0)).then(|| (wide, color(style, STROKE_COLOR).unwrap_or_else(own)))
 }
 
-/// `column-rule`: how wide it is, and its colour. Every style is drawn as a solid line.
+/// `column-rule`: how wide it is, its colour, and how the line is drawn.
 #[must_use]
-pub fn column_rule(style: &ComputedValues) -> Option<(Au, [u8; 4])> {
+pub fn column_rule(style: &ComputedValues) -> Option<(Au, [u8; 4], LineStyle)> {
     let line = value(style, RULE_STYLE)?;
     if line.eq_ignore_ascii_case("none") || line.eq_ignore_ascii_case("hidden") {
         return None;
@@ -1397,7 +1402,15 @@ pub fn column_rule(style: &ComputedValues) -> Option<(Au, [u8; 4])> {
     let wide = wide(style, RULE_WIDTH).unwrap_or(Au::from_px(3));
     let own = || style.get_inherited_text().clone_color();
     let color = crate::paint::rgba(color(style, RULE_COLOR).unwrap_or_else(own));
-    (wide > Au(0) && color[3] > 0).then_some((wide, color))
+    let line = match &*line.to_ascii_lowercase() {
+        "dotted" => LineStyle::Dotted,
+        "dashed" => LineStyle::Dashed,
+        "double" => LineStyle::Double,
+        "ridge" | "inset" => LineStyle::Ridge,
+        "groove" | "outset" => LineStyle::Groove,
+        _ => LineStyle::Solid,
+    };
+    (wide > Au(0) && color[3] > 0).then_some((wide, color, line))
 }
 
 /// `resize`: whether the reader may make the box wider and higher.
@@ -1426,6 +1439,13 @@ pub fn balances(style: &ComputedValues) -> bool {
 #[must_use]
 pub fn fits_text(style: &ComputedValues) -> bool {
     value(style, FIELD).is_some_and(|v| v.eq_ignore_ascii_case("content"))
+}
+
+/// `box-decoration-break: clone` (CSS Fragmentation 4): each piece of a box has the edges of
+/// the whole one.
+#[must_use]
+pub fn clones(style: &ComputedValues) -> bool {
+    value(style, PIECES).is_some_and(|v| v.eq_ignore_ascii_case("clone"))
 }
 
 /// `text-decoration-skip-ink`: whether a line under text stops for what it meets.

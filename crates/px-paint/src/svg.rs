@@ -279,6 +279,8 @@ pub struct Inline {
     pub vector: Vector,
     /// A `viewBox` and no absolute size: fills the width it is given.
     pub ratio_only: bool,
+    /// Neither a `viewBox` nor a whole size: of no shape.
+    pub shapeless: bool,
 }
 
 /// The picture of each outermost inline `<svg>` in `arena`. `color_of` gives
@@ -335,6 +337,7 @@ pub fn inline_images(
                 inline: true,
             },
             ratio_only: doc.is_ratio_only(),
+            shapeless: doc.is_shapeless(),
         });
     }
     kept.docs.replace(known);

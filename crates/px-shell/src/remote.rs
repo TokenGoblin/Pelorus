@@ -130,6 +130,11 @@ fn join(last: &mut ToPage, next: &ToPage) -> bool {
                 by.1 = by.1.saturating_add(more.1);
                 true
             }
+            (Input::Drift(at, by), Input::Drift(to, more)) if at == to => {
+                by.0 = by.0.saturating_add(more.0);
+                by.1 = by.1.saturating_add(more.1);
+                true
+            }
             _ => false,
         },
         _ => false,

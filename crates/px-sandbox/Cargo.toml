@@ -29,9 +29,17 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Pipes",
     "Win32_System_Console",
     "Win32_Security_Cryptography",
+    "Win32_System_SystemInformation",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Registry",
 ] }
 
 [features]
 # §14.4: test-only capabilities live behind this and are scanned for in release
 # artifacts, because a flag being off is not evidence.
-testing = []
+testing = [
+    "windows-sys/Wdk_Foundation",
+    "windows-sys/Wdk_System_Threading",
+    "windows-sys/Win32_Networking_WinSock",
+    "windows-sys/Win32_System_Environment",
+]

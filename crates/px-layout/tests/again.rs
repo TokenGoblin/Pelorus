@@ -14,6 +14,7 @@ fn lay_out(body: &str) -> FragmentTree {
          .row { display: flex; gap: 8px } .fit { width: fit-content }
          .grid { display: grid; grid-template-columns: auto 1fr }
          .in { display: inline-block; padding: 0 7px } .big { font-size: 29px }
+         .rel { position: relative } i { position: absolute; top: 2px; right: -4px; padding: 5% }
          .narrow { width: 90px } b { font-weight: bold; padding: 0 3px }",
         "https://example.invalid/a.css",
     );
@@ -30,7 +31,7 @@ fn fresh(body: &str) -> FragmentTree {
         .expect("a page")
 }
 
-const PAGES: [&str; 9] = [
+const PAGES: [&str; 12] = [
     "<div class=row><p>One two three</p><p class=narrow>One two three four five</p></div>",
     // The same words in another width, size, wrapper and order.
     "<div class='row narrow'><p>One two three</p><p>One two three four five</p></div>",
@@ -43,6 +44,10 @@ const PAGES: [&str; 9] = [
     "<div class=grid><p>One two</p><p>\u{5d0}\u{5d1} One \u{5d2}</p><p>three</p></div>",
     "<div class=grid><p dir=rtl>One two</p><p>\u{5d0}\u{5d1} One \u{5d2}</p><p>three</p></div>",
     "<table class=fit><tr><td>One two</td><td>three</td></tr></table>One two",
+    "<p>One <a class=rel>two<i>3</i></a> three</p><p>One two <a class=rel><i>4</i></a></p>",
+    "<p>One <a class=rel>two four<i>3</i></a> three</p><div class=row><a class=rel>x<p>One two
+     three<i>5</i></p></a></div>",
+    "<p>One <a class=rel>two<i>31</i></a> three</p><a class=rel>x<p>One<i>5</i></p></a>",
 ];
 
 #[test]

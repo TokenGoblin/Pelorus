@@ -28,6 +28,11 @@ impl Table {
                     let mm = ((raw.min - sur).max(Au(0)), (raw.max - sur).max(Au(0)));
                     let h = resolve_block_size(&style, None, Au(0))
                         .map(|h| (h, border_box_sizing(&style)));
+                    if self.cells[i].rowspan == 1
+                        && let Some(row) = self.rows.get_mut(self.cells[i].row)
+                    {
+                        row.share = row.share.max(share_of(&style));
+                    }
                     let hide = style.get_inherited_table().clone_empty_cells()
                         == style::computed_values::empty_cells::T::Hide;
                     (mm, e, h, hide)

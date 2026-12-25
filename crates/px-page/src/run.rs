@@ -14,7 +14,7 @@ use px_css::scripted::{Keyframe, Scripted};
 use px_dom::form::{Flaw, Kind, Sent};
 use px_dom::{Node, NodeId};
 use px_ipc::page::PageId;
-use px_layout::geom::{LogicalSize, px};
+use px_layout::geom::{Au, LogicalSize, px};
 use px_script::{
     Blank, Boxed, Heartbeat, Held, Holds, Host, HostOptions, Limits, Outside, Pace, PageOptions,
     Pseudo, Sight, Stand, Stride, Wants, Within,
@@ -285,7 +285,13 @@ impl Live {
             let side = matches!(name, "left" | "top" | "right" | "bottom")
                 || name.starts_with("padding-")
                 || name.starts_with("margin-");
-            if !side || own != "auto" && !own.contains('%') {
+            let used = match name {
+                "transform" | "-webkit-transform" => own != "none",
+                "transform-origin" | "-webkit-transform-origin" => true,
+                "grid-template-columns" | "grid-template-rows" => !own.starts_with("subgrid"),
+                _ => side && (own == "auto" || own.contains('%')),
+            };
+            if !used {
                 return own;
             }
         }
@@ -293,6 +299,18 @@ impl Live {
         let Some(laid) = &self.laid else {
             return String::new();
         };
+        match name.strip_prefix("-webkit-").unwrap_or(name) {
+            "transform" => return laid.kept.transform(node).unwrap_or_default(),
+            "transform-origin" => return self.turns_at(node),
+            _ => {}
+        }
+        if name.starts_with("grid-template-")
+            && let Some(all) = laid.kept.tracks(node, name == "grid-template-rows")
+            && !all.is_empty()
+        {
+            let one = |a: &Au| format!("{}px", short(crate::boxes::css_px(*a, laid.zoom)));
+            return all.iter().map(one).collect::<Vec<_>>().join(" ");
+        }
         if let Some(used) = self.used_side(node, name) {
             return format!("{}px", short(used));
         }
@@ -330,6 +348,32 @@ impl Live {
         format!("{}px", short(used))
     }
 
+    /// The point that an element is turned around: pixels from the corner of its box, where
+    /// it has one.
+    fn turns_at(&self, node: NodeId) -> String {
+        let own = self.value(node, "transform-origin");
+        let Some(b) = self.boxed(node) else {
+            return own;
+        };
+        let mut words = own.split(' ');
+        let (mut all, mut whole) = (Vec::new(), [b.border[2], b.border[3]].into_iter());
+        while let Some(word) = words.next() {
+            let mut word = word.to_owned();
+            // `calc(50% + 3px)`.
+            while word.contains('(') && !word.ends_with(')') {
+                let Some(more) = words.next() else { break };
+                word = format!("{word} {more}");
+            }
+            let used = whole.next().and_then(|w| part_of(&word, w));
+            all.push(used.map_or(word, |px| format!("{}px", short(px))));
+        }
+        // How far in front it is, only if it is.
+        if all.len() == 3 && all.last().is_some_and(|z| z == "0px") {
+            all.pop();
+        }
+        all.join(" ")
+    }
+
     /// How much room there is for what an element holds, if it is laid out.
     pub(crate) fn room_in(&self, node: NodeId) -> Option<(f64, f64)> {
         let [_, _, wide, high] = self.boxed(node)?.client;
@@ -357,18 +401,38 @@ impl Live {
             let at = SIDES.iter().position(|side| name.ends_with(side))?;
             return self.used_paddings(node).get(at).copied();
         }
-        let out = self.is_out(node);
-        if !inner && !out {
+        let place = self.value(node, "position");
+        let out = matches!(place.as_str(), "absolute" | "fixed");
+        if !inner && !out && place != "relative" {
             return None;
         }
         let b = self.boxed(node)?;
-        let up = self.holder(node, &b, out)?;
-        let around = self.boxed(up)?;
+        if !inner && !out && auto {
+            // It goes the other way by as much as the other side says, or stays.
+            let other = match name {
+                "left" => "right",
+                "right" => "left",
+                "top" => "bottom",
+                _ => "top",
+            };
+            let there = self.value(node, other);
+            if there == "auto" {
+                return Some(0.0);
+            }
+            let there = part_of(&there, 0.0).filter(|_| !there.contains('%'));
+            return there.or_else(|| self.used_side(node, other)).map(|v| -v);
+        }
+        let up = self.holder(node, &b, out);
+        let around = match up {
+            Some(up) => self.boxed(up)?,
+            None if place == "fixed" => self.window_box(),
+            None => return None,
+        };
         // The box that it is in: the padding box of one that holds it, or the content box.
         let [left, right, top, bottom] = if out {
             [0.0; 4]
         } else {
-            self.used_paddings(up)
+            up.map_or([0.0; 4], |up| self.used_paddings(up))
         };
         let x = around.border[0] + around.client[0] + left;
         let y = around.border[1] + around.client[1] + top;
@@ -377,8 +441,18 @@ impl Live {
         if inner && !auto {
             return part_of(&own, wide);
         }
+        if !inner && !out {
+            let along = matches!(name, "left" | "right");
+            return part_of(&own, if along { wide } else { high });
+        }
         let margin = |side: &str| part_of(&self.value(node, side), wide).unwrap_or(0.0);
         let [left, top, w, h] = b.border;
+        let laid = self.laid.as_ref()?;
+        let moved = laid.kept.moved_in(node, up);
+        let (left, top) = (
+            left - crate::boxes::css_px(moved.0, laid.zoom),
+            top - crate::boxes::css_px(moved.1, laid.zoom),
+        );
         Some(match name {
             // One that is as large as the room that is left.
             "margin-left" => left - x,
@@ -389,6 +463,18 @@ impl Live {
             "bottom" => y + high - top - h - margin("margin-bottom"),
             _ => 0.0,
         })
+    }
+
+    /// What is seen of the page, as a box.
+    fn window_box(&self) -> Boxed {
+        let part = 100.0 / f64::from(self.laid.as_ref().map_or(100, |l| l.zoom).max(1));
+        let (w, h) = self.sight_size();
+        let size = [0.0, 0.0, f64::from(w) * part, f64::from(h) * part];
+        Boxed {
+            border: size,
+            client: size,
+            ..Boxed::default()
+        }
     }
 
     fn value(&self, node: NodeId, name: &str) -> String {

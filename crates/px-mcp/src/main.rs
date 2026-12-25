@@ -19,7 +19,6 @@ use px_mcp::talk::{Out, Talk};
 fn main() -> ExitCode {
     // As in `px-net`: this takes away its own ability to open, connect, execute or
     // enumerate before it reads anything, and the window asks the kernel whether it did.
-    #[cfg(target_os = "linux")]
     if let Err(error) = px_sandbox::enter_content_profile() {
         eprintln!("px-mcp: {error}");
         return ExitCode::FAILURE;

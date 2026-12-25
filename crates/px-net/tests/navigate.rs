@@ -130,21 +130,14 @@ impl Site {
 
 fn form(from: &Document, url: &str, body: &str) -> Ask {
     Ask {
-        frame: None,
         url: url.to_string(),
         post: Some(Arc::new(Post {
             content_type: "application/x-www-form-urlencoded".into(),
             body: body.as_bytes().to_vec(),
         })),
         from: Some(Arc::clone(&from.source)),
-        acted: false,
         form: true,
-        taker: None,
-        anew: false,
-        as_it_is: false,
-        named: None,
-        saves: false,
-        refers: None,
+        ..Ask::default()
     }
 }
 

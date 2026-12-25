@@ -1991,6 +1991,53 @@ interface PermissionStatus : EventTarget {
   attribute EventHandler onchange;
 };
 
+// Notifications (https://notifications.spec.whatwg.org/). No site may put anything on the
+// screen of the reader: that is what each of them is told, and nobody is asked. It is here
+// because pages look at `Notification.permission` without looking first whether it is there.
+[Exposed=Window]
+interface Notification : EventTarget {
+  [PxEngine] constructor(DOMString title, optional NotificationOptions options = {});
+  static readonly attribute DOMString permission;
+  [PxEngine] static any requestPermission(optional any deprecatedCallback);
+  static readonly attribute unsigned long maxActions;
+  readonly attribute DOMString title;
+  readonly attribute DOMString body;
+  readonly attribute DOMString tag;
+  attribute EventHandler onclick;
+  attribute EventHandler onshow;
+  attribute EventHandler onerror;
+  attribute EventHandler onclose;
+  undefined close();
+};
+
+dictionary NotificationOptions {
+  DOMString body = "";
+  DOMString tag = "";
+};
+
+// Geolocation (https://w3c.github.io/geolocation/). No site is told where the reader is, and
+// nobody is asked: a page that looks for the nearest shop hears so at once, and shows its field
+// for a town.
+[Exposed=Window]
+interface Geolocation {
+  [PxEngine] undefined getCurrentPosition(any successCallback, optional any errorCallback, optional any options);
+  [PxEngine] long watchPosition(any successCallback, optional any errorCallback, optional any options);
+  undefined clearWatch(long watchId);
+};
+
+[Exposed=Window]
+interface GeolocationPositionError {
+  const unsigned short PERMISSION_DENIED = 1;
+  const unsigned short POSITION_UNAVAILABLE = 2;
+  const unsigned short TIMEOUT = 3;
+  readonly attribute unsigned short code;
+  readonly attribute DOMString message;
+};
+
+partial interface Navigator {
+  readonly attribute Geolocation geolocation;
+};
+
 // Storage (https://storage.spec.whatwg.org/). What is said is the same for every site and
 // reader.
 [Exposed=Window]

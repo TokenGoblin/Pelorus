@@ -2,12 +2,15 @@
 
 //! DEFLATE, zlib, gzip and Brotli decompression for hostile input (ADR 053).
 //!
-//! Every function takes the most bytes it may produce and stops there.
+//! Every function takes the most bytes it may produce and stops there. [`stream`] unpacks what
+//! has not all come yet.
 
+mod bits;
 pub mod brotli;
 mod brotli_tables;
 pub mod gzip;
 pub mod inflate;
+pub mod stream;
 
 /// Why decompression stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

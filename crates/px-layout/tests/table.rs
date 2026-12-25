@@ -505,3 +505,35 @@ fn layout_table_a_folded_row_takes_no_room() {
     );
     assert_eq!(r[0].3, 5 + 10 + 5 + 10 + 5);
 }
+
+/// css-tables-3, section 3.9.3: what a table is taller than its rows goes to those that are
+/// a share of it, then to those that say nothing, and only then to those that say how tall
+/// they are.
+#[test]
+fn layout_table_the_rows_that_say_nothing_get_what_is_left() {
+    let tall = |a: &str, b: &str| {
+        let row = |h: &str| format!("<tr style='height:{h}'><td>a");
+        let table = format!("<table style='height:100px'>{}{}</table>", row(a), row(b));
+        let r = t(&table, "");
+        let rows: Vec<i32> = r.iter().map(|r| r.3).collect();
+        // The table, what is in it, the group and then each row with its cell.
+        (rows[rows.len() - 4], rows[rows.len() - 2])
+    };
+    assert_eq!(tall("20px", "auto"), (20, 80));
+    assert_eq!(tall("30px", "20px"), (60, 40));
+    assert_eq!(tall("40%", "20px"), (80, 20));
+}
+
+/// A cell of no width is as wide as what is in it has to be, and the others take the rest.
+#[test]
+fn layout_table_a_cell_of_no_width_takes_what_it_needs() {
+    let wide = |w: &str| {
+        let r = t(
+            &format!("<table style='width:200px'><tr><td style='width:{w}'>aa bb<td>c</table>"),
+            "",
+        );
+        (r[3].2, r[4].2)
+    };
+    assert_eq!(wide("0"), (20, 180));
+    assert_eq!(wide("1px"), (20, 180));
+}

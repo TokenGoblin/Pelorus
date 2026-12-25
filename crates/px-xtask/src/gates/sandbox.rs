@@ -78,23 +78,13 @@ pub const ESCAPE_LINUX: Suite = (
     "crates/px-content/tests/sandbox_escape.rs",
 );
 
-/// Gate item "escape-attempts" on Windows. This is NOT the same evidence and
-/// the gate says so on every run ([`WINDOWS_ESCAPE_NOTE`]): the Windows content
-/// process has no stage two and no in-process probe, so what is checked is what
-/// the parent can read back from the OS about the real content binary under the
-/// real profile, plus a test that pins the absence of stage two so it cannot be
-/// added without this item being revisited.
+/// Gate item "escape-attempts" on Windows: the same question of the same binary, with the
+/// attempts that mean something there (ADR 122).
 pub const ESCAPE_WINDOWS: Suite = (
     "escape-attempts",
     "sandbox_escape_windows",
     "crates/px-content/tests/sandbox_escape_windows.rs",
 );
-
-/// Printed by the gate on Windows, next to the item, so the weaker evidence is
-/// visible in every CI log rather than only in docs.
-pub const WINDOWS_ESCAPE_NOTE: &str = "escape-attempts on Windows: parent-side readback of the creation-time profile only; \
-the in-process escape attempts (open, connect, spawn, clipboard, devices) are Linux-only \
-until a Windows stage two exists (docs/research/phase-17-windows-unverified.md)";
 
 /// The suites this gate holds `windows` (or Linux and everything else) to. The
 /// two lists have the same item names in the same order: an item cannot be
@@ -360,10 +350,7 @@ pub fn run(g: &mut Gate, root: &Path, _args: &[String]) {
         g.fail("cargo is not on PATH");
         return;
     }
-    if cfg!(windows) {
-        g.info(WINDOWS_ESCAPE_NOTE);
-    }
-    suites::check_suites(g, root, &suites_for(cfg!(windows)));
+    suites::check_suites_built_with(g, root, &suites_for(cfg!(windows)), "testing");
 
     g.info(
         "cargo test --workspace --locked --no-fail-fast --features testing (PX_REQUIRE_SANDBOX=1)",
@@ -419,11 +406,10 @@ mod tests {
     }
 
     #[test]
-    fn the_windows_escape_item_has_its_own_filter_and_says_it_is_weaker() {
+    fn the_windows_escape_item_has_its_own_filter() {
         assert_ne!(ESCAPE_WINDOWS.1, ESCAPE_LINUX.1);
         assert!(ESCAPE_WINDOWS.1.contains("windows"));
         assert!(ESCAPE_WINDOWS.2.contains("windows"));
-        assert!(WINDOWS_ESCAPE_NOTE.contains("Linux-only"));
     }
 
     #[test]

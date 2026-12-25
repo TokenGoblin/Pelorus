@@ -268,6 +268,17 @@ fn lay(dst: &mut Canvas, src: &Canvas, at: (i32, i32), part: Pixels, alpha: u8) 
     }
 }
 
+/// How a page is scrolled by the reader's hand.
+#[derive(Copy, Clone, PartialEq, Eq)]
+pub(super) enum Turning {
+    /// By so many pixels.
+    Wheel,
+    /// By a wheel that goes by notches.
+    Notch,
+    /// By itself, towards the pointer.
+    Drift,
+}
+
 impl Shell {
     // -- who is in whom -----------------------------------------------------------
 
@@ -739,7 +750,7 @@ impl Shell {
             ..Target::web(&u)
         });
         let home = arrived.home(tab.0);
-        let body = arrived.body.clone();
+        let (body, more) = (arrived.body.clone(), arrived.more);
         let mut doc = Doc::new(tab, arrived, load);
         doc.inside = Some((page, frame));
         doc.at = at;
@@ -748,7 +759,7 @@ impl Shell {
         self.pages.open(id.page(), &home, opening);
         self.tell_looks();
         self.place(id, None, fragment);
-        self.send_body(id, &body);
+        self.send_body(id, &body, !more);
     }
 
     /// The page of a frame can be shown: it takes the place of what was there. Whether it is
@@ -1000,12 +1011,12 @@ impl Shell {
         let Some((around, _)) = d.inside.filter(|_| by != (0, 0)) else {
             return;
         };
-        let Some((at, mods, notch)) = self.wheel_at.filter(|_| self.is_in_active(doc)) else {
+        let Some((at, mods, how)) = self.wheel_at.filter(|_| self.is_in_active(doc)) else {
             return;
         };
         let corner = self.corner_of(around);
         let at = (at.0 - corner.0, at.1 - corner.1);
-        self.turn_wheel(around, at, by, (mods, notch));
+        self.turn_wheel(around, at, by, (mods, how));
     }
 
     pub(super) fn turn_wheel(
@@ -1013,7 +1024,7 @@ impl Shell {
         doc: DocId,
         at: (i32, i32),
         by: (i32, i32),
-        (mods, notch): (px_ipc::page::Mods, bool),
+        (mods, how): (px_ipc::page::Mods, Turning),
     ) {
         let settled = self.is_settled(doc);
         if let Some(d) = self.docs.get_mut(&doc) {
@@ -1023,10 +1034,10 @@ impl Shell {
             let add = |n: i32, by: i32| n.saturating_add(by.saturating_abs());
             d.turned = (add(d.turned.0, by.0), add(d.turned.1, by.1));
         }
-        let turned = if notch {
-            Input::Notch(at, by, mods)
-        } else {
-            Input::Wheel(at, by, mods)
+        let turned = match how {
+            Turning::Wheel => Input::Wheel(at, by, mods),
+            Turning::Notch => Input::Notch(at, by, mods),
+            Turning::Drift => Input::Drift(at, by),
         };
         self.tell_input(doc, turned);
     }

@@ -3,8 +3,11 @@
 //!
 //! What a page may see of an answer is decided by how the answer begins, before the first
 //! byte of its body is passed on, by the checks that every other answer goes through. One
-//! that must be whole to be checked (`integrity`), one that can be kept for the next time and
-//! one that is packed are waited for as ever.
+//! that must be whole to be checked (`integrity`) and one that can be kept for the next time
+//! are waited for as ever.
+//!
+//! A page is shown while it comes, too ([`Page`]). It is also kept as it comes, for the next
+//! time, and what has come when a connection breaks is what there is.
 
 use std::io::Write;
 use std::sync::Arc;
@@ -12,6 +15,7 @@ use std::sync::Arc;
 use px_websec::cors::Header;
 
 use crate::http1::{Framing, ResponseHead};
+use crate::secure::{DocumentFacts, ResponseView};
 use px_websec::cors::Tainting;
 
 /// What a page may know of an answer that has begun.
@@ -22,6 +26,36 @@ pub struct Begun {
     pub url: String,
     pub redirected: bool,
     pub headers: Vec<Header>,
+}
+
+/// Where an answer goes while it comes.
+pub enum Ear {
+    /// All of it goes there, and is kept nowhere else.
+    All(Box<dyn Write + Send>),
+    /// It goes there too, for as long as that takes it.
+    Also(Box<dyn Write + Send>),
+}
+
+/// Somebody who shows a page while it comes.
+pub(crate) trait Page: Send + Sync {
+    /// It has begun like this, and everything that its beginning decides is decided. `None` to
+    /// wait for all of it.
+    fn begins(&self, view: ResponseView, facts: DocumentFacts) -> Option<Box<dyn Write + Send>>;
+}
+
+impl std::fmt::Debug for dyn Page {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Page")
+    }
+}
+
+/// Whether the answer that begins like this is a page that can be shown while it comes.
+pub(crate) fn is_page(head: &ResponseHead) -> bool {
+    let kind = head.header("content-type").unwrap_or_default();
+    let kind = kind.split(';').next().unwrap_or_default().trim();
+    let html = ["text/html", "application/xhtml+xml"];
+    let html = html.iter().any(|k| k.eq_ignore_ascii_case(kind));
+    html && (200..300).contains(&head.status) && !matches!(head.status, 204 | 205)
 }
 
 /// Somebody who reads an answer while it comes.
@@ -56,8 +90,7 @@ pub(crate) fn goes_on(method: &str, head: &ResponseHead) -> bool {
             || says.iter().all(|n| head.header(n).is_none())
     };
     let open = !matches!(head.framing, Framing::Length(_) | Framing::Empty);
-    // A packed one has to be here to be opened.
-    (200..300).contains(&head.status) && open && !crate::save::is_coded(head) && (known || unkept())
+    (200..300).contains(&head.status) && open && (known || unkept())
 }
 
 /// Where the body of an answer goes that the page may not have.
@@ -122,7 +155,7 @@ mod tests {
         ));
         assert!(!of("GET", Framing::Chunked, &[text, ("etag", "1")]));
         assert!(!of("POST", Framing::Length(9), &[text]));
-        assert!(!of(
+        assert!(of(
             "POST",
             Framing::Chunked,
             &[text, ("content-encoding", "br")]

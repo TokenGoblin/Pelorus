@@ -171,6 +171,20 @@ pub fn cargo_available(root: &Path) -> bool {
 /// listing)`.
 pub type Reporter = fn(&mut Gate, &str, &str, &str, &Problem, &str);
 
+/// As [`check_suites`], of a workspace that is built with these features. The listing has
+/// to be of the build that the gate then runs: what only that one has is not in the other.
+pub fn check_suites_built_with(g: &mut Gate, root: &Path, suites: &[Suite], features: &str) {
+    let list = |extra: &[&str]| {
+        let mut a = vec!["test", "--workspace", "--locked", "--features", features];
+        a.extend_from_slice(&["--", "--list"]);
+        a.extend_from_slice(extra);
+        cargo_stdout(root, &a).unwrap_or_default()
+    };
+    judge_all(g, root, suites, &list, |g, item, filter, home, p, _| {
+        g.fail(problem_message(item, filter, home, p));
+    });
+}
+
 /// Judge every suite against the workspace's real test listing, using the
 /// shared wording.
 pub fn check_suites(g: &mut Gate, root: &Path, suites: &[Suite]) {
@@ -181,9 +195,19 @@ pub fn check_suites(g: &mut Gate, root: &Path, suites: &[Suite]) {
 
 /// As [`check_suites`], with the gate supplying the failure report.
 pub fn check_suites_with(g: &mut Gate, root: &Path, suites: &[Suite], report: Reporter) {
-    let ignored = list_tests(root, &["--ignored"]);
+    judge_all(g, root, suites, &|extra| list_tests(root, extra), report);
+}
+
+fn judge_all(
+    g: &mut Gate,
+    root: &Path,
+    suites: &[Suite],
+    list: &dyn Fn(&[&str]) -> String,
+    report: Reporter,
+) {
+    let ignored = list(&["--ignored"]);
     for (item, filter, home) in suites {
-        let listed = list_tests(root, &[filter]);
+        let listed = list(&[filter]);
         let src = std::fs::read(root.join(home))
             .ok()
             .map(|b| String::from_utf8_lossy(&b).into_owned());

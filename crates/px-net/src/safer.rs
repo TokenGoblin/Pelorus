@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use px_websec::origin::{Host, Url};
 
-use crate::browse::Ask;
+use crate::browse::{Ask, Coming, Document};
 use crate::fetch::FetchError;
 use crate::psl::PublicSuffixList;
 use crate::save::{Answer, Taker};
@@ -82,15 +82,15 @@ pub(crate) fn is_not_there(why: &FetchError) -> bool {
     )
 }
 
-/// A [`Taker`] that is watched for whether it took anything: then the answer was there, and is
-/// not asked for twice.
-pub(crate) struct Seen {
-    by: Arc<dyn Taker>,
+/// A [`Taker`], or somebody who shows a page while it comes, that is watched for whether it took
+/// anything: then the answer was there, and is not asked for twice.
+pub(crate) struct Seen<T: ?Sized> {
+    by: Arc<T>,
     begun: AtomicBool,
 }
 
-impl Seen {
-    pub(crate) fn new(by: Arc<dyn Taker>) -> Seen {
+impl<T: ?Sized> Seen<T> {
+    pub(crate) fn new(by: Arc<T>) -> Seen<T> {
         Seen {
             by,
             begun: AtomicBool::new(false),
@@ -102,7 +102,15 @@ impl Seen {
     }
 }
 
-impl Taker for Seen {
+impl Coming for Seen<dyn Coming> {
+    fn begins(&self, page: Document) -> Option<Box<dyn Write + Send>> {
+        let into = self.by.begins(page)?;
+        self.begun.store(true, Ordering::Relaxed);
+        Some(into)
+    }
+}
+
+impl Taker for Seen<dyn Taker> {
     fn take(&self, answer: &Answer<'_>) -> Option<Box<dyn Write + Send>> {
         let into = self.by.take(answer)?;
         self.begun.store(true, Ordering::Relaxed);

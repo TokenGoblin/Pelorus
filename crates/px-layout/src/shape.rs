@@ -14,7 +14,8 @@ use style::properties::ComputedValues;
 use style::values::computed::Size;
 
 use crate::block::{
-    Bounds, Edges, block_bounds, computed_style, is_border_box, resolve_block_size, resolve_edges,
+    Bounds, Edges, block_bounds, computed_style, is_absolutely_positioned, is_border_box,
+    is_positioned, resolve_block_size, resolve_edges,
 };
 use crate::geom::au;
 
@@ -57,9 +58,20 @@ fn inner(edges: &Edges) -> (Au, Au) {
     )
 }
 
+/// How a height comes from that of the box around.
+enum By {
+    /// It is stated as a share of it.
+    Share,
+    /// It is all of it, but for the margins.
+    Line,
+    /// It is what `top` and `bottom` leave.
+    Insets,
+}
+
 /// How tall the content box of `node` is as far as its style and those of the boxes around it
-/// say, before anything is laid out: a stated height, a share of one, or that of the line of
-/// a flex container that it is stretched to. What it says does not depend on who asks.
+/// say, before anything is laid out: a stated height, a share of one, that of the line of
+/// a flex container that it is stretched to, or what is between a `top` and a `bottom`. What it
+/// says does not depend on who asks.
 pub(crate) fn definite_height(
     dom: px_css::view::Dom<'_>,
     arena: &Arena,
@@ -76,35 +88,69 @@ pub(crate) fn definite_height(
         if let Some(own) = resolve_block_size(&style, None, around) {
             break block_bounds(&style, None, around).clamp(own);
         }
-        let above = around_it(dom, arena, at)?;
-        let stretched = matches!(style.clone_height(), Size::Auto);
-        if asked.len() == DEEP || stretched && !crate::flex::stretches(&above.1, &style) {
+        if asked.len() == DEEP {
             return None;
         }
-        asked.push((style, edges, stretched));
+        let auto = matches!(style.clone_height(), Size::Auto);
+        let away = is_absolutely_positioned(&style);
+        let above = around_it(dom, arena, at, away)?;
+        let by = match (auto, away) {
+            (false, _) => By::Share,
+            (true, true) => By::Insets,
+            (true, false) if crate::flex::stretches(&above.1, &style) => By::Line,
+            (true, false) => return None,
+        };
+        // What is out of the flow is in the padding of its box as well.
+        let pad = if away {
+            resolve_edges(&above.1, Au(0)).padding.block_sum()
+        } else {
+            Au(0)
+        };
+        asked.push((style, edges, by, pad));
         (at, style) = above;
     };
-    while let Some((style, edges, stretched)) = asked.pop() {
+    while let Some((style, edges, by, pad)) = asked.pop() {
         let around = inner(&edges).1;
-        let own = if stretched {
-            (height - around - edges.margin.block_sum()).max(Au(0))
-        } else {
-            resolve_block_size(&style, Some(height), around)?
+        height += pad;
+        let own = match by {
+            By::Share => resolve_block_size(&style, Some(height), around)?,
+            By::Line => (height - around - edges.margin.block_sum()).max(Au(0)),
+            By::Insets => {
+                let (top, bottom) = (&style.get_position().top, &style.get_position().bottom);
+                let far = inset(top, height)? + inset(bottom, height)?;
+                (height - far - around - edges.margin.block_sum()).max(Au(0))
+            }
         };
         height = block_bounds(&style, Some(height), around).clamp(own);
     }
     Some(height)
 }
 
-/// The box that `node` is in, with its style. None for what is out of the flow.
-fn around_it(dom: px_css::view::Dom<'_>, arena: &Arena, node: NodeId) -> Option<(NodeId, Style)> {
-    if crate::block::is_absolutely_positioned(&*computed_style(dom, node)?) {
-        return None;
+/// A `top` or a `bottom` in a box so tall.
+fn inset(value: &style::values::computed::position::Inset, tall: Au) -> Option<Au> {
+    use style::values::generics::position::Inset;
+    match value {
+        Inset::LengthPercentage(lp) => Some(lp.to_used_value(tall)),
+        _ => None,
     }
+}
+
+/// The box that `node` is in, with its style, or with `away` the one that it is placed in.
+fn around_it(
+    dom: px_css::view::Dom<'_>,
+    arena: &Arena,
+    node: NodeId,
+    away: bool,
+) -> Option<(NodeId, Style)> {
     let mut at = arena.get(node)?.parent()?;
     loop {
         let style = computed_style(dom, at)?;
-        if !style.clone_display().is_contents() {
+        let is_it = if away {
+            is_positioned(&style)
+        } else {
+            !style.clone_display().is_contents()
+        };
+        if is_it {
             return Some((at, style));
         }
         at = arena.get(at)?.parent()?;

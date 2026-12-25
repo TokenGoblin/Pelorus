@@ -209,8 +209,8 @@ fn a_button_that_a_page_makes_round_is_round() {
         let page = format!("<style>{ours} button{{width:50px;height:50px;{css}}}</style><button>");
         only_shape(&list_for(&page)).corners[0].shape
     };
-    assert_eq!(shape("border-width: 0"), CornerShape::SQUIRCLE);
-    assert_eq!(shape("border-width: 0; zoom: 1.5"), CornerShape::SQUIRCLE);
+    assert_eq!(shape(""), CornerShape::SQUIRCLE);
+    assert_eq!(shape("zoom: 1.5"), CornerShape::SQUIRCLE);
     assert_eq!(
         shape("border-width: 0; border-radius: 50%"),
         CornerShape::ROUND
@@ -221,6 +221,29 @@ fn a_button_that_a_page_makes_round_is_round() {
     );
     let both = "border-width: 0; border-radius: 25px; corner-shape: squircle";
     assert_eq!(shape(both), CornerShape::SQUIRCLE);
+}
+
+#[test]
+fn a_button_that_a_page_gives_another_look_is_square() {
+    let ours = px_css::controls::SHEET;
+    let rounded = |what: &str, css: &str| {
+        let page = format!("<style>{ours} button, input {{ {css} }}</style>{what}");
+        let list = list_for(&page);
+        list.items
+            .iter()
+            .any(|i| matches!(i, Item::FillRoundedRect { .. }))
+    };
+    for what in ["<button>x</button>", "<input>"] {
+        assert!(rounded(what, "color: red; padding: 9px"), "{what}");
+        assert!(!rounded(what, "background: #cde"), "{what}");
+        assert!(!rounded(what, "border: 0; background: #fff"), "{what}");
+        assert!(!rounded(what, "border-color: red"), "{what}");
+        assert!(
+            rounded(what, "border-color: red; border-radius: 6px"),
+            "{what}"
+        );
+        assert!(!rounded(what, "border-radius: 0"), "{what}");
+    }
 }
 
 #[test]

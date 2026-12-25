@@ -1,6 +1,7 @@
 //! Scheduling a table's boxes and placing them once the cells are laid out.
 
 use super::*;
+use crate::geom::au;
 
 /// What a cell or caption is told about itself before it is entered.
 #[derive(Clone, Copy)]
@@ -377,13 +378,7 @@ impl Table {
         let wanted = bounds.clamp(self.specified_height.map_or(base, |h| h + outside));
         let target = base.max(wanted);
         if target > base && nrows > 0 {
-            let weights: Vec<i64> = row_base.iter().map(|h| i64::from(h.0)).collect();
-            for (h, d) in row_base
-                .iter_mut()
-                .zip(columns::split(target - base, &weights))
-            {
-                *h += d;
-            }
+            self.share_out(&mut row_base, target - base);
         }
         for (r, row) in self.rows.iter_mut().enumerate() {
             row.height = row_base[r];
@@ -638,6 +633,56 @@ impl Table {
             }
         }
         out
+    }
+
+    /// Give rows that are `heights` tall `extra` more between them (CSS Tables 3, "height
+    /// distribution algorithm", as the other browsers have it): first to those that ask for a
+    /// part of the whole, until they have it, then to those that ask for nothing, and to those
+    /// that say how tall they are only where there is no other.
+    fn share_out(&self, heights: &mut [Au], mut extra: Au) {
+        let units = |h: Au| i64::from(h.max(Au(0)).0);
+        let give = |heights: &mut [Au], much: Au, weights: &[i64]| {
+            for (h, d) in heights.iter_mut().zip(columns::split(much, weights)) {
+                *h += d;
+            }
+        };
+        let whole = units(heights.iter().copied().sum::<Au>() + extra);
+        let short: Vec<i64> = self
+            .rows
+            .iter()
+            .zip(heights.iter())
+            .map(|(row, h)| {
+                let part = if row.folded { 0 } else { row.share };
+                (whole * part / 10_000 - units(*h)).max(0)
+            })
+            .collect();
+        let need = short.iter().sum::<i64>().min(units(extra));
+        if need > 0 {
+            let need = au(need as i32);
+            give(heights, need, &short);
+            extra -= need;
+        }
+        let says = |row: &super::Row| {
+            let cell = |ci: &usize| {
+                let c = &self.cells[*ci];
+                c.rowspan == 1 && c.spec_h.is_some()
+            };
+            row.spec_h.is_some() || row.cells.iter().any(cell)
+        };
+        let weights = |of: &dyn Fn(&super::Row, i64) -> i64| -> Vec<i64> {
+            let all = self.rows.iter().zip(heights.iter());
+            all.map(|(row, h)| if row.folded { 0 } else { of(row, units(*h)) })
+                .collect()
+        };
+        let choices = [
+            weights(&|row, h| if says(row) { 0 } else { h }),
+            weights(&|row, h| i64::from(h == 0 && !says(row))),
+            weights(&|_, h| h),
+            weights(&|_, _| 1),
+        ];
+        if let Some(weights) = choices.iter().find(|w| w.iter().any(|w| *w > 0)) {
+            give(heights, extra, weights);
+        }
     }
 
     fn rows_heights(&self) -> Vec<Au> {

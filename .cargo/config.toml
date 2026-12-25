@@ -1,3 +1,8 @@
 # `cargo xtask <gate>` runs a repository gate (ADR 032; crates/px-xtask).
 [alias]
 xtask = "run --quiet --package px-xtask --"
+
+# The programs of the browser bring along what they use of the C runtime. The computer of the
+# reader need not have it, and the processes that read pages may not look for it (ADR 122).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

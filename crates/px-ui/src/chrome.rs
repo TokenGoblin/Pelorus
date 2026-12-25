@@ -1005,6 +1005,7 @@ impl Chrome {
             Command::ReopenTab => vec![Effect::App(AppRequest::ReopenTab)],
             Command::NewWindow => vec![Effect::App(AppRequest::NewWindow)],
             Command::PrivateWindow => vec![Effect::App(AppRequest::PrivateWindow)],
+            Command::Privacy => vec![Effect::App(AppRequest::Privacy)],
             Command::CloseTab => self.tabs.close_active(),
             Command::NextTab => self.tabs.select_relative(1),
             Command::PrevTab => self.tabs.select_relative(-1),

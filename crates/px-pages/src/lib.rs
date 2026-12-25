@@ -18,8 +18,10 @@ pub const NAMES: &[&str] = &["newtab", "privacy", "version", "error"];
 
 /// The page of a tab in which nothing is open.
 pub const NEW_TAB: &str = include_str!("../pages/newtab.html");
-const PRIVACY: &str = include_str!("../pages/privacy.html");
-const VERSION: &str = include_str!("../pages/version.html");
+/// What the browser keeps, what it sends, and what others can see.
+pub const PRIVACY: &str = include_str!("../pages/privacy.html");
+/// Which version it is.
+pub const VERSION: &str = include_str!("../pages/version.html");
 const ERROR: &str = include_str!("../pages/error.html");
 
 /// The phase progress data the version page charts, as maintained in

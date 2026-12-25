@@ -78,6 +78,11 @@ feature, only more of its items.
    token and lowers it, and applies and reads back the limits on a probe job,
    rather than assuming either works.
 
+## Since then
+
+The restricting SID and the second stage are there, and reads and the network are taken away
+(ADR 122, 2026-12-25). What is said below of both is how it was before.
+
 ## Consequences
 
 - Windows has a memory cap, a tree kill, UI/clipboard isolation, no child

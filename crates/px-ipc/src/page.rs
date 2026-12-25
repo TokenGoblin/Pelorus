@@ -570,6 +570,9 @@ pub enum Input {
     /// As [`Input::Wheel`], of a wheel that goes by notches: the page comes there in a moment
     /// and not at once.
     Notch((i32, i32), (i32, i32), Mods),
+    /// As [`Input::Wheel`], of a page that goes on by itself: no wheel was turned, and the page
+    /// hears of none.
+    Drift((i32, i32), (i32, i32)),
 }
 
 /// Where the wheel was turned, how far, and what was held down.
@@ -581,6 +584,7 @@ impl Input {
     pub fn turn(&self) -> Option<Turn> {
         match self {
             Self::Wheel(at, by, mods) | Self::Notch(at, by, mods) => Some((*at, *by, *mods)),
+            Self::Drift(at, by) => Some((*at, *by, Mods::default())),
             _ => None,
         }
     }
@@ -1776,6 +1780,12 @@ pub enum FromPage {
         top: i32,
         high: i32,
     },
+    /// The reader pressed the middle button in it where there is no link, and it can be
+    /// scrolled from there.
+    Adrift {
+        /// The page.
+        page: PageId,
+    },
 }
 
 /// How a page would have a lock ([`FromPage::Lock`]).
@@ -1877,6 +1887,7 @@ impl FromPage {
             | Self::Shelve { page, .. }
             | Self::Asks { page, .. }
             | Self::Shows { page, .. }
+            | Self::Adrift { page }
             | Self::Holds { page, .. }
             | Self::Stays { page, .. }
             | Self::Takes { page, .. }

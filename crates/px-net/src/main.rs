@@ -30,9 +30,7 @@ const MAX_REQUEST: usize = 64 << 20;
 fn main() -> ExitCode {
     // Before the channel is read and before there is a thread, this takes away its own
     // ability to open, connect, execute or enumerate. The window does not trust that it
-    // happened: it asks the kernel. Windows has no second stage yet (ADR 048), and there
-    // the process keeps the profile it was made with.
-    #[cfg(target_os = "linux")]
+    // happened: it asks the kernel.
     if let Err(error) = px_sandbox::enter_content_profile() {
         eprintln!("px-net: {error}");
         return ExitCode::FAILURE;
@@ -92,24 +90,21 @@ fn serve() -> Result<(), IpcError> {
     loop {
         let message = channel.recv::<ToNet>()?;
         let line = message.line();
-        let config = match (&message, &config) {
-            (
-                ToNet::Roots {
-                    ders,
-                    built_in,
-                    last,
-                },
-                None,
-            ) => {
-                roots.add(ders.as_slice().iter().map(|d| d.as_slice()), *built_in);
-                if *last {
-                    let one = std::mem::take(&mut roots).config();
-                    config = Some([tls::offering_many(&one), one]);
-                }
-                continue;
+        if let ToNet::Roots {
+            ders,
+            built_in,
+            last,
+        } = &message
+        {
+            roots.add(ders.as_slice().iter().map(|d| d.as_slice()), *built_in);
+            if *last {
+                let one = std::mem::take(&mut roots).config();
+                config = Some([tls::offering_many(&one), one]);
             }
-            (ToNet::Roots { .. }, Some(_)) | (_, None) => return Err(IpcError::Malformed),
-            (_, Some(c)) => c,
+            continue;
+        }
+        let Some(config) = &config else {
+            return Err(IpcError::Malformed);
         };
         let Some(line) = line else {
             return Err(IpcError::Malformed);

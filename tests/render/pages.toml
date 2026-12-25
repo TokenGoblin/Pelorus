@@ -525,3 +525,15 @@ source = "tests/render/pages/flex-shapes.html"
 [[page]]
 id = "words-together"
 source = "tests/render/pages/words-together.html"
+
+[[page]]
+id = "in-links"
+source = "tests/render/pages/in-links.html"
+
+[[page]]
+id = "shares-and-lines"
+source = "tests/render/pages/shares-and-lines.html"
+
+[[page]]
+id = "pieces-again"
+source = "tests/render/pages/pieces-again.html"

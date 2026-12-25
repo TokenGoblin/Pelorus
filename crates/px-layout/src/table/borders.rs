@@ -8,7 +8,7 @@
 //! suppressed in `px_css::paint`).
 
 use super::*;
-use px_css::paint::{CollapsedSide, collapsed_sides};
+use px_css::paint::{CollapsedSide, LineStyle, collapsed_sides};
 
 /// Where a candidate border came from, in ascending precedence.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -60,10 +60,10 @@ pub(super) struct Resolved {
     v: Vec<Vec<Option<Seg>>>,
 }
 
-fn drawn(s: &Option<Seg>) -> Option<(Au, [u8; 4])> {
+fn drawn(s: &Option<Seg>) -> Option<(Au, ([u8; 4], LineStyle))> {
     let seg = (*s)?;
     (!seg.side.hidden && seg.side.width > Au(0) && seg.side.style > 0)
-        .then_some((seg.side.width, seg.side.color))
+        .then_some((seg.side.width, (seg.side.color, seg.side.line())))
 }
 
 fn width_of(s: &Option<Seg>) -> Au {
@@ -320,24 +320,25 @@ impl Resolved {
             }
         };
         let mut out = Vec::new();
-        let mut rect = |tree: &mut FragmentTree, x: Au, y: Au, w: Au, hgt: Au, color: [u8; 4]| {
-            let mut f = Fragment::new(FragmentKind::Block, LogicalSize::new(w, hgt));
+        let mut rect = |tree: &mut FragmentTree, (x, y): (Au, Au), (w, h): (Au, Au), line| {
+            let mut f = Fragment::new(FragmentKind::Block, LogicalSize::new(w, h));
             f.inline_offset = x;
             f.block_offset = y;
-            f.fill = Some(color);
+            f.fill = Some(line);
             out.push(tree.push(f));
         };
         for (line, segs) in self.h.iter().enumerate() {
             let y = line_y(line);
             for (k, s) in segs.iter().enumerate() {
-                let Some((w, color)) = drawn(s) else { continue };
-                rect(tree, col_x[k], y - w / 2, col_x[k + 1] - col_x[k], w, color);
+                let Some((w, line)) = drawn(s) else { continue };
+                let long = col_x[k + 1] - col_x[k];
+                rect(tree, (col_x[k], y - w / 2), (long, w), line);
             }
         }
         for (r, segs) in self.v.iter().enumerate() {
             let (top, bottom) = (line_y(r), line_y(r) + row_h[r]);
             for (line, s) in segs.iter().enumerate() {
-                let Some((w, color)) = drawn(s) else { continue };
+                let Some((w, how)) = drawn(s) else { continue };
                 let around = |l: usize| -> Au {
                     let a = if line > 0 {
                         width_of(&self.h[l][line - 1])
@@ -355,11 +356,9 @@ impl Resolved {
                 let down = around(r + 1) / 2;
                 rect(
                     tree,
-                    col_x[line] - w / 2,
-                    top - up,
-                    w,
-                    bottom - top + up + down,
-                    color,
+                    (col_x[line] - w / 2, top - up),
+                    (w, bottom - top + up + down),
+                    how,
                 );
             }
         }

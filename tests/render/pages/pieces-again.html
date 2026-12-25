@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; padding: 12px; background: #fff; font: 16px/32px "Noto Sans"; color: #222 }
+  .c { float: left; width: 220px; height: 130px; margin: 6px }
+  span, i { padding: 2px 8px; border: 2px solid #a60; border-radius: 8px; margin: 0 4px; background: #fe8;
+    -webkit-box-decoration-break: clone; box-decoration-break: clone }
+  i { background: #8ef; border-color: #06a }
+</style>
+<!-- Each piece of a box that goes over some lines has the edges of the whole one. -->
+<div class="c"><span>A label that goes over two or three lines in all</span></div>
+<div class="c">Text <span>outer with <i>an inner one that breaks</i> and on</span> after</div>
+<div class="c" style="direction: rtl"><span>A label that goes over some lines in all</span></div>
+<div class="c" style="text-align: center"><span>Ride further this winter, and home again</span></div>
+<div class="c" style="text-align: justify"><span>A label that goes over two or three lines in all</span></div>
+<div class="c"><span>Before<div>block</div>after</span></div>

@@ -652,27 +652,33 @@ fn read_item(
             it.ax[0].max = words.max.or(it.ax[0].max);
         }
         // One with a shape is as wide as its height makes it, also where the line does that.
-        let shaped = if crate::replaced::is_replaced(node) || it.ax[0].size.is_some() {
+        let margins = it.ax[1].margin[0].zip(it.ax[1].margin[1]);
+        let line = hb
+            .zip(margins)
+            .map(|(h, (a, b))| (h - a - b - bp_b).max(Au(0)));
+        let line = line.filter(|_| cont.row && !cont.wrap && it.align == Al::Stretch);
+        let line = line.filter(|_| matches!(style.clone_height(), Size::Auto));
+        let shaped = if it.ax[0].size.is_some() {
             None
+        } else if crate::replaced::is_replaced(node) {
+            let line = line.filter(|_| it.shape.is_some());
+            line.and_then(|h| {
+                crate::replaced::own_width(node, style, (cont.inner_inline, Some(h)), &edges)
+            })
         } else if let Some(h) = it.ax[1].size {
             let h = h
                 .min(it.ax[1].max.unwrap_or(h))
                 .max(it.ax[1].min.unwrap_or(h.min(Au(0))));
             crate::shape::width_for(style, h, &edges)
-        } else if cont.row && !cont.wrap && it.align == Al::Stretch {
-            let margins = it.ax[1].margin[0].zip(it.ax[1].margin[1]);
-            hb.zip(margins).and_then(|(h, (a, b))| {
-                crate::shape::width_for(style, (h - a - b - bp_b).max(Au(0)), &edges)
-            })
         } else {
-            None
+            line.and_then(|h| crate::shape::width_for(style, h, &edges))
         };
         if let Some(w) = shaped {
             (it.min_i, it.max_i) = (w, w);
         }
         // A picture with a shape and no size takes the room there is, and gives way.
         if crate::replaced::fills(node) && it.ax[0].size.is_none() && it.ax[1].size.is_none() {
-            let own = crate::replaced::own_width(node, style, cont.inner_inline, &edges);
+            let own = crate::replaced::own_width(node, style, (cont.inner_inline, None), &edges);
             it.max_i = own.unwrap_or(it.max_i);
         }
     }

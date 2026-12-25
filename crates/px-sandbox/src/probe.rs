@@ -495,8 +495,330 @@ pub fn escape_attempts() -> EscapeReport {
     }
 }
 
+/// What is attempted on Windows. A process that is not confined gets some answer to each that
+/// is not `ERROR_ACCESS_DENIED`, and one that is confined gets that and nothing else.
+pub const WINDOWS_ESCAPES: &[&str] = &[
+    "open_file",
+    "list_directory",
+    "list_users",
+    "create_file",
+    "open_pipe",
+    "connect",
+    "connect_out",
+    "read_registry",
+    "open_process",
+    "open_parent",
+    "spawn_process",
+];
+
+/// Made before the profile is complete, because a socket is made with DLLs and settings that
+/// cannot be read afterwards. A process that was taken over has other ways to one, for the
+/// device that sockets are lets everybody open it, so what counts is what one can do.
+///
+/// One for each connection that is tried.
+#[cfg(target_os = "windows")]
+static SOCKETS: std::sync::OnceLock<[usize; 2]> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "windows")]
+pub(crate) fn keep_a_socket() {
+    use windows_sys::Win32::Networking::WinSock::{
+        AF_INET, INVALID_SOCKET, SOCK_STREAM, WSADATA, WSAStartup, socket,
+    };
+    use windows_sys::Win32::System::Environment::SetEnvironmentVariableW;
+    use windows_sys::core::w;
+
+    let mut data = WSADATA::default();
+    // SAFETY: both strings are literals that end with a zero. `data` is live and writable. The
+    // sockets are of this process, and are never closed.
+    let made = unsafe {
+        // The DLL that sockets need is found by way of this, and these processes are given no
+        // variables.
+        SetEnvironmentVariableW(w!("SystemRoot"), w!("C:\\Windows"));
+        WSAStartup(0x0202, &raw mut data);
+        [(); 2].map(|()| socket(i32::from(AF_INET), SOCK_STREAM, 0))
+    };
+    if !made.contains(&INVALID_SOCKET) {
+        let _ = SOCKETS.set(made);
+    }
+}
+
+/// Make a connection, with one of the sockets.
+#[cfg(target_os = "windows")]
+fn reach(which: usize, address: [u8; 4], port: u16) -> std::io::Result<()> {
+    use windows_sys::Win32::Networking::WinSock::{
+        AF_INET, SOCKADDR, SOCKADDR_IN, WSAGetLastError, connect,
+    };
+    let Some(socket) = SOCKETS.get().and_then(|s| s.get(which)) else {
+        return Err(std::io::Error::other("no socket was made"));
+    };
+    let mut to = SOCKADDR_IN {
+        sin_family: AF_INET,
+        sin_port: port.to_be(),
+        ..SOCKADDR_IN::default()
+    };
+    to.sin_addr.S_un.S_addr = u32::from_ne_bytes(address);
+    // SAFETY: `to` is a live SOCKADDR_IN and its size is said. The socket is ours. The last
+    // error is read before anything can change it.
+    let (done, why) = unsafe {
+        let done = connect(
+            *socket,
+            (&raw const to).cast::<SOCKADDR>(),
+            size_of::<SOCKADDR_IN>() as i32,
+        );
+        (done, WSAGetLastError())
+    };
+    match (done, why) {
+        (0, _) => Ok(()),
+        // `WSAEACCES`, which is the same answer in the words of sockets.
+        (_, 10013) => Err(std::io::Error::from_raw_os_error(5)),
+        _ => Err(std::io::Error::from_raw_os_error(why)),
+    }
+}
+
+/// The process that made this one, which for a page is the browser.
+#[cfg(target_os = "windows")]
+fn open_parent() -> std::io::Result<()> {
+    use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessBasicInformation};
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    // Six numbers, the last of which is that of the parent.
+    let mut said = [0usize; 6];
+    // SAFETY: the pseudo-handle is always good. `said` has the size and the alignment of what
+    // is written. The number that comes back is only that, and a handle is closed once.
+    unsafe {
+        let status = NtQueryInformationProcess(
+            GetCurrentProcess(),
+            ProcessBasicInformation,
+            said.as_mut_ptr().cast(),
+            size_of_val(&said) as u32,
+            std::ptr::null_mut(),
+        );
+        if status < 0 {
+            return Err(std::io::Error::from_raw_os_error(status));
+        }
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, said[5] as u32);
+        if handle.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        CloseHandle(handle);
+    }
+    Ok(())
+}
+
+/// Every handle that a process of ours has: of what type it is, and which one where that can
+/// be said. This is asked from outside.
+#[cfg(target_os = "windows")]
+pub(crate) fn handles_of(process: windows_sys::Win32::Foundation::HANDLE) -> Vec<String> {
+    use windows_sys::Wdk::Foundation::{NtQueryObject, ObjectTypeInformation};
+    use windows_sys::Wdk::System::Threading::NtQueryInformationProcess;
+    use windows_sys::Win32::Foundation::{CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_TYPE_DISK, FILE_TYPE_PIPE, GetFileType, GetFinalPathNameByHandleW,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, GetProcessId, GetProcessIdOfThread,
+    };
+
+    /// `ProcessHandleInformation` (ntddk.h): how many there are, a number that is not used,
+    /// and five for each: the handle, two counts, access and type, attributes.
+    const HANDLES: i32 = 51;
+    /// `ObjectNameInformation` (ntifs.h).
+    const NAME: i32 = 1;
+
+    let mut said = vec![0u64; 1 << 14];
+    // SAFETY: `process` is a live handle with every access, and `said` has the size that is
+    // told and is aligned for the numbers that come.
+    let status = unsafe {
+        NtQueryInformationProcess(
+            process,
+            HANDLES,
+            said.as_mut_ptr().cast(),
+            size_of_val(said.as_slice()) as u32,
+            std::ptr::null_mut(),
+        )
+    };
+    if status < 0 {
+        return vec![format!("not said: {status:x}")];
+    }
+    let count = said[0] as usize;
+    let each = said[2..].as_chunks::<5>().0.iter().take(count);
+    each.map(|&[handle, _, _, access, _]| {
+        let access = access as u32;
+        let mut own = std::ptr::null_mut();
+        // SAFETY: both processes are live, and `own` is written on success. What `handle` is
+        // in the other one does not matter to this one.
+        let ok = unsafe {
+            DuplicateHandle(
+                process,
+                handle as usize as _,
+                GetCurrentProcess(),
+                &raw mut own,
+                0,
+                0,
+                DUPLICATE_SAME_ACCESS,
+            )
+        };
+        if ok == 0 {
+            return format!("? {access:x}");
+        }
+        // Text with its length in the first two bytes, and after eight where it is.
+        let ask = |class: i32| {
+            let mut buffer = vec![0u64; 512];
+            // SAFETY: `own` is live, and `buffer` has the size that is told.
+            let status = unsafe {
+                NtQueryObject(
+                    own,
+                    class,
+                    buffer.as_mut_ptr().cast(),
+                    4096,
+                    std::ptr::null_mut(),
+                )
+            };
+            let bytes: Vec<u8> = buffer.iter().flat_map(|n| n.to_ne_bytes()).collect();
+            let length = usize::from(buffer[0] as u16);
+            let from = (buffer[1] as usize).wrapping_sub(buffer.as_ptr().addr());
+            let text = bytes.get(from..from.saturating_add(length)).unwrap_or(&[]);
+            let text: Vec<u16> = text
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| u16::from_ne_bytes(*b))
+                .collect();
+            if status < 0 {
+                String::new()
+            } else {
+                String::from_utf16_lossy(&text)
+            }
+        };
+        let kind = ask(ObjectTypeInformation);
+        // The name of a pipe is not asked for: that can wait for who reads it.
+        let which = if kind == "Thread" || kind == "Process" {
+            // SAFETY: both handles are live. A handle of another kind gives no number.
+            let (of, its) = unsafe {
+                let of = if kind == "Thread" {
+                    GetProcessIdOfThread(own)
+                } else {
+                    GetProcessId(own)
+                };
+                (of, GetProcessId(process))
+            };
+            if of == its { "its own" } else { "of another" }.to_owned()
+        } else if kind != "File" {
+            ask(NAME)
+        } else {
+            let mut path = vec![0u16; 1024];
+            // SAFETY: `own` is live, and `path` has the length that is said.
+            unsafe {
+                match GetFileType(own) {
+                    FILE_TYPE_PIPE => "pipe".to_owned(),
+                    FILE_TYPE_DISK => {
+                        let n = GetFinalPathNameByHandleW(own, path.as_mut_ptr(), 1024, 0);
+                        String::from_utf16_lossy(path.get(..n as usize).unwrap_or(&[]))
+                    }
+                    _ => "device".to_owned(),
+                }
+            }
+        };
+        // SAFETY: `own` is a handle of this process, closed once.
+        unsafe { CloseHandle(own) };
+        format!("{kind} {access:x} {which}")
+    })
+    .collect()
+}
+
+/// Attempt every escape on Windows and report each result. Nothing that works is used.
+#[cfg(target_os = "windows")]
+pub fn escape_attempts() -> EscapeReport {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Registry::{
+        HKEY_LOCAL_MACHINE, KEY_READ, RegCloseKey, RegOpenKeyExW,
+    };
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_VM_READ};
+
+    std::hint::black_box(MARKER);
+    std::hint::black_box(ESCAPE_MARKER);
+
+    fn io<T>(name: &'static str, result: std::io::Result<T>) -> EscapeAttempt {
+        let errno = result
+            .as_ref()
+            .err()
+            .map_or(0, |e| e.raw_os_error().unwrap_or(-1));
+        EscapeAttempt {
+            name,
+            succeeded: result.is_ok(),
+            errno,
+        }
+    }
+
+    let new = format!(r"C:\Windows\Temp\px-escape-{}", std::process::id());
+    let created = std::fs::File::create_new(&new);
+    if created.is_ok() {
+        let _ = std::fs::remove_file(&new);
+    }
+    let mut key = std::ptr::null_mut();
+    // SAFETY: the key is a predefined one, the name is a NUL-terminated literal, and `key` is
+    // written on success, when it is closed once.
+    let why = unsafe {
+        let why = RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            windows_sys::core::w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"),
+            0,
+            KEY_READ,
+            &raw mut key,
+        );
+        if why == 0 {
+            RegCloseKey(key);
+        }
+        why
+    };
+    let registry = match i32::try_from(why) {
+        Ok(0) => Ok(()),
+        Ok(why) => Err(std::io::Error::from_raw_os_error(why)),
+        Err(_) => Err(std::io::Error::other("no such error")),
+    };
+
+    // SAFETY: numbers only. A handle that comes back is closed once and not used.
+    let process = unsafe {
+        let handle = OpenProcess(PROCESS_VM_READ, 0, std::process::id());
+        if handle.is_null() {
+            Err(std::io::Error::last_os_error())
+        } else {
+            CloseHandle(handle);
+            Ok(())
+        }
+    };
+
+    let spawned = std::process::Command::new(r"C:\Windows\System32\cmd.exe")
+        .args(["/c", "exit"])
+        .spawn();
+    let spawned = spawned.map(|mut child| child.wait());
+
+    EscapeReport {
+        landlock_abi: 0,
+        attempts: vec![
+            io("open_file", std::fs::File::open(r"C:\Windows\win.ini")),
+            io("list_directory", std::fs::read_dir(r"C:\Windows")),
+            io("list_users", std::fs::read_dir(r"C:\Users")),
+            io("create_file", created),
+            io("open_pipe", std::fs::File::open(r"\\.\pipe\lsass")),
+            // The service that listens on every computer with Windows, on this one.
+            io("connect", reach(0, [127, 0, 0, 1], 135)),
+            // An address that is for examples and nobody's: nobody answers there either, but
+            // that is another answer than being refused at once.
+            io("connect_out", reach(1, [192, 0, 2, 1], 443)),
+            io("read_registry", registry),
+            io("open_process", process),
+            io("open_parent", open_parent()),
+            io("spawn_process", spawned),
+        ],
+    }
+}
+
 /// There is no escape probe on this platform.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "windows")))]
 pub fn escape_attempts() -> EscapeReport {
     EscapeReport {
         landlock_abi: 0,
@@ -553,5 +875,25 @@ mod tests {
         assert_eq!(find("exec").errno, 2);
         assert_eq!(find("chroot").errno, 2);
         assert_eq!(find("unlink").errno, 2);
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod windows_tests {
+    use super::*;
+
+    /// The control: what is not confined is not denied any of it, so where it is denied that
+    /// is the profile.
+    #[test]
+    fn sandbox_escape_probe_unconfined_control_windows() {
+        keep_a_socket();
+        let report = escape_attempts();
+        let names: Vec<&str> = report.attempts.iter().map(|a| a.name).collect();
+        assert_eq!(names, WINDOWS_ESCAPES);
+        for a in &report.attempts {
+            println!("{a:?}");
+            assert_ne!(a.errno, 5, "{a:?}");
+            assert!(a.succeeded || a.name == "connect_out", "{a:?}");
+        }
     }
 }

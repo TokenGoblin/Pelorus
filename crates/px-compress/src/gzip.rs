@@ -1,39 +1,95 @@
 //! gzip (RFC 1952).
 
 use crate::Error;
-use crate::inflate::{crc32, inflate_prefix};
+use crate::bits::{BitReader, Machine, Out, whole};
+use crate::inflate::{Inflate, crc32, crc32_on};
+
+/// Where a gzip file is.
+enum At {
+    /// Before a member, which has to be there if it is the first.
+    Head { first: bool },
+    Body {
+        inner: Inflate,
+        sum: u32,
+        /// Modulo 2^32.
+        len: u32,
+    },
+    /// Behind the last one.
+    Padding,
+}
+
+pub(crate) struct Gzip(At);
+
+impl Gzip {
+    pub(crate) fn new() -> Gzip {
+        Gzip(At::Head { first: true })
+    }
+}
+
+impl Machine for Gzip {
+    fn run(&mut self, r: &mut BitReader<'_>, out: &mut Out) -> Result<(), Error> {
+        loop {
+            match &mut self.0 {
+                At::Head { first } => {
+                    let rest = r.rest();
+                    if !*first && rest.first().is_none_or(|b| *b == 0) {
+                        if rest.is_empty() {
+                            return Ok(());
+                        }
+                        self.0 = At::Padding;
+                        continue;
+                    }
+                    let head = header_len(rest)?;
+                    if rest.len() < head {
+                        return Err(Error::Truncated);
+                    }
+                    r.take(head);
+                    self.0 = At::Body {
+                        inner: Inflate::new(),
+                        sum: 0,
+                        len: 0,
+                    };
+                }
+                At::Padding => {
+                    let rest = r.rest();
+                    if rest.iter().any(|b| *b != 0) {
+                        return Err(Error::Malformed("not gzip"));
+                    }
+                    r.take(rest.len());
+                    return Ok(());
+                }
+                At::Body { inner, sum, len } => {
+                    let from = out.len();
+                    let ran = inner.run(r, out);
+                    let new = out.since(from);
+                    *sum = crc32_on(*sum, new);
+                    *len = len.wrapping_add(new.len() as u32);
+                    ran?;
+                    let tail = r.rest().first_chunk::<8>().ok_or(Error::Truncated)?;
+                    let [c0, c1, c2, c3, l0, l1, l2, l3] = *tail;
+                    if *sum != u32::from_le_bytes([c0, c1, c2, c3]) {
+                        return Err(Error::Malformed("gzip CRC-32 mismatch"));
+                    }
+                    if *len != u32::from_le_bytes([l0, l1, l2, l3]) {
+                        return Err(Error::Malformed("gzip length mismatch"));
+                    }
+                    r.take(tail.len());
+                    self.0 = At::Head { first: false };
+                }
+            }
+        }
+    }
+
+    fn window(&self) -> usize {
+        1 << 15
+    }
+}
 
 /// Decompress a gzip file into at most `limit` bytes, checking every member's
 /// CRC-32 and length. Zero bytes after the last member are padding and ignored, as
 /// gzip itself does; anything else there is an error.
 pub fn decompress(data: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
-    let mut out = Vec::new();
-    let mut rest = data;
-    loop {
-        let body = rest.get(header_len(rest)?..).ok_or(Error::Truncated)?;
-        let (member, used) = inflate_prefix(body, limit.saturating_sub(out.len()))?;
-        let tail = body
-            .get(used..)
-            .and_then(|t| t.split_first_chunk::<8>())
-            .ok_or(Error::Truncated)?;
-        let ([c0, c1, c2, c3, l0, l1, l2, l3], after) = tail;
-        if crc32(&member) != u32::from_le_bytes([*c0, *c1, *c2, *c3]) {
-            return Err(Error::Malformed("gzip CRC-32 mismatch"));
-        }
-        // The length is modulo 2^32.
-        if member.len() as u32 != u32::from_le_bytes([*l0, *l1, *l2, *l3]) {
-            return Err(Error::Malformed("gzip length mismatch"));
-        }
-        if out.is_empty() {
-            out = member;
-        } else {
-            out.extend_from_slice(&member);
-        }
-        if after.iter().all(|b| *b == 0) {
-            return Ok(out);
-        }
-        rest = after;
-    }
+    whole(Gzip::new(), data, limit).map(|(out, _)| out)
 }
 
 /// The length of the member header at the start of `d`.

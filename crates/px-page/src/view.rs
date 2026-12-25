@@ -185,6 +185,8 @@ pub struct View {
     holds: bool,
     /// What the reader has hold of, and what comes along with the pointer, and where that is.
     pub(crate) grasped: Option<Grasp>,
+    /// Where the page goes on by itself, and what does (ADR 125).
+    pub(crate) adrift: Option<(P, Option<NodeId>)>,
     pub(crate) carrying: Option<Carrying>,
     pub(crate) carried_at: Option<P>,
     /// What its scripts have been told of the pointer.
@@ -288,6 +290,7 @@ impl View {
             astir: false,
             holds: false,
             grasped: None,
+            adrift: None,
             carrying: None,
             carried_at: None,
             acts: Acts::default(),
@@ -788,6 +791,29 @@ impl View {
         });
     }
 
+    /// A page further along a scrollbar's way, or back: as much as is seen, less a little to
+    /// find the place again.
+    fn page_on(&mut self, bar: &Bar, on: bool) {
+        let bar = *bar;
+        let size = if bar.vertical {
+            bar.thumb.height
+        } else {
+            bar.thumb.width
+        };
+        let seen = (bar.travel + size).to_px();
+        let by = (seen - seen / 8).max(1);
+        let by = if on { by } else { -by };
+        self.scroll_by_hand(|laid, at, view| {
+            let now = laid.position(bar.space, at, view);
+            let to = if bar.vertical {
+                (now.0, now.1.saturating_add(by))
+            } else {
+                (now.0.saturating_add(by), now.1)
+            };
+            laid.put(bar.space, to, at);
+        });
+    }
+
     /// Follow a scrollbar's thumb being dragged. Returns whether there is one.
     fn drag_on(&mut self, kind: Pointer, to: P) -> bool {
         let Some(d) = &self.drag else { return false };
@@ -1147,7 +1173,7 @@ impl View {
             match input {
                 Input::Pointer(kind, point, mods) => return self.carry_on(kind, point, mods),
                 Input::Key(px_ipc::page::Key::Escape, ..) => return self.give_back(),
-                Input::Wheel(..) | Input::Notch(..) => {}
+                Input::Wheel(..) | Input::Notch(..) | Input::Drift(..) => {}
                 _ => return,
             }
         }
@@ -1160,6 +1186,9 @@ impl View {
             return;
         }
         let notch = matches!(input, Input::Notch(..));
+        if !matches!(input, Input::Drift(..)) {
+            self.adrift = None;
+        }
         match input {
             Input::Key(key, mods, stroke) => {
                 self.by_hand = stroke.place != 0;
@@ -1183,6 +1212,10 @@ impl View {
                 if self.tell_wheel(point, by, mods) {
                     self.wheel(point, by, mods_of(mods), notch && !there);
                 }
+            }
+            Input::Drift(point, by) => {
+                self.means.ahead.take(self.id);
+                self.drift(point, by);
             }
             Input::Pointer(kind, point, mods) => {
                 // One that moves or lets go of what is held is not the page's.
@@ -1324,6 +1357,33 @@ impl View {
         }
     }
 
+    /// Go on by itself. What was under the pointer when it began goes on, whatever comes to
+    /// be there meanwhile.
+    fn drift(&mut self, point: P, by: P) {
+        let view = self.view();
+        let known = self.adrift.filter(|(at, _)| *at == point).map(|(_, of)| of);
+        let Some(laid) = self.live.laid.as_ref() else {
+            return;
+        };
+        let from = known.and_then(|of| laid.space_of(of));
+        let from = from.unwrap_or_else(|| laid.scroller_at(point, &self.live.scroll, view));
+        self.adrift = Some((point, laid.box_of(from)));
+        let mut moved = false;
+        self.scroll_by_hand(|laid, at, view| moved = laid.scroll_from(from, by, at, view));
+        if self.load.within.is_some() && !moved {
+            self.out.push(FromPage::Unscrolled { page: self.id, by });
+        }
+    }
+
+    /// Whether anything can be scrolled from here.
+    pub(crate) fn can_drift(&self, point: P) -> bool {
+        let Some(laid) = self.live.laid.as_ref() else {
+            return false;
+        };
+        let goes = |by: P| laid.scroll_under(point, by, &mut self.live.scroll.clone(), self.view());
+        self.load.within.is_some() || [(0, 1), (0, -1), (1, 0), (-1, 0)].into_iter().any(goes)
+    }
+
     fn pointer(&mut self, kind: Pointer, point: P, mods: Modifiers) {
         if self.drag_on(kind, point) || self.grow(kind, point) || self.select(kind, point) {
             return;
@@ -1369,6 +1429,18 @@ impl View {
             self.pressed = None;
             return;
         }
+        let beside = self
+            .live
+            .laid
+            .as_ref()
+            .filter(|_| inside && !covered && bar.is_none())
+            .and_then(|l| l.beside_bar(point, &self.live.scroll, view));
+        if let (Some((bar, after)), Pointer::Down) = (beside, kind) {
+            self.page_on(&bar, after);
+            self.pressed = None;
+            return;
+        }
+        let bar = bar.or(beside.map(|b| b.0));
         let (mut over, mut text) = (None, false);
         if inside && bar.is_none() && !covered {
             over = self

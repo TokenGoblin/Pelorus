@@ -22,6 +22,7 @@
 mod again;
 mod closed;
 mod doors;
+mod drift;
 mod frames;
 mod going;
 mod hearing;
@@ -333,7 +334,10 @@ pub struct Shell {
     pointed: Option<DocId>,
     /// Where in the page area the wheel was turned last, what was held down then, and whether
     /// it goes by notches.
-    wheel_at: Option<((i32, i32), px_ipc::page::Mods, bool)>,
+    wheel_at: Option<((i32, i32), px_ipc::page::Mods, frames::Turning)>,
+    /// The page that goes on by itself, and whether the middle button does that.
+    drift: Option<drift::Drift>,
+    drifts: bool,
     shape: CursorShape,
     /// Letters typed go into a field of the page.
     typing: bool,
@@ -413,6 +417,8 @@ impl Shell {
             here: None,
             pointed: None,
             wheel_at: None,
+            drift: None,
+            drifts: cfg!(windows),
             shape: CursorShape::Default,
             typing: false,
             tabs_on: 0,
@@ -960,6 +966,7 @@ impl Shell {
         news |= self.look_at_programs();
         news |= self.look_at_links();
         news |= self.look_at_windows();
+        let to_drift = self.drift_on();
         let to_leave = self.wait_for_leave();
         self.show_saying();
         if news {
@@ -994,7 +1001,13 @@ impl Shell {
             let mut docs = self.tabs.iter().filter_map(|t| t.doc);
             docs.any(|d| self.may_say_more(d)).then_some(BEHIND)
         };
-        let waits = [wait, self.programs_wait(), to_leave, self.write_tabs(false)];
+        let waits = [
+            wait,
+            self.programs_wait(),
+            to_leave,
+            to_drift,
+            self.write_tabs(false),
+        ];
         waits.into_iter().flatten().min()
     }
 
@@ -1061,6 +1074,7 @@ impl Shell {
                 }
                 // They have been seen to.
                 Step::Saved(_)
+                | Step::Body(..)
                 | Step::Base(_)
                 | Step::Tracker
                 | Step::Got { .. }
@@ -1105,6 +1119,7 @@ impl Shell {
             AppRequest::ReopenTab => self.reopen_tab(),
             AppRequest::NewWindow => self.open_window(What::Nothing),
             AppRequest::PrivateWindow => self.open_window(What::Private),
+            AppRequest::Privacy => self.open_tab(Location::privacy().into()),
             AppRequest::NewTab => self.open_tab(Location::new_tab().into()),
             AppRequest::Tab { tab, act } => self.act_on_tab(tab, act),
             AppRequest::CloseTab(id) => {
@@ -1652,6 +1667,65 @@ mod tests {
     }
 
     #[test]
+    fn the_middle_button_has_a_page_go_on_by_itself() {
+        let press = |s: &mut Shell, w: &mut Mock, kinds: &[(PointerKind, i32, i32)]| {
+            for (kind, x, y) in kinds {
+                s.handle(w, Event::Pointer(PointerEvent::new(*x, *y, *kind)));
+            }
+        };
+        let wait = |s: &mut Shell, w: &mut Mock| {
+            for _ in 0..12 {
+                s.poll(w);
+                std::thread::sleep(Duration::from_millis(16));
+            }
+            s.poll(w);
+            s.scroll()
+        };
+        let (down, up) = (
+            PointerKind::Down(Button::Middle),
+            PointerKind::Up(Button::Middle),
+        );
+        let mut s = shell(&[Location::About("long".into())]);
+        let mut w = Mock::default();
+        // Not where nobody knows it.
+        s.set_drifts(false);
+        press(&mut s, &mut w, &[(down, 300, 200), (up, 300, 200)]);
+        press(&mut s, &mut w, &[(PointerKind::Move, 300, 500)]);
+        assert_eq!(wait(&mut s, &mut w), 0);
+        s.set_drifts(true);
+        press(&mut s, &mut w, &[(down, 300, 200), (up, 300, 200)]);
+        assert_eq!(w.cursor, Some(CursorShape::Move));
+        // Near to where it was pressed it stays.
+        press(&mut s, &mut w, &[(PointerKind::Move, 304, 206)]);
+        assert_eq!(wait(&mut s, &mut w), 0);
+        press(&mut s, &mut w, &[(PointerKind::Move, 300, 500)]);
+        let far = wait(&mut s, &mut w);
+        assert!(far > 200, "{far}");
+        press(&mut s, &mut w, &[(PointerKind::Move, 300, 100)]);
+        let back = wait(&mut s, &mut w);
+        assert!(back < far, "{back}");
+        // What is pressed then ends it, and is for nothing else.
+        let end = PointerKind::Down(Button::Primary);
+        press(&mut s, &mut w, &[(end, 300, 100)]);
+        assert_ne!(w.cursor, Some(CursorShape::Move));
+        s.poll(&mut w);
+        let at = s.scroll();
+        assert_eq!(wait(&mut s, &mut w), at);
+        // Held down it goes until it is let go.
+        s.set_scroll(0);
+        press(
+            &mut s,
+            &mut w,
+            &[(down, 300, 200), (PointerKind::Move, 300, 450)],
+        );
+        assert!(wait(&mut s, &mut w) > 100);
+        press(&mut s, &mut w, &[(up, 300, 450)]);
+        s.poll(&mut w);
+        let at = s.scroll();
+        assert_eq!(wait(&mut s, &mut w), at);
+    }
+
+    #[test]
     fn clicking_a_link_navigates_and_updates_title_and_address() {
         let b = tmp("b.html", "<!doctype html><title>Page B</title><p>b</p>");
         let a = tmp(
@@ -2081,6 +2155,28 @@ mod tests {
         to(&mut s, v.x + 195, v.y + 85, PointerKind::Move);
         assert!(boxed(&s) > 100, "{}", boxed(&s));
         assert_eq!(s.scroll(), 0);
+    }
+
+    #[test]
+    fn pressing_beside_a_thumb_goes_a_page_that_way() {
+        let pages = Local::default();
+        let mut s = over(&[Location::File(tmp("app-beside.html", APP))], &pages);
+        let (v, mut w) = (s.view(), Mock::default());
+        let mut press = |s: &mut Shell, x: i32, y: i32| {
+            for kind in [PointerKind::Down, PointerKind::Up] {
+                let e = PointerEvent::new(x, y, kind(Button::Primary));
+                s.handle(&mut w, Event::Pointer(e));
+            }
+            s.scroll()
+        };
+        let x = v.x + v.w - 8;
+        let on = press(&mut s, x, v.y + v.h - 20);
+        assert!(on > v.h / 2 && on < v.h, "{on} of {}", v.h);
+        let further = press(&mut s, x, v.y + v.h - 20);
+        assert!(further > on);
+        assert_eq!(press(&mut s, x, v.y + 8), further - on);
+        // Not further from it than it is wide.
+        assert_eq!(press(&mut s, v.x + v.w - 20, v.y + v.h - 20), further - on);
     }
 
     #[test]
