@@ -1773,9 +1773,7 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - A tab in a field is always eight spaces wide.
 - What was typed is kept for the last five pages of a tab, whole pages at a time. Going
   back further than that asks the site again and the form is empty.
-- Nothing marks a password field on an `http` page by itself (its address is marked, ADR 104). A
-  form that goes to an `https` address which sends it on, body and all, to an `http` one (307 and
-  308) is not asked about, and neither is what a script sends in a page of its own.
+- Nothing marks a password field on an `http` page by itself (its address is marked, ADR 104).
 - Percentages in the padding of a control are resolved against zero when its text is
   placed.
 - A password cannot be shown, generated or remembered.

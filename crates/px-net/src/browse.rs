@@ -46,7 +46,7 @@ use crate::safer;
 use crate::save::Taker;
 pub use crate::secure::RedirectMode;
 use crate::secure::{
-    Destination, DocumentFacts, FetchContext, FetchOutcome, Keep, SecureFetcher, State,
+    Destination, DocumentFacts, FetchContext, FetchOutcome, Keep, Led, SecureFetcher, State,
     ViolationKind,
 };
 use crate::sock::Mouth;
@@ -159,6 +159,9 @@ pub enum LoadError {
         /// The class of rule, in plain words.
         kind: &'static str,
     },
+    /// The site led from `https` to an address that is not encrypted: this one, or none when
+    /// what the reader entered would have gone along (ADR 108).
+    LeadsToPlain(Option<String>),
     /// The network or the TLS session failed.
     Network(FetchError),
     /// No response and no recorded reason: treated as a failed fetch.
@@ -179,6 +182,13 @@ impl LoadError {
             Self::Blocked { kind, detail, .. } => format!(
                 "A {kind} rule stopped this page from loading ({detail}). Nothing from the page was run."
             ),
+            Self::LeadsToPlain(None) => {
+                "The site wanted what you entered sent on to an address that is not encrypted, where others could read it. It was not sent there."
+                    .to_string()
+            }
+            Self::LeadsToPlain(Some(_)) => {
+                "The site and the one it leads to send each other round in a circle.".to_string()
+            }
             Self::Network(e) => match e {
                 FetchError::Connect(_) => {
                     "The site could not be reached. It may be offline, or the address may have a typing slip."
@@ -668,6 +678,12 @@ pub struct Loader<'a> {
     document: Option<Arc<Source>>,
 }
 
+/// Whether two addresses differ in the place on the page at most.
+fn same_page(a: &str, b: &str) -> bool {
+    let bare = |url| WUrl::parse(url).map(|u| u.serialize(true));
+    bare(a).is_some_and(|a| Some(a) == bare(b))
+}
+
 fn blocked(out: &FetchOutcome) -> Option<LoadError> {
     let v = out.enforced().next()?;
     if v.kind == ViolationKind::Tracker {
@@ -690,6 +706,11 @@ fn blocked(out: &FetchOutcome) -> Option<LoadError> {
 }
 
 fn failure(out: FetchOutcome) -> LoadError {
+    match out.leads {
+        Some(Led::To(url)) => return LoadError::LeadsToPlain(Some(url.serialize(false))),
+        Some(Led::WithABody) => return LoadError::LeadsToPlain(None),
+        None => {}
+    }
     if let Some(b) = blocked(&out) {
         return b;
     }
@@ -724,8 +745,25 @@ impl Loader<'_> {
     /// [`Loader::navigate`].
     ///
     /// A page that is asked for at an `http` address is asked for over `https` first (see
-    /// [`crate::safer`]).
+    /// [`crate::safer`]), and so is one that an `https` site leads to (ADR 108).
     pub fn navigate_to(&mut self, ask: &Ask) -> Result<Document, LoadError> {
+        let mut came = self.go_safely(ask);
+        for _ in 0..safer::LED {
+            let Err(LoadError::LeadsToPlain(Some(url))) = &came else {
+                break;
+            };
+            let next = Ask {
+                url: url.clone(),
+                post: None,
+                as_it_is: false,
+                ..ask.clone()
+            };
+            came = self.go_safely(&next);
+        }
+        came
+    }
+
+    fn go_safely(&mut self, ask: &Ask) -> Result<Document, LoadError> {
         let (state, psl) = self.fetcher.known();
         let Some((url, host)) = safer::instead(ask, state, psl) else {
             return self.go_to(ask);
@@ -748,6 +786,8 @@ impl Loader<'_> {
             }
             // It is there, and has something else at this address, or nothing.
             Ok(doc) if doc.status >= 400 => {}
+            // It is there, and says to come this way.
+            Err(LoadError::LeadsToPlain(Some(to))) if same_page(to, &ask.url) => {}
             _ => return came,
         }
         self.go_to(ask)

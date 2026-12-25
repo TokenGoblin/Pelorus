@@ -608,6 +608,9 @@ pub struct FetchOutcome {
     pub taken: bool,
     /// The answer was a redirect, which the request asked not to be taken along.
     pub elsewhere: bool,
+    /// For a page that an `https` site leads to an `http` address for (ADR 108). That was not
+    /// asked for.
+    pub leads: Option<Led>,
     /// Where the last answer came from.
     pub place: Place,
     /// For a navigation: what the response establishes for the new document.
@@ -628,6 +631,7 @@ impl FetchOutcome {
             preflight_cache_hits: 0,
             taken: false,
             elsewhere: false,
+            leads: None,
             place: Place::default(),
             document: None,
             error: None,
@@ -942,6 +946,22 @@ fn is_exposed(url: &WUrl) -> bool {
     !mixed::is_url_potentially_trustworthy(url)
 }
 
+/// Where a page was led to from `https`, over `http`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Led {
+    /// Nothing but the question for that page would go there.
+    To(WUrl),
+    /// What was sent would have gone along.
+    WithABody,
+}
+
+/// 301 and 302 turn `POST` into `GET`, and 303 turns everything but `GET` and `HEAD` into it:
+/// the body goes no further.
+fn turns_to_get(method: &str, status: u16) -> bool {
+    (matches!(status, 301 | 302) && method == "POST")
+        || (status == 303 && !matches!(method, "GET" | "HEAD"))
+}
+
 fn is_redirect_status(status: u16) -> bool {
     matches!(status, 301 | 302 | 303 | 307 | 308)
 }
@@ -1122,11 +1142,7 @@ impl<'a> SecureFetcher<'a> {
         {
             state.tainted_origin = Some(WOrigin::new_opaque());
         }
-        // Method and body: 301/302 turn POST into GET, 303 turns everything
-        // but GET/HEAD into GET.
-        let to_get = (matches!(status, 301 | 302) && state.method == "POST")
-            || (status == 303 && !matches!(state.method.as_str(), "GET" | "HEAD"));
-        if to_get {
+        if turns_to_get(&state.method, status) {
             state.method = "GET".to_string();
             state.body.clear();
             state.headers.retain(|h| {
@@ -1509,6 +1525,12 @@ impl<'a> SecureFetcher<'a> {
             ) {
                 Ok(h) => h,
                 Err(e) => {
+                    if e == RefusedRedirect::Downgrade && ctx.destination == Destination::Navigation
+                    {
+                        let bare = state.method == "GET" || turns_to_get(&state.method, status);
+                        let to = WUrl::parse(&location).filter(|_| bare);
+                        out.leads = Some(to.map_or(Led::WithABody, Led::To));
+                    }
                     out.deny(
                         "net::redirect",
                         ViolationKind::Redirect(e.clone()),
