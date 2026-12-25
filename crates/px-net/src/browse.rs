@@ -40,7 +40,7 @@ use px_block::known::Known;
 
 use crate::hsts::PreloadList;
 use crate::live::Live;
-use crate::partition::PartitionKey;
+use crate::partition::{Origin, PartitionKey};
 use crate::psl::PublicSuffixList;
 use crate::safer;
 use crate::save::Taker;
@@ -238,6 +238,9 @@ pub struct Document {
     pub posted: bool,
     /// The answer went to the [`Ask::taker`], whole.
     pub taken: bool,
+    /// The server asks who the reader is, and whether it was told and did not take it
+    /// ([`WebSession::let_in`]).
+    pub asks: Option<bool>,
     /// What its links and forms go out with.
     pub source: Arc<Source>,
 }
@@ -545,6 +548,19 @@ impl WebSession {
     pub fn spare(&self, url: &str, everything: bool) {
         if let Some(site) = self.site_of(url) {
             self.state.spare(&site, everything);
+        }
+    }
+
+    /// Have this name and password go with what the pages of the site at `url` ask of that
+    /// server, until this session ends or the server does not take them (ADR 109).
+    pub fn let_in(&self, url: &str, name: &str, password: &str) {
+        let key = px_websec::origin::Url::parse(url).and_then(|u| {
+            let host = u.host()?.serialize();
+            let origin = Origin::new(u.scheme(), &host, u.effective_port()?)?;
+            PartitionKey::new(&self.psl, &host, origin)
+        });
+        if let Some(key) = key {
+            self.state.let_in(&key, name, password);
         }
     }
 
@@ -875,6 +891,7 @@ impl Loader<'_> {
             no_store,
             posted: resp.method == "POST",
             taken: out.taken,
+            asks: out.asks,
             source,
         })
     }

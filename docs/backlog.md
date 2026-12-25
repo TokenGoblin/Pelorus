@@ -1773,6 +1773,8 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - A tab in a field is always eight spaces wide.
 - What was typed is kept for the last five pages of a tab, whole pages at a time. Going
   back further than that asks the site again and the form is empty.
+- A server that asks for a name and a password by itself is told them only in the plain way (ADR
+  109). `Digest`, which some cameras and old routers want alone, is not there.
 - Nothing marks a password field on an `http` page by itself (its address is marked, ADR 104).
 - Percentages in the padding of a control are resolved against zero when its text is
   placed.

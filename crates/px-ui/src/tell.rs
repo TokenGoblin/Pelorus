@@ -18,7 +18,7 @@ use crate::input::{
 use crate::menu::MenuItem;
 use crate::picker::PickerPart;
 use crate::places::{PlacesPart, PlacesTab};
-use crate::saying::{SayingPart, Wanted};
+use crate::saying::SayingPart;
 use crate::settings::SettingPart;
 use crate::text::TextShaper;
 use crate::toolbar::ToolButton;
@@ -565,29 +565,18 @@ impl Teller<'_> {
         let Some(said) = s.said() else { return };
         let l = s.layout(page);
         let panel = own(SAYING, 0);
-        let head = match said.wanted {
-            Wanted::Nothing => ui::PAGE_SAYS,
-            Wanted::Word => ui::PAGE_ASKS,
-            Wanted::Text(_) => ui::PAGE_WANTS_TEXT,
-            Wanted::Leave => ui::LEAVE_PAGE,
-            Wanted::Plain => ui::SEND_PLAIN,
-        };
+        let [head, yes, no] = said.wanted.words();
         let t = self.put(WINDOW, panel, Kind::Dialog, head, l.panel);
         t.is = Marks::LIVE.with(Marks::URGENT);
         self.focus_when(s.is_focused(), panel);
         self.text(panel, own(SAYING, 1), &said.site, l.site);
         self.lines(panel, own(SAYING, 2), &l.lines);
-        if let (Wanted::Text(_), Some(edit)) = (&said.wanted, s.edit()) {
+        if let Some(edit) = s.seen() {
             let id = own(SAYING, 3);
             self.field(panel, id, head, edit.text(), l.field);
             self.typed(edit.text(), edit.cursor(), edit.selection());
             self.focus_when(s.focus() == Some(SayingPart::Field), id);
         }
-        let (no, yes) = match said.wanted {
-            Wanted::Leave => (ui::STAY, ui::LEAVE),
-            Wanted::Plain => (ui::DO_NOT_SEND, ui::SEND),
-            _ => (ui::CANCEL, ui::OK),
-        };
         for (n, part, name, r) in [
             (4, SayingPart::No, no, l.no),
             (5, SayingPart::Yes, yes, l.yes),

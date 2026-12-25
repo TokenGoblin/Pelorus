@@ -20,6 +20,7 @@
 //! tab waits for one page at a time and a new one replaces it.
 
 mod closed;
+mod doors;
 mod frames;
 mod going;
 mod hearing;

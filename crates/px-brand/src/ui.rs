@@ -130,6 +130,13 @@ pub const BOOKMARKS: &str = "Bookmarks";
 pub const HISTORY: &str = "History";
 pub const ADD_BOOKMARK: &str = "Bookmark this page";
 pub const REMOVE_BOOKMARK: &str = "Remove bookmark";
+/// What a server asks for by itself, before it shows anything (ADR 109).
+pub const WANTS_NAME: &str = "This site asks for a name";
+pub const WANTS_PASSWORD: &str = "This site asks for a password";
+pub const SIGN_IN: &str = "Sign in";
+pub const NOT_LET_IN: &str = "It did not accept the last name and password.";
+pub const TOLD_PLAIN: &str = "This address is not encrypted, so others on the network can read \
+     what you enter.";
 pub const FORGET_ALL: &str = "Forget all";
 /// How far back a button goes, and how long ago a visit was (ADR 107).
 pub const FORGET_HOUR: &str = "Forget last hour";

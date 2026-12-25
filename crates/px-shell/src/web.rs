@@ -278,6 +278,14 @@ impl Net {
         self.sessions().any(|s| s.is_always_safe(url))
     }
 
+    /// Have the server at `url` told this name and password, until the window closes. The tabs of
+    /// programs have nothing of it.
+    pub(crate) fn let_in(&self, url: &str, name: &str, password: &str) {
+        if let Some(Ok(s)) = self.session.get() {
+            s.let_in(url, name, password);
+        }
+    }
+
     /// Whether the site at `url` may have everything until the window closes.
     pub fn is_spared(&self, url: &str) -> bool {
         self.sessions().any(|s| s.is_spared(url))
@@ -427,7 +435,10 @@ impl Net {
             } else {
                 "The site sent an empty page.".to_string()
             };
-            return Step::Page(failed(&doc.url, &reason));
+            return Step::Page(Arrived {
+                asks: doc.asks,
+                ..failed(&doc.url, &reason)
+            });
         }
         // A file in a tab is called by the last part of its address.
         let name = match shown {

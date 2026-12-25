@@ -91,6 +91,7 @@ use px_websec::{coop, frame, mixed, sri};
 use crate::cache::{Cache, CacheMode, Found, Manner};
 use crate::coding;
 use crate::cookie::{Asker, Cookie, Jar};
+use crate::doors::{self, Doors};
 use crate::fetch::{FetchError, RequestSpec, Response};
 use crate::hsts::PreloadList;
 use crate::partition::{Origin as NetOrigin, PartitionKey};
@@ -615,6 +616,9 @@ pub struct FetchOutcome {
     pub place: Place,
     /// For a navigation: what the response establishes for the new document.
     pub document: Option<DocumentFacts>,
+    /// For a page: the server asks for a name and a password, and whether it was given some that
+    /// it did not take.
+    pub asks: Option<bool>,
     /// A transport failure, if that is why there is no response.
     pub error: Option<FetchError>,
 }
@@ -634,6 +638,7 @@ impl FetchOutcome {
             leads: None,
             place: Place::default(),
             document: None,
+            asks: None,
             error: None,
         }
     }
@@ -683,6 +688,8 @@ pub struct State {
     saving: Mutex<()>,
     connections: Connections,
     blocking: Mutex<Blocking>,
+    /// Names and passwords that servers asked for by themselves.
+    doors: Mutex<Doors>,
     /// Hosts that were asked over `https` and are only there over `http`.
     plain: Mutex<BTreeSet<String>>,
     started: Instant,
@@ -742,6 +749,7 @@ impl State {
             saving: Mutex::default(),
             connections,
             blocking: Mutex::default(),
+            doors: Mutex::default(),
             plain: Mutex::default(),
             started: Instant::now(),
         }
@@ -773,6 +781,11 @@ impl State {
         let b = held(&self.blocking);
         let known = b.known.as_ref()?;
         (!b.spared.contains(site)).then(|| Arc::clone(known))
+    }
+
+    /// Have this name and password go to the origin of `key` from now on.
+    pub fn let_in(&self, key: &PartitionKey, name: &str, password: &str) {
+        held(&self.doors).open(key, name, password);
     }
 
     /// Whether `host` is known not to be there over `https`.
@@ -1390,6 +1403,13 @@ impl<'a> SecureFetcher<'a> {
             if !line.is_empty() {
                 wire.push(("Cookie".to_string(), line));
             }
+            // What a script says there itself goes before (Fetch, "HTTP-network-or-cache").
+            let said = wire
+                .iter()
+                .any(|(n, _)| n.eq_ignore_ascii_case("authorization"));
+            if let Some(pass) = held(&self.state.doors).pass(&key).filter(|_| !said) {
+                wire.push(("Authorization".to_string(), pass));
+            }
         }
 
         // 9. transport.
@@ -1557,6 +1577,14 @@ impl<'a> SecureFetcher<'a> {
                 return HopResult::Denied;
             };
             return HopResult::Redirect { to: next, status };
+        }
+
+        if response.head.status == 401
+            && ctx.destination == Destination::Navigation
+            && header_strs(&headers, "www-authenticate")
+                .is_some_and(|all| all.iter().any(|v| doors::takes_a_password(v)))
+        {
+            out.asks = Some(held(&self.state.doors).shut(&key));
         }
 
         // Response-side checks on the final response, which are about the body

@@ -18,6 +18,7 @@ pub mod cookie;
 mod dial;
 pub mod disposition;
 pub mod dns;
+mod doors;
 pub mod fetch;
 pub mod hpack;
 pub mod hsts;

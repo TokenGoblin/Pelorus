@@ -62,6 +62,8 @@ pub struct TextEdit {
     doing: Doing,
 }
 
+const DOT: &str = "\u{2022}";
+
 /// The lines of a text before and after byte `at`, which is in the first of both.
 fn line_from(text: &str, at: usize) -> usize {
     let head = text.get(..at).unwrap_or("");
@@ -119,6 +121,27 @@ impl TextEdit {
 
     pub fn selected_text(&self) -> Option<&str> {
         self.selection().and_then(|(a, b)| self.text.get(a..b))
+    }
+
+    /// The same with a dot for each character.
+    #[must_use]
+    pub fn dotted(&self) -> TextEdit {
+        let dots = |s: &str| DOT.repeat(s.chars().count());
+        let at = |i: usize| dots(self.text.get(..i).unwrap_or("")).len();
+        TextEdit {
+            text: dots(&self.text),
+            cursor: at(self.cursor),
+            anchor: at(self.anchor),
+            preedit: self.preedit.as_deref().map(dots),
+            ..TextEdit::default()
+        }
+    }
+
+    /// Which byte byte `at` of [`TextEdit::dotted`] stands for.
+    #[must_use]
+    pub fn under_dots(&self, at: usize) -> usize {
+        let mut all = self.text.char_indices().map(|(i, _)| i);
+        all.nth(at / DOT.len()).unwrap_or(self.text.len())
     }
 
     /// The text with what is being composed in it at the caret, and where the caret is

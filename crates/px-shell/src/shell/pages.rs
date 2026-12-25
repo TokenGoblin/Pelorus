@@ -23,6 +23,7 @@ use px_ui::platform::PlatformWindow;
 use px_ui::tabs::TabId;
 use px_ui::text::sanitize;
 
+use super::doors::Door;
 use super::frames::{Nest, Next, Piece, put_rows};
 use super::keeping::Keeper;
 use super::saying::{Sayings, Waiting};
@@ -183,6 +184,8 @@ pub(super) struct Doc {
     pub prints: bool,
     /// What it says to the reader, while it waits for them.
     pub(super) waiting: Option<Waiting>,
+    /// Its server asks who the reader is.
+    pub(super) door: Option<Door>,
     pub(super) sayings: Sayings,
     /// It wants to be heard before the reader leaves it, and they have done something in it
     /// that it was not asked about since.
@@ -438,7 +441,11 @@ impl Shell {
         };
         let (mut opening, body) = (page.opening.clone(), page.body.clone());
         opening.opened = self.still_opened(tab, page.from.as_deref());
+        let asks = page.asks;
         self.docs.insert(id, Doc::new(of, page, load));
+        if let Some(again) = asks {
+            self.asks_who(id, again);
+        }
         self.pages.open(id.page(), &home, opening);
         // Its scripts ask how large the window is as soon as they run.
         self.tell_looks();
@@ -1206,6 +1213,7 @@ impl Doc {
             prints: false,
             wants_paper: false,
             waiting: None,
+            door: None,
             sayings: Sayings::default(),
             holds: false,
             touched: false,
