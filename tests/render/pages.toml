@@ -521,3 +521,7 @@ source = "tests/render/pages/rtl.html"
 [[page]]
 id = "flex-shapes"
 source = "tests/render/pages/flex-shapes.html"
+
+[[page]]
+id = "words-together"
+source = "tests/render/pages/words-together.html"

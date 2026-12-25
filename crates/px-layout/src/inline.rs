@@ -110,6 +110,10 @@ pub(crate) struct InlineBox {
     /// The `text-decoration` lines on its text: its own and those propagated
     /// from its ancestors.
     pub deco: Deco,
+    /// How far it is drawn from its place, with those that it is in ([`StyleRange::moved`]).
+    pub moved: (Au, Au),
+    /// See [`Edge::gives`].
+    pub gives: bool,
     /// First byte of its content in the run's text.
     pub start: usize,
     /// One past its last byte.
@@ -139,6 +143,11 @@ pub(crate) struct AtomicSpec {
     pub parent: TextStyle,
     /// How far that element's baseline is raised above the line's.
     pub parent_raise: Au,
+    /// It stands above the text before it, which is this wide, and takes no room in the line
+    /// (`<rt>`).
+    pub over: Option<Au>,
+    /// How far the element that it is in is drawn from its place.
+    pub moved: (Au, Au),
 }
 
 /// A run of inline content: the text and the structure it came from.
@@ -158,6 +167,8 @@ pub(crate) struct InlineRunData {
     pub whence: Vec<Whence>,
     /// The boxes that are out of the flow, where they would be in the text.
     pub asides: Vec<Aside>,
+    /// How far what comes next is drawn from its place.
+    pub moved: (Au, Au),
 }
 
 /// A box that is out of the flow (`position: absolute`) and in a run of text.
@@ -229,6 +240,7 @@ impl InlineRunData {
         raise: Au,
         deco: Deco,
     ) {
+        let moved = self.moved;
         let end = self.text.len();
         if end <= start {
             return;
@@ -237,9 +249,11 @@ impl InlineRunData {
             Some(last)
                 if last.node == node
                     && last.style.size == style.size
+                    && last.style.breaking == style.breaking
                     && last.end == start
                     && last.raise == raise
-                    && last.deco == deco =>
+                    && last.deco == deco
+                    && last.moved == moved =>
             {
                 last.end = end;
             }
@@ -250,6 +264,7 @@ impl InlineRunData {
                 node,
                 raise,
                 deco,
+                moved,
             }),
         }
     }
@@ -390,6 +405,8 @@ impl InlineRunData {
             offset,
             parent: style,
             parent_raise: raise,
+            over: None,
+            moved: self.moved,
         });
     }
 
@@ -549,6 +566,8 @@ pub(crate) fn run_edges(run: &InlineRunData) -> Vec<Edge> {
                 width: if absent { Au(0) } else { width },
                 outer: if absent { Au(0) } else { pick(e.margin) },
                 owner: ev.owner,
+                breaking: b.text.breaking,
+                gives: b.gives,
             })
         })
         .collect()
@@ -570,6 +589,7 @@ fn ranges_of(
             node,
             raise: Au(0),
             deco: Deco::default(),
+            moved: (Au(0), Au(0)),
         }],
     }
 }
@@ -1030,8 +1050,8 @@ pub(crate) fn layout_lines(
                 range.style.size,
                 r.rtl,
                 range.node,
-                r.inline_offset,
-                baseline
+                r.inline_offset + range.moved.0,
+                baseline + range.moved.1
                     - range.raise
                     - range.deco.pin.raise(
                         extent_of(range.deco.pin),
@@ -1102,8 +1122,8 @@ pub(crate) fn layout_lines(
             );
             f.node = Some(b.node);
             // The line itself is where the alignment put it.
-            f.inline_offset = x0;
-            f.block_offset = top;
+            f.inline_offset = x0 + b.moved.0;
+            f.block_offset = top + b.moved.1;
             kids.push(tree.push(f));
         }
         for slot in content
@@ -1111,18 +1131,19 @@ pub(crate) fn layout_lines(
             .iter()
             .filter(|s| s.atomic && cut.is_none_or(|c| s.x0 < c))
         {
-            if let Some((info, align)) = specs
-                .binary_search_by_key(&slot.cluster, |s| s.offset)
-                .ok()
-                .and_then(|k| infos.get(k).zip(effective.get(k)))
+            let of = specs.binary_search_by_key(&slot.cluster, |s| s.offset);
+            let moved = of.ok().and_then(|k| specs.get(k)).map(|s| s.moved);
+            let moved = moved.unwrap_or_default();
+            if let Some((info, align)) = of.ok().and_then(|k| infos.get(k).zip(effective.get(k)))
                 && let Some(f) = tree.get_mut(info.fragment)
             {
-                f.inline_offset = slot.x0 + info.margin.inline_start;
-                f.block_offset = match *align {
-                    VAlign::Raise(r) => baseline - info.above() - r + info.margin.block_start,
-                    VAlign::Top => info.margin.block_start,
-                    _ => line_height - info.margin_box_block() + info.margin.block_start,
-                };
+                f.inline_offset = slot.x0 + info.margin.inline_start + moved.0;
+                f.block_offset = moved.1
+                    + match *align {
+                        VAlign::Raise(r) => baseline - info.above() - r + info.margin.block_start,
+                        VAlign::Top => info.margin.block_start,
+                        _ => line_height - info.margin_box_block() + info.margin.block_start,
+                    };
                 kids.push(info.fragment);
             }
         }
@@ -1211,7 +1232,11 @@ pub(crate) fn run_intrinsic(
         .iter()
         .map(|a| Atomic {
             offset: a.offset,
-            width: width_of(a.node),
+            width: if a.over.is_some() {
+                Au(0)
+            } else {
+                width_of(a.node)
+            },
         })
         .collect();
     Prepared::paragraph(&run.text, style, &ranges, &edges, &atomics).intrinsic()

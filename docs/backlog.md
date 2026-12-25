@@ -2208,6 +2208,15 @@ ones that sites miss most first:
 - **Why deferred:** labels on the side of a page, which is what shops use it for, are text.
   The rest needs every reader of a physical property in layout to ask which way is along.
 
+## What ruby does not do yet
+
+- **Found in:** daily driver, step 19.
+- `display: ruby` and `ruby-text` are not known to the style engine, so only `<rt>` in a `<ruby>`
+  stands above its text, and `ruby-position` and `ruby-align` do nothing: it is above and in the
+  middle. `getComputedStyle` says `inline-block`.
+- An `<rt>` with another `<ruby>` in it, and `<rtc>`, are in the line.
+- The find bar takes the reading for a part of the text.
+
 ## Of `::first-line` nothing is drawn
 
 - **Found in:** phase 19, `crates/px-css/src/generated.rs`

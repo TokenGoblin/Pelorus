@@ -43,12 +43,13 @@ ins, u { text-decoration: underline }
 abbr[title], acronym[title] { text-decoration: underline dotted }
 mark { background: #ffe680; color: #1b1b1f }
 nobr { white-space: nowrap }
+nobr wbr { white-space: normal }
 q::before { content: open-quote }
 q::after { content: close-quote }
 :link { color: #0b57d0; text-decoration: underline }
 
-ruby { display: ruby }
-rt { display: ruby-text; font-size: 50%; line-height: normal; white-space: nowrap }
+rt { font-size: 50%; line-height: normal; white-space: nowrap; text-indent: 0 }
+ruby > rt { display: inline-block }
 
 p, dir, dl, menu, ol, ul { margin: 1em 0 }
 blockquote, figure { margin: 1em 40px }

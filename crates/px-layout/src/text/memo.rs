@@ -10,6 +10,8 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
+use px_text::linebreak::Options;
+
 use super::{Asked, Au, Glyph, Measured, TextStyle};
 use crate::fontset;
 
@@ -21,7 +23,7 @@ struct From {
     text: Box<str>,
     style: TextStyle,
     ranges: Vec<(usize, usize, TextStyle)>,
-    edges: Vec<(usize, bool, Au)>,
+    edges: Vec<(usize, bool, Au, Options, bool)>,
     atomics: Vec<(usize, Au)>,
 }
 
@@ -38,7 +40,7 @@ impl From {
             }
             && {
                 let mut edges = self.edges.iter().zip(a.edges);
-                edges.all(|(k, e)| *k == (e.offset, e.open, e.width))
+                edges.all(|(k, e)| *k == (e.offset, e.open, e.width, e.breaking, e.gives))
             }
             && {
                 let mut atomics = self.atomics.iter().zip(a.atomics);
@@ -130,7 +132,7 @@ pub(super) fn of(asked: &Asked<'_>, measure: impl FnOnce() -> Measured) -> Rc<Me
             edges: asked
                 .edges
                 .iter()
-                .map(|e| (e.offset, e.open, e.width))
+                .map(|e| (e.offset, e.open, e.width, e.breaking, e.gives))
                 .collect(),
             atomics: asked.atomics.iter().map(|t| (t.offset, t.width)).collect(),
         };

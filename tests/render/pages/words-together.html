@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>What stays in one line, and what stands above words</title>
+<style>
+  body { margin: 12px; font: 16px/1.4 "Noto Sans"; display: grid; gap: 10px;
+    grid-template-columns: 170px 170px 1fr; align-items: start }
+  p { margin: 0; border: 1px solid #889; padding: 4px }
+  b, i, a { background: #cde }
+  .n { white-space: nowrap }
+  .w { white-space: normal }
+  .p { white-space: pre }
+  .any { overflow-wrap: anywhere }
+  rt { color: #a33; display: inline-block; font-size: 50%; line-height: normal; white-space: nowrap }
+  rp { display: none }
+</style>
+<p>Now for only <a class=n>1 299.00 a month</a> until May
+<p>Buy <span class=n><b>one two</b> <i>and three</i></span> at once
+<p class=n>Not in lines, <a class=w>but this link is, as it says itself</a> at all
+<p>Kept as <a class=p>it  is
+written  here</a> and on
+<p>See <a class=any>example.test/averyveryverylongaddress</a> there
+<p>With <a class=n>a box <input type=checkbox checked> in it</a> too
+<p style="grid-column: 1 / 3">Say <ruby>quay<rt>kee</rt></ruby>, <ruby>a<rt>longer than it</rt></ruby> and
+  <ruby>two<rt>one</rt> parts<rt>other</rt></ruby> in a line of text that goes on below
+<p><ruby>underlined <u>word</u><rp>(</rp><rt>said so</rt><rp>)</rp></ruby>
+<p dir=rtl><ruby>one<rt>first of all</rt>two<rt>2</rt></ruby> end
+<p style="width: min-content">go <ruby>up<rt>upward</rt></ruby> <a class=n>and on</a>
+<p style="width: 170px">A code: ab12<wbr>cd34<wbr>ef56<wbr>gh78<wbr>ij90 and on
+<p>Up <a style="position: relative; top: -4px">here</a> and <a style="position: relative; top: 4px; left: 3px">down <b>there</b></a> too
+<p style="font-variant: small-caps">Small Capitals here

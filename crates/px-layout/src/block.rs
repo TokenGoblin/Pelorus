@@ -3616,6 +3616,22 @@ fn place_run(
                 .copied()
                 .flatten()
                 .unwrap_or((true, crate::inline::VAlign::Raise(Au(0))));
+            if let Some(base) = a.over {
+                let size = tree.get(fragment).map_or(LogicalSize::ZERO, |f| f.size);
+                let (before, after) = over_the_text(base, size.inline);
+                let (left, right) = grid::from_start((before, after), run.style.rtl);
+                return crate::inline::AtomicInfo {
+                    align: crate::inline::VAlign::Raise(a.parent.metrics().ascent),
+                    fragment,
+                    margin: LogicalEdges {
+                        inline_start: left,
+                        inline_end: right,
+                        ..LogicalEdges::ZERO
+                    },
+                    size,
+                    baseline: size.block,
+                };
+            }
             crate::inline::AtomicInfo {
                 fragment,
                 align,
@@ -3655,7 +3671,11 @@ fn place_run(
         .collect();
     let content = (!run.run.boxes.is_empty()
         || !infos.is_empty()
-        || run.run.ranges.iter().any(|r| !r.deco.is_none()))
+        || run
+            .run
+            .ranges
+            .iter()
+            .any(|r| !r.deco.is_none() || r.style != run.style))
     .then_some(crate::inline::RunContent {
         run: &run.run,
         atomics: &infos,
@@ -3783,6 +3803,13 @@ fn place_asides(
         }
         tables.rest(id, [Rest::from_right(edge.1, rtl), Rest::default()]);
     }
+}
+
+/// The margins of what stands above text that is `base` wide and before it in the line: in
+/// the middle of it, and as if it were not there.
+fn over_the_text(base: Au, wide: Au) -> (Au, Au) {
+    let before = Au(0) - (base + wide) / 2;
+    (before, Au(0) - wide - before)
 }
 
 /// The inline-blocks among a container's content slots, by element.
@@ -4207,27 +4234,32 @@ fn inline_relative_shift(
         if !is_in_the_text(&style) {
             break;
         }
-        if is_relatively_positioned(&style) {
-            inline += match (
-                inline_inset(&style.clone_left(), containing),
-                inline_inset(&style.clone_right(), containing),
-            ) {
-                (Some(left), _) => left,
-                (None, Some(right)) => Au(0) - right,
-                (None, None) => Au(0),
-            };
-            block += match (
-                block_inset(&style.clone_top()),
-                block_inset(&style.clone_bottom()),
-            ) {
-                (Some(top), _) => top,
-                (None, Some(bottom)) => Au(0) - bottom,
-                (None, None) => Au(0),
-            };
-        }
+        let own = relative_shift(&style, containing);
+        inline += own.0;
+        block += own.1;
         at = arena.get(id).and_then(|n| n.parent());
     }
     (inline, block)
+}
+
+/// How far an inline element asks to be drawn from its place (§9.4.3).
+fn relative_shift(style: &ComputedValues, containing: Au) -> (Au, Au) {
+    if !is_relatively_positioned(style) {
+        return (Au(0), Au(0));
+    }
+    let of = |start: Option<Au>, end: Option<Au>| match (start, end) {
+        (Some(start), _) => start,
+        (None, Some(end)) => Au(0) - end,
+        (None, None) => Au(0),
+    };
+    let across = |inset| inline_inset(inset, containing);
+    (
+        of(across(&style.clone_left()), across(&style.clone_right())),
+        of(
+            block_inset(&style.clone_top()),
+            block_inset(&style.clone_bottom()),
+        ),
+    )
 }
 
 /// Whether this box is `position: relative`, and so shifted after layout (§9.4.3).
@@ -4537,11 +4569,17 @@ pub(crate) fn partition_nodes(
                 .as_ref()
                 .is_some_and(|s| is_inline_block(s) || crate::replaced::is_atomic_inline(id, s))
             {
-                builder.atomic(id);
+                match builder.annotated(arena, id) {
+                    Some(base) => {
+                        let wide = intrinsic_inline_size(dom, arena, id).max;
+                        builder.annotate(id, base, wide);
+                    }
+                    None => builder.atomic(id),
+                }
                 out.push(Content::InlineBlock(id));
                 continue;
             }
-            let opened = builder.open_element(id, style.as_deref());
+            let opened = builder.open_element(id, style.as_deref(), is_html(arena, id, "wbr"));
             if opened {
                 stack.push(Visit::Close);
             }
@@ -4713,9 +4751,88 @@ impl RunBuilder {
         );
     }
 
+    /// How wide the text is that `rt` says how to read, if that is what it does: what is in
+    /// the `<ruby>` around it since the last one.
+    fn annotated(&self, arena: &Arena, rt: NodeId) -> Option<Au> {
+        if !is_html(arena, rt, "rt") {
+            return None;
+        }
+        let ruby = arena
+            .get(rt)?
+            .parent()
+            .filter(|p| is_html(arena, *p, "ruby"))?;
+        let of = self.run.boxes.get(*self.open.last()?)?;
+        // One in another is only text: how wide it is is not found out on the way.
+        let nested = || arena.descendants(rt).any(|n| is_html(arena, n, "ruby"));
+        if of.node != ruby || of.start == self.run.text.len() || nested() {
+            return None;
+        }
+        let (text, style) = (self.run.text.get(of.start..)?, of.text);
+        let ranges = self.run.ranges.iter().filter(|r| r.end > of.start);
+        let base = crate::inline::InlineRunData {
+            text: text.to_owned(),
+            ranges: ranges
+                .map(|r| crate::text::StyleRange {
+                    start: r.start.max(of.start) - of.start,
+                    end: r.end - of.start,
+                    ..*r
+                })
+                .collect(),
+            ..Default::default()
+        };
+        Some(crate::inline::run_intrinsic(&base, style, &|_| Au(0)).1)
+    }
+
+    /// `rt` stands above the text since its `<ruby>` began or since the last one there, which
+    /// is `base` wide. The two stay together, and where `rt` is the wider the text has room
+    /// on both sides.
+    fn annotate(&mut self, rt: NodeId, base: Au, wide: Au) {
+        use crate::text::WhiteSpace;
+        let Some(top) = self.open.last_mut() else {
+            return;
+        };
+        let Some(of) = self.run.boxes.get_mut(*top) else {
+            return;
+        };
+        // The element goes on after it as another part of itself.
+        let mut next = of.clone();
+        next.edges.margin.inline_start = Au(0);
+        next.edges.border.inline_start = Au(0);
+        next.edges.padding.inline_start = Au(0);
+        let together = match of.text.breaking.white_space {
+            WhiteSpace::Normal | WhiteSpace::Nowrap => WhiteSpace::Nowrap,
+            _ => WhiteSpace::Pre,
+        };
+        let room = (wide - base).max(Au(0));
+        of.text.breaking.white_space = together;
+        of.edges.margin.inline_end = Au(0);
+        of.edges.border.inline_end = Au(0);
+        of.edges.padding.inline_start += room / 2;
+        of.edges.padding.inline_end = room - room / 2;
+        let from = of.start;
+        for r in self.run.ranges.iter_mut().filter(|r| r.start >= from) {
+            r.style.breaking.white_space = together;
+        }
+        let of = *top;
+        self.atomic(rt);
+        if let Some(a) = self.run.atomics.last_mut() {
+            a.over = Some(base);
+        }
+        self.run.close(of);
+        let index = self.run.open(next);
+        if let Some(top) = self.open.last_mut() {
+            *top = index;
+        }
+    }
+
     /// Open the inline box of `element`. False when it has no style (and so no
     /// box).
-    fn open_element(&mut self, element: NodeId, style: Option<&ComputedValues>) -> bool {
+    fn open_element(
+        &mut self,
+        element: NodeId,
+        style: Option<&ComputedValues>,
+        gives: bool,
+    ) -> bool {
         let Some(style) = style else {
             return false;
         };
@@ -4760,7 +4877,16 @@ impl RunBuilder {
             }
         };
         let raise = base + own;
+        let (across, down) = if contents {
+            (Au(0), Au(0))
+        } else {
+            relative_shift(style, Au(0))
+        };
+        let (left, top) = self.run.moved;
+        let moved = (left + across, top + down);
         let index = self.run.open(crate::inline::InlineBox {
+            moved,
+            gives,
             node: element,
             text,
             raise,
@@ -4773,6 +4899,7 @@ impl RunBuilder {
             end: 0,
         });
         self.open.push(index);
+        self.run.moved = moved;
         let (begin, end) = crate::inline::turning(style);
         self.run.turn(begin, text, raise, deco);
         self.turns.push(end);
@@ -4787,6 +4914,8 @@ impl RunBuilder {
         if let Some(i) = self.open.pop() {
             self.run.close(i);
         }
+        let around = self.open.last().and_then(|i| self.run.boxes.get(*i));
+        self.run.moved = around.map(|b| b.moved).unwrap_or_default();
     }
 
     /// End the run being accumulated, dropping it if it collapses to nothing.
@@ -4832,6 +4961,7 @@ impl RunBuilder {
         for mut t in templates {
             t.no_start = true;
             t.no_end = false;
+            self.run.moved = t.moved;
             let index = self.run.open(t);
             self.open.push(index);
         }
