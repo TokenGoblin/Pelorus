@@ -297,6 +297,9 @@ pub(crate) struct Inputs<'a> {
     pub containing_block: Option<Au>,
     /// The content box's inline size, where a grid or a flex container has said it.
     pub given: Option<Au>,
+    /// The content box's block size, where that of what is around it says it before anything
+    /// is laid out ([`crate::shape::definite_height`]).
+    pub height: Option<Au>,
     /// Border plus padding along each axis (inline, block).
     pub surround: (Au, Au),
     /// The margins beside it.
@@ -311,7 +314,7 @@ pub(crate) struct Inputs<'a> {
 const FRAME: (i32, i32) = (300, 150);
 
 /// The width and height of a shape, in 16.16 fixed point.
-type Ratio = (i64, i64);
+pub(crate) type Ratio = (i64, i64);
 
 /// The shape that `aspect-ratio` gives, and whether it is only for as long as the element
 /// has none of its own (`auto`).
@@ -325,6 +328,14 @@ fn stated_ratio(style: &ComputedValues) -> Option<(Ratio, bool)> {
     let fixed = |v: style::values::CSSFloat| ((v * 65_536.0) as i64).min(1 << 31);
     let (w, h) = (fixed(r.0.0), fixed(r.1.0));
     (w > 0 && h > 0).then_some(((w, h), ratio.auto))
+}
+
+/// The width and height of the shape that a picture keeps.
+pub(crate) fn shape(node: NodeId, style: &ComputedValues) -> Option<Ratio> {
+    let (w, h) = intrinsic(node)?;
+    let stated = stated_ratio(style).filter(|(_, auto)| !auto || w == 0 || h == 0);
+    let shape = stated.map_or((i64::from(w), i64::from(h)), |(ratio, _)| ratio);
+    (shape.0 > 0 && shape.1 > 0).then_some(shape)
 }
 
 /// How wide the content box of `node` is in `containing` where nothing but its own style and
@@ -348,6 +359,7 @@ pub(crate) fn own_width(
         unsized_container: false,
         containing_block: None,
         given: None,
+        height: None,
         surround,
         margin: edges.margin.inline_sum(),
         width_bounds: (wide.min, wide.max),
@@ -399,6 +411,7 @@ pub(crate) fn used_size(i: &Inputs<'_>) -> Option<(Au, Au)> {
         }
         _ => None,
     };
+    h = h.or(i.height);
     // The shape that the style gives it, or its own; 16.16 fixed point in the first case.
     let stated = stated_ratio(i.style).filter(|(_, auto)| !auto || frame || iw * ih == 0);
     if frame {

@@ -1308,3 +1308,147 @@ fn layout_grid_lines_handed_down_many_times() {
     }
     assert!(started.elapsed() < std::time::Duration::from_secs(10));
 }
+
+// --- What is read from the right --------------------------------------------
+
+/// `direction: rtl`: the first column is on the right, and so is the start of an area. `left`
+/// and `right` stay where they are.
+#[test]
+fn layout_grid_begins_where_one_begins_to_read() {
+    let at = |css: &str| {
+        let css = format!(
+            "#g {{ direction: rtl; width: 400px; grid-template-columns: 100px 200px; \
+             grid-auto-rows: 20px }} {css}"
+        );
+        let (_, kids) = grid(&lay(&wrap(&boxes(2, "")), &css));
+        kids.iter()
+            .map(|k| (k.0.0 / 60, k.2.0 / 60))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(at(""), [(300, 100), (100, 200)]);
+    assert_eq!(at("#g { justify-content: end }"), [(200, 100), (0, 200)]);
+    assert_eq!(at("#g { justify-content: left }"), [(200, 100), (0, 200)]);
+    let small = "#g .i { width: 40px }";
+    assert_eq!(at(small), [(360, 40), (260, 40)]);
+    let to = |how: &str| at(&format!("{small} #g {{ justify-items: {how} }}"));
+    assert_eq!(to("end"), [(300, 40), (100, 40)]);
+    assert_eq!(to("left"), [(300, 40), (100, 40)]);
+    assert_eq!(to("right"), [(360, 40), (260, 40)]);
+    // Of an item that is read the other way itself.
+    let own = format!("{small} #g {{ justify-items: self-start }} .i {{ direction: ltr }}");
+    assert_eq!(at(&own), [(300, 40), (100, 40)]);
+    // A margin stays on its side.
+    let margins = "#g .i { margin-left: 30px; margin-right: 10px }";
+    assert_eq!(at(margins), [(330, 60), (130, 160)]);
+    let auto = format!("{small} #g .i {{ margin-left: auto; margin-right: 0 }}");
+    assert_eq!(at(&auto), [(360, 40), (260, 40)]);
+}
+
+// --- Baselines ----------------------------------------------------------------
+
+/// css-align-3 section 9: the first lines of what is in a row share a baseline, and the row
+/// is high enough for that. Ahem has its baseline at 0.8 of its size.
+#[test]
+fn layout_grid_texts_in_a_row_share_a_baseline() {
+    let items = "<div style='font: 10px/10px Ahem'>a</div>\
+                 <div style='font: 40px/40px Ahem'>b</div>\
+                 <div style='height: 20px'></div>";
+    let css = "#g { grid-template-columns: repeat(3, 50px); align-items: baseline }";
+    let (own, kids) = grid(&lay(&wrap(items), css));
+    let tops: Vec<i32> = kids.iter().map(|k| k.1.0 / 60).collect();
+    // 32 is the lowest baseline; a box without a line stands on it.
+    assert_eq!(tops, [24, 0, 12]);
+    assert_eq!(own.3, px(40));
+    // One that hangs lower than all others makes the row higher.
+    let items = "<div style='font: 10px/10px Ahem'>a<br>a<br>a</div>\
+                 <div style='font: 40px/40px Ahem'>b</div>";
+    let (own, kids) = grid(&lay(&wrap(items), css));
+    assert_eq!((kids[0].1, own.3), (px(24), px(54)));
+}
+
+/// Section 10.6: a grid on a line stands on it with the baseline of its first row.
+#[test]
+fn layout_grid_on_a_line_has_the_baseline_of_its_first_row() {
+    let items = "<div style='font: 10px/10px Ahem'>a</div><div>b</div>";
+    let css = "#g { display: inline-grid } body { font: 40px/40px Ahem }";
+    let tree = lay(&format!("x{}", wrap(items)), css);
+    let (own, _) = grid(&tree);
+    // The line has its baseline at 32, and the first row at 8.
+    assert_eq!(own.1, px(24));
+}
+
+// --- What is out of the flow --------------------------------------------------
+
+/// Section 9.1: the containing block is what `grid-column` and `grid-row` name, and at an
+/// edge that they do not name the padding box ends it.
+#[test]
+fn layout_grid_what_is_out_of_the_flow_is_in_the_area_it_names() {
+    let at = |css: &str| {
+        let css = format!(
+            "#g {{ position: relative; width: 400px; padding: 10px; gap: 20px; \
+             grid-template: 30px 40px / 100px 200px }} \
+             .i {{ position: absolute; inset: 0 }} {css}"
+        );
+        let (_, kids) = grid(&lay(&wrap(&boxes(1, "")), &css));
+        kids[0]
+    };
+    assert_eq!(at(""), r(0, 0, 420, 110));
+    assert_eq!(at(".i { grid-area: 1 / 1 / 2 / 2 }"), r(10, 10, 100, 30));
+    assert_eq!(at(".i { grid-area: 2 / 2 / 3 / 3 }"), r(130, 60, 200, 40));
+    assert_eq!(at(".i { grid-area: 2 / 2 }"), r(130, 60, 290, 50));
+    assert_eq!(at(".i { grid-column: 1 / span 2 }"), r(10, 0, 320, 110));
+    // A line that is not there is none.
+    assert_eq!(at(".i { grid-column: 2 / 7 }"), r(130, 0, 290, 110));
+    // From the right, and with a share of the area.
+    let rtl = "#g { direction: rtl }";
+    assert_eq!(
+        at(&format!("{rtl} .i {{ grid-area: 1 / 1 / 2 / 2 }}")),
+        r(310, 10, 100, 30)
+    );
+    let half = ".i { grid-area: 2 / 2 / 3 / 3; inset: auto; width: 50%; height: 50% }";
+    assert_eq!(at(half), r(130, 60, 100, 20));
+    // Where it would be without `top` and so on is in that area too.
+    let there = format!("{half} .i {{ place-self: end center }}");
+    assert_eq!(at(&there), r(180, 80, 100, 20));
+}
+
+// --- Shares of what is not known yet ------------------------------------------
+
+/// Section 7.2.1: a row that is a share of a height that comes from the rows is `auto` until
+/// that is known, and then a share of it.
+#[test]
+fn layout_grid_rows_that_are_a_share_of_an_auto_height() {
+    let items = "<div style='height: 40px'></div><div style='height: 60px'></div>";
+    let css = "#g { grid-template-rows: 20% auto }";
+    let (own, kids) = grid(&lay(&wrap(items), css));
+    assert_eq!(own.3, px(100));
+    assert_eq!((kids[0].1, kids[1].1), (px(0), px(20)));
+}
+
+/// A gutter that is part length, part share has its length from the beginning.
+#[test]
+fn layout_grid_a_gutter_that_is_partly_a_share() {
+    let css = "#g { float: left; grid-template-columns: 90px 90px; gap: calc(20px + 5%) }";
+    let (own, kids) = grid(&lay(&wrap(&boxes(2, "height: 10px")), css));
+    assert_eq!((own.2, kids[1].0), (px(200), px(120)));
+}
+
+/// Section 11.7: what rounding takes from one track the next one gets, so that many of them
+/// reach the end.
+#[test]
+fn layout_grid_many_equal_columns_reach_the_end() {
+    let css = "#g { width: 100px; grid-template-columns: repeat(97, 1fr) }";
+    let (_, kids) = grid(&lay(&wrap(&boxes(97, "height: 1px")), css));
+    let last = kids[96];
+    assert_eq!(last.0 + last.2, px(100));
+}
+
+/// Section 6.6: the automatic minimum of an item is no more than a row or column that may
+/// grow no further.
+#[test]
+fn layout_grid_an_automatic_minimum_ends_where_the_track_must() {
+    let css = "#g { grid-template: minmax(auto, 10px) / minmax(auto, 10px) } .i { height: auto }";
+    let inside = "<div class=i><div style='width: 50px; height: 50px'></div></div>";
+    let (own, kids) = grid(&lay(&wrap(inside), css));
+    assert_eq!((own.3, kids[0].2), (px(10), px(10)));
+}

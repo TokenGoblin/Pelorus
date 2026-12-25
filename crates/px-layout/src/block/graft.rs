@@ -68,6 +68,8 @@ pub(super) struct Entry {
     /// Of the boxes outside it that what is in it may be positioned in: how wide, and how
     /// tall where that is known.
     pub(super) around: [(Au, Option<Au>); 2],
+    /// Which areas those have, where they are grids.
+    pub(super) areas: [u64; 2],
 }
 
 /// What a box was when it was done, before the one around it had its say.
@@ -499,6 +501,9 @@ impl<'a> Past<'a> {
                 }
                 if let Some(area) = memo.tables.grid_areas.get(was) {
                     tables.grid_areas.insert(*now, *area);
+                }
+                if let Some(tracks) = memo.tables.grid_tracks.get(was) {
+                    tables.grid_tracks.insert(*now, tracks.clone());
                 }
             }
             let row = tables.absolute.get_mut(now.index()).filter(|_| !first);

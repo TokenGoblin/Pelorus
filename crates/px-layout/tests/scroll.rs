@@ -87,7 +87,7 @@ impl Page {
     fn limit(&self, id: &str) -> (i32, i32) {
         let s = self.tree.scroll().inside(self.frag(id));
         let view = LogicalSize::new(px(VIEW.0), px(VIEW.1));
-        self.tree.scroll().limit(s, view)
+        self.tree.scroll().limits(s, view).far()
     }
 
     fn document(&self) -> (i32, i32) {
@@ -185,6 +185,41 @@ fn scroll_a_box_scrolls_what_is_in_it() {
     assert_eq!(scroll.clip_of(p.frag("out")), None);
     // What it clips does not make the page larger; what escapes it does.
     assert_eq!(p.document(), (800, 910));
+}
+
+/// css-overflow-3 section 2.2: one can scroll to the end of the tracks of a grid, with
+/// nothing in them too.
+#[test]
+fn scroll_a_grid_goes_to_the_end_of_its_tracks() {
+    let p = page(
+        "<div id=box><div id=in></div></div>",
+        "#box { display: grid; grid: 150px / 180px; overflow: auto; width: 100px;
+                height: 100px; padding: 7px }
+         #in { width: 10px; height: 10px }",
+    );
+    assert_eq!(p.limit("box"), (7 + 180 + 7 - 114, 7 + 150 + 7 - 114));
+}
+
+/// cssom-view-1 section 6: what is read from the right begins there, and is scrolled to the
+/// left, which is less than 0.
+#[test]
+fn scroll_what_is_read_from_the_right_goes_to_the_left() {
+    let p = page(
+        "<div id=box><div id=in></div></div><div id=grid><div id=cell></div></div>",
+        "div { direction: rtl }
+         #box, #grid { overflow: auto; width: 100px; height: 100px; padding: 7px }
+         #in { width: 300px; height: 400px }
+         #grid { display: grid; grid: 150px / 180px } #cell { width: 10px; height: 10px }",
+    );
+    let far = (7 + 300 + 7 - 114, 7 + 400 + 7 - 114);
+    assert_eq!(p.limit("box"), far);
+    // The body is read from the left, and so are the boxes put there.
+    assert_eq!(p.seen("in", (0, 0), &[]).0, 7 + 100 - 300);
+    let at = |x: i32| p.seen("in", (0, 0), &[("box", (x, 0))]).0;
+    assert_eq!(at(-50), 7 + 100 - 300 + 50);
+    assert_eq!(at(-9999), 7);
+    assert_eq!(at(9999), 7 + 100 - 300);
+    assert_eq!(p.limit("grid"), (7 + 180 + 7 - 114, 7 + 150 + 7 - 114));
 }
 
 #[test]

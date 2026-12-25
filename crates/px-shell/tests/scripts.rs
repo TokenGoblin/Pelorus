@@ -2170,6 +2170,33 @@ fn a_row_of_cards_stops_at_a_card() {
     assert_eq!(w.title(), "130 280 440 150 0 220 100");
 }
 
+/// cssom-view-1, section 6: a row that is read from the right begins there, at 0, and goes
+/// on to the left, below 0, for a page's arrows too.
+#[test]
+fn a_row_read_from_the_right_is_scrolled_to_the_left() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><title></title><style>body { margin: 0; direction: rtl }\
+             .r { display: flex; width: 300px; overflow: auto; gap: 10px }\
+             .r b { flex: none; width: 140px; height: 40px }\
+             #a { scroll-snap-type: x mandatory; scroll-padding-right: 20px }\
+             #a b { scroll-snap-align: start }</style>\
+             <div class=r id=a><b></b><b></b><b></b><b></b><b></b></div>\
+             <div class=r id=d><b></b><b></b><b></b><b></b><b></b></div><script>\
+             let out = [], go = (e, x) => { e.scrollTo({ left: x, behavior: 'instant' });\
+             out.push(e.scrollLeft) }, x = () => out.push(d.children[1].getBoundingClientRect().x);\
+             x(); go(d, -100); x(); go(d, 50); d.scrollBy(-9999, 0); out.push(d.scrollLeft);\
+             go(a, -100); go(a, -9999); out.push(a.scrollWidth);\
+             document.title = out.join(' ')</script>",
+        )],
+        "/",
+    );
+    // The window is 900 wide: the row is from 600 to 900, its second box from 610.
+    assert_eq!(w.title(), "610 -100 710 0 -440 -130 -440 740");
+}
+
 /// A field that a script made is part of a form like any other.
 #[test]
 fn a_field_of_a_script_goes_with_its_form() {

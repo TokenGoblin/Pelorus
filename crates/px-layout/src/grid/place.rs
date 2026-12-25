@@ -142,6 +142,37 @@ fn span_backward(from: i32, n: i32, name: Option<&str>, names: &Names) -> i32 {
     clamp_line(base - i64::from(n - have))
 }
 
+/// The lines that say where a box is that is out of the flow, in one axis (section 9.1):
+/// none for `auto`, and for a span with nothing to start from.
+pub(crate) fn edges(
+    start: &Line,
+    end: &Line,
+    explicit: i32,
+    names: &Names,
+) -> (Option<i32>, Option<i32>) {
+    let s = line_of(start, true, explicit, names);
+    let e = line_of(end, false, explicit, names);
+    match (s, e) {
+        (Some(s), Some(e)) if s > e => (Some(e), Some(s)),
+        (Some(s), Some(e)) if s == e => (Some(s), None),
+        (Some(s), None) => {
+            let e = match end {
+                Line::Span(n, name) => Some(span_forward(s, *n, name.as_deref(), explicit, names)),
+                _ => None,
+            };
+            (Some(s), e)
+        }
+        (None, Some(e)) => {
+            let s = match start {
+                Line::Span(n, name) => Some(span_backward(e, *n, name.as_deref(), names)),
+                _ => None,
+            };
+            (s, Some(e))
+        }
+        both => both,
+    }
+}
+
 /// Resolve one axis of a grid item's placement properties (§8.3).
 pub(crate) fn resolve_axis(start: &Line, end: &Line, explicit: i32, names: &Names) -> Resolved {
     // "If the placement contains two spans, remove the one contributed by the end

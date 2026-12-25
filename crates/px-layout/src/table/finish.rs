@@ -38,6 +38,8 @@ pub(crate) struct State {
     forced: BTreeMap<(usize, usize), Forced>,
     /// `(parent fragment, slot)` of each cell/caption, to find its fragment.
     slots: BTreeMap<(usize, usize), (usize, SlotRole)>,
+    /// The fragments of those.
+    parts: std::collections::BTreeSet<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -68,6 +70,7 @@ impl State {
         let Some((table, role)) = self.slots.get(&(parent.index(), slot)).copied() else {
             return;
         };
+        self.parts.insert(fragment.index());
         if let Some(t) = self.tables.get_mut(&table) {
             match role {
                 SlotRole::Cell(i) => {
@@ -180,7 +183,7 @@ impl State {
                         ));
                         out.push(Sched::Anon {
                             fragment: f,
-                            container: t.style_node,
+                            container: cell.around.unwrap_or(t.style_node),
                             nodes: nodes.clone(),
                             width,
                         });
@@ -200,20 +203,49 @@ impl State {
         out
     }
 
-    /// Place everything. Returns `true` if `fragment` was a table.
-    /// What is `away` is out of the flow, and no cell has its line from it.
+    /// Whether `fragment` is a cell, or a caption.
+    pub(crate) fn is_in_table(&self, parent: FragmentId) -> bool {
+        self.parts.contains(&parent.index())
+    }
+
+    /// Place everything, if `fragment` is a table.
+    /// What is `away` is out of the flow, and no cell has its line from it. `minds` says
+    /// whether a cell that is this tall has to be laid out again when its content box is to be
+    /// that tall.
     pub(crate) fn finish(
         &mut self,
         tree: &mut FragmentTree,
         fragment: FragmentId,
         away: &dyn Fn(FragmentId) -> bool,
-    ) -> bool {
+        minds: &dyn Fn(FragmentId, NodeId, (Au, Au)) -> bool,
+    ) -> Finished {
         let Some(mut t) = self.tables.remove(&fragment.index()) else {
-            return false;
+            return Finished::Other;
         };
-        t.place(tree, fragment, away);
-        true
+        let again = t.place(tree, fragment, away, minds);
+        if again.is_empty() {
+            return Finished::Done;
+        }
+        self.tables.insert(fragment.index(), t);
+        Finished::Again(again)
     }
+}
+
+/// What [`State::finish`] came to.
+pub(crate) enum Finished {
+    /// It is no table.
+    Other,
+    Done,
+    /// These cells have to be laid out with this height first.
+    Again(Vec<Again>),
+}
+
+/// A cell in a slot of a row, and how tall its content box is.
+pub(crate) struct Again {
+    pub(crate) node: NodeId,
+    pub(crate) parent: FragmentId,
+    pub(crate) slot: usize,
+    pub(crate) height: Au,
 }
 
 fn first_baseline(
@@ -267,7 +299,8 @@ impl Table {
         tree: &mut FragmentTree,
         fragment: FragmentId,
         away: &dyn Fn(FragmentId) -> bool,
-    ) {
+        minds: &dyn Fn(FragmentId, NodeId, (Au, Au)) -> bool,
+    ) -> Vec<Again> {
         let sp = self.spacing;
         let nrows = self.rows.len();
         let has_caption = !self.captions.is_empty();
@@ -282,6 +315,10 @@ impl Table {
             baseline[i] = first_baseline(tree, f, away).unwrap_or_else(|| {
                 (h - c.edges.border.block_end - c.edges.padding.block_end).max(Au(0))
             });
+        }
+        let fresh = self.known.is_none();
+        if let Some(known) = self.known.take() {
+            (natural, baseline) = known;
         }
 
         // Row heights from rowspan-1 cells.
@@ -301,7 +338,7 @@ impl Table {
                     h = h.max(natural[ci]);
                 }
             }
-            row_base[r] = h.max(asc + desc);
+            row_base[r] = if row.folded { Au(0) } else { h.max(asc + desc) };
         }
         // Spanning cells: whatever they need beyond their rows is spread equally.
         for (ci, c) in self.cells.iter().enumerate() {
@@ -309,10 +346,11 @@ impl Table {
                 continue;
             }
             let end = (c.row + c.rowspan).min(nrows);
-            let have: Au = row_base[c.row..end].iter().copied().sum::<Au>()
-                + sp.block * (end - c.row - 1) as i32;
+            let have: Au =
+                row_base[c.row..end].iter().copied().sum::<Au>() + self.gaps(c.row..end - 1);
             if natural[ci] > have {
-                let ones = vec![1i64; end - c.row];
+                let rows = self.rows.iter().take(end).skip(c.row);
+                let ones: Vec<i64> = rows.map(|r| i64::from(!r.folded)).collect();
                 for (k, d) in columns::split(natural[ci] - have, &ones)
                     .into_iter()
                     .enumerate()
@@ -327,13 +365,16 @@ impl Table {
         let spacing_total = if nrows == 0 {
             Au(0)
         } else {
-            sp.block * (nrows as i32 + 1)
+            sp.block + self.gaps(0..nrows)
         };
         let frame = self.edges.border.block_sum() + self.edges.padding.block_sum();
         let base = frame + spacing_total + rows_sum;
-        let wanted = self
-            .height_bounds
-            .clamp(self.specified_height.unwrap_or(base));
+        let outside = if self.bare { frame } else { Au(0) };
+        let bounds = Bounds {
+            min: self.height_bounds.min + outside,
+            max: self.height_bounds.max.map(|m| m + outside),
+        };
+        let wanted = bounds.clamp(self.specified_height.map_or(base, |h| h + outside));
         let target = base.max(wanted);
         if target > base && nrows > 0 {
             let weights: Vec<i64> = row_base.iter().map(|h| i64::from(h.0)).collect();
@@ -346,6 +387,14 @@ impl Table {
         }
         for (r, row) in self.rows.iter_mut().enumerate() {
             row.height = row_base[r];
+        }
+
+        if fresh {
+            let again = self.again(tree, minds);
+            if !again.is_empty() {
+                self.known = Some((natural, baseline));
+                return again;
+            }
         }
 
         // Positions, in the grid box's coordinates.
@@ -366,9 +415,13 @@ impl Table {
         let mut y = y0 + if nrows > 0 { sp.block } else { Au(0) };
         for r in 0..nrows {
             row_y[r] = y;
-            y += self.rows[r].height + sp.block;
+            y += self.rows[r].height + self.gaps(r..r + 1);
         }
-        let rows_end = if nrows > 0 { y - sp.block } else { y0 };
+        let rows_end = if nrows > 0 {
+            y - self.gaps(nrows - 1..nrows)
+        } else {
+            y0
+        };
         let grid_h = if nrows > 0 {
             rows_end - (y0 + sp.block)
         } else {
@@ -408,7 +461,7 @@ impl Table {
                     let cw = col_x[cend] - col_x[c.col] - sp.inline;
                     let rend = (c.row + c.rowspan).min(nrows);
                     let ch: Au = (c.row..rend).map(|k| self.rows[k].height).sum::<Au>()
-                        + sp.block * (rend - c.row - 1) as i32;
+                        + self.gaps(c.row..rend - 1);
                     let natural_h = natural[ci].min(ch);
                     let extra = (ch - tree.get(cf).map_or(Au(0), |f| f.size.block)).max(Au(0));
                     let shift = match c.valign {
@@ -509,7 +562,7 @@ impl Table {
         }
 
         if !has_caption {
-            return;
+            return Vec::new();
         }
         // Captions above and below the grid box.
         let mut kids: Vec<FragmentId> = Vec::new();
@@ -541,6 +594,50 @@ impl Table {
             f.size = LogicalSize::new(self.wrapper_inline, y);
             f.baseline = line.map_or(Au(0), |l| top + l);
         }
+        Vec::new()
+    }
+
+    /// What is between these rows and the ones after each: one that is folded away takes that
+    /// with it.
+    fn gaps(&self, rows: std::ops::Range<usize>) -> Au {
+        let rows = self.rows.iter().take(rows.end).skip(rows.start);
+        let there = rows.filter(|r| !r.folded).count();
+        self.spacing.block * i32::try_from(there).unwrap_or(0)
+    }
+
+    /// The cells with something in them that is a share of their height, now that the rows
+    /// are known (css-tables-3, section 3.9.2).
+    fn again(
+        &self,
+        tree: &FragmentTree,
+        minds: &dyn Fn(FragmentId, NodeId, (Au, Au)) -> bool,
+    ) -> Vec<Again> {
+        let mut out = Vec::new();
+        for (r, row) in self.rows.iter().enumerate() {
+            let Some(parent) = row.frag else { continue };
+            for (slot, ci) in row.cells.iter().enumerate() {
+                let Some(c) = self.cells.get(*ci) else {
+                    continue;
+                };
+                let (CellSrc::Node(node), Some(f)) = (&c.src, c.frag) else {
+                    continue;
+                };
+                let end = (r + c.rowspan).min(self.rows.len());
+                let rows = self.rows.iter().take(end).skip(r);
+                let tall: Au = rows.map(|r| r.height).sum::<Au>() + self.gaps(r..end - 1);
+                let height = (tall - c.edges.block_surround()).max(Au(0));
+                let had = tree.get(f).map_or(Au(0), |f| f.size.block);
+                if minds(f, *node, (had, height)) {
+                    out.push(Again {
+                        node: *node,
+                        parent,
+                        slot,
+                        height,
+                    });
+                }
+            }
+        }
+        out
     }
 
     fn rows_heights(&self) -> Vec<Au> {

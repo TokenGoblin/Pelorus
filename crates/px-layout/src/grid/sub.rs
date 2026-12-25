@@ -56,6 +56,8 @@ pub(crate) struct RowShare {
     pub(crate) at: (usize, usize),
     pub(crate) outer: Au,
     pub(crate) margins: Au,
+    /// Those and its border and padding: it is never less.
+    pub(crate) least: Au,
     pub(crate) explicit_min: Option<Au>,
     /// Whether `outer` is what it says of itself.
     pub(crate) definite: bool,
@@ -96,6 +98,17 @@ impl Room {
         self.before(start) + self.after(start + span)
     }
 
+    /// What a track with nothing in it needs, which is what is at the edges (section 9.6).
+    pub(crate) fn empty(self, track: usize) -> Au {
+        let first = if track == 0 { self.edges.0 } else { Au(0) };
+        let last = if track + 1 >= self.count {
+            self.edges.1
+        } else {
+            Au(0)
+        };
+        first + last
+    }
+
     /// The tracks inside, from the ones around: `pos` and `size` start at the first one it
     /// is in.
     pub(crate) fn tracks(self, pos: &[Au], size: &[Au]) -> (Vec<Au>, Vec<Au>) {
@@ -108,6 +121,32 @@ impl Room {
         })
         .unzip()
     }
+}
+
+impl Lent {
+    /// The same lines for a grid that is read the other way.
+    pub(crate) fn turned(mut self) -> Self {
+        for lines in self.names.values_mut() {
+            for l in lines.iter_mut() {
+                *l = self.count + 2 - *l;
+            }
+            lines.sort_unstable();
+        }
+        if let Some((pos, size)) = &mut self.tracks {
+            let whole = pos.last().zip(size.last()).map_or(Au(0), |(p, s)| *p + *s);
+            for (p, s) in pos.iter_mut().zip(size.iter()) {
+                *p = whole - *p - *s;
+            }
+            pos.reverse();
+            size.reverse();
+        }
+        self
+    }
+}
+
+/// These of `count` tracks, counted from the other end.
+pub(crate) fn from_end((start, span): (usize, usize), count: usize) -> (usize, usize) {
+    (count.saturating_sub(start + span), span)
 }
 
 /// Tracks of a grid inside, as the one around it counts them, where it is in `outer`.

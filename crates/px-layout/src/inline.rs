@@ -156,6 +156,17 @@ pub(crate) struct InlineRunData {
     pub atomics: Vec<AtomicSpec>,
     /// Which node each part of the text is of, in text order.
     pub whence: Vec<Whence>,
+    /// The boxes that are out of the flow, where they would be in the text.
+    pub asides: Vec<Aside>,
+}
+
+/// A box that is out of the flow (`position: absolute`) and in a run of text.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Aside {
+    pub node: NodeId,
+    pub offset: usize,
+    /// Whether it would be on the line. A block goes below it.
+    pub on_line: bool,
 }
 
 impl std::fmt::Debug for InlineRunData {
@@ -168,7 +179,7 @@ impl std::fmt::Debug for InlineRunData {
     }
 }
 
-fn is_forced_break(c: char) -> bool {
+pub(crate) fn is_forced_break(c: char) -> bool {
     matches!(
         c,
         '\n' | '\r' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}'
@@ -1024,10 +1035,13 @@ pub(crate) fn layout_lines(
             for e in content.edges.iter().filter(|e| e.owner == i) {
                 x0 = Some(x0.map_or(e.x0, |v| v.min(e.x0)));
                 x1 = Some(x1.map_or(e.x1, |v| v.max(e.x1)));
+                // The first side of a box, unless a block came between.
+                let first = e.left != b.text.rtl;
+                let there = if first { !b.no_start } else { !b.no_end };
                 if e.left {
-                    left = true;
+                    left = there;
                 } else {
-                    right = true;
+                    right = there;
                 }
             }
             let (Some(x0), Some(x1)) = (x0, x1) else {

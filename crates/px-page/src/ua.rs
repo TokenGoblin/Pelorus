@@ -51,8 +51,8 @@ rt { display: ruby-text; font-size: 50%; line-height: normal; white-space: nowra
 
 p, dir, dl, menu, ol, ul { margin: 1em 0 }
 blockquote, figure { margin: 1em 40px }
-dd { margin-left: 40px }
-dir, menu, ol, ul { padding-left: 40px }
+dd { margin-inline-start: 40px }
+dir, menu, ol, ul { padding-inline-start: 40px }
 :is(dir, menu, ol, ul) :is(dir, dl, menu, ol, ul), dl :is(dir, dl, menu, ol, ul) {
   margin-top: 0; margin-bottom: 0 }
 li { display: list-item }
@@ -65,6 +65,8 @@ h5 { margin: 1.67em 0; font-size: 0.83em }
 h6 { margin: 2.33em 0; font-size: 0.67em }
 h1, h2, h3, h4, h5, h6, th { font-weight: bold }
 
+/* In the middle, unless what is around it says otherwise. */
+th { text-align: -moz-center-or-inherit }
 center, div[align=center i], div[align=middle i] { text-align: -webkit-center }
 div[align=left i] { text-align: -webkit-left }
 div[align=right i] { text-align: -webkit-right }

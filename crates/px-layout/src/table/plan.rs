@@ -33,7 +33,12 @@ impl Table {
                     (mm, e, h, hide)
                 }
                 CellSrc::Anon(nodes) => {
-                    let raw = crate::block::intrinsic_of_nodes(dom, arena, self.style_node, nodes);
+                    let raw = crate::block::intrinsic_of_nodes(
+                        dom,
+                        arena,
+                        self.cells[i].around.unwrap_or(self.style_node),
+                        nodes,
+                    );
                     ((raw.min, raw.max), Edges::ZERO, None, false)
                 }
             };
@@ -179,9 +184,11 @@ fn empty_table(style_node: NodeId, inherit: &ComputedValues) -> Table {
         edges: Edges::ZERO,
         specified_height: None,
         height_bounds: Bounds::NONE,
+        bare: false,
         wrapper_inline: Au(0),
         grid_inline: Au(0),
         borders: None,
+        known: None,
     }
 }
 
@@ -225,6 +232,7 @@ pub(crate) fn intrinsic(
         real.then_some(style),
         style,
         Au(0),
+        None,
     );
     t.measure_cells(dom, arena, Au(0));
     let (min, max) = t.intrinsic_widths();
@@ -261,7 +269,9 @@ pub(crate) fn intrinsic(
 ///
 /// `style` is the table's own style for a real table and the enclosing box's for
 /// an anonymous one (from which only the inherited table properties are read).
-/// `margins` are the table's margins, already resolved with `auto` as zero.
+/// `margins` are the table's margins, already resolved with `auto` as zero. `basis` is what a
+/// share of the height is of, and `given` how wide the box is that a grid or a flex
+/// container makes it.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn plan(
     dom: px_css::view::Dom<'_>,
@@ -271,6 +281,7 @@ pub(crate) fn plan(
     containing: Au,
     mut margins: LogicalEdges,
     centre_auto: bool,
+    (basis, given): (Option<Au>, Option<Au>),
 ) -> Plan {
     let real = is_table(style);
     let run;
@@ -292,6 +303,7 @@ pub(crate) fn plan(
             real.then_some(style),
             style,
             containing,
+            basis,
         )
     } else {
         empty_table(style_node, style)
@@ -322,6 +334,7 @@ pub(crate) fn plan(
         }
         Spec::Auto => None,
     };
+    let spec_bb = given.or(spec_bb);
     let fixed_layout = real
         && spec_bb.is_some()
         && style.get_table().clone_table_layout() == style::computed_values::table_layout::T::Fixed;
@@ -333,7 +346,7 @@ pub(crate) fn plan(
             if lower < tmax { lower } else { tmax }
         }
     };
-    if real {
+    if real && given.is_none() {
         let b = inline_bounds(style, containing, Au(0));
         let bb_extra = if border_box_sizing(style) {
             Au(0)
@@ -389,7 +402,7 @@ pub(crate) fn plan(
     };
     let sum: Au = widths.iter().copied().sum();
     let grid_inline = (sum + extra).max(width.min(sum + extra));
-    let grid_inline = if fixed_layout {
+    let grid_inline = if fixed_layout || table.ncols == 0 {
         grid_inline.max(width)
     } else {
         grid_inline
@@ -439,26 +452,6 @@ fn centre_margins(
     push: Push,
     m: &mut LogicalEdges,
 ) {
-    use style::values::generics::length::GenericMargin;
-    let margin = style.get_margin();
-    let start_auto = matches!(margin.margin_left, GenericMargin::Auto);
-    let end_auto = matches!(margin.margin_right, GenericMargin::Auto);
-    if !start_auto && !end_auto && push == Push::No {
-        return;
-    }
     let leftover = containing - width - m.inline_sum();
-    if leftover <= Au(0) {
-        return;
-    }
-    if !start_auto && !end_auto {
-        m.inline_start += push.share(leftover);
-    } else if start_auto && end_auto {
-        let half = leftover / 2;
-        m.inline_start = half;
-        m.inline_end = leftover - half;
-    } else if start_auto {
-        m.inline_start = leftover;
-    } else {
-        m.inline_end = leftover;
-    }
+    crate::block::share_margins(style, push, leftover, m);
 }

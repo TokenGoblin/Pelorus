@@ -31,7 +31,7 @@ mod columns;
 mod finish;
 mod plan;
 
-pub(crate) use finish::{Sched, State};
+pub(crate) use finish::{Finished, Sched, State};
 pub(crate) use plan::{intrinsic, plan};
 
 use std::collections::BTreeMap;
@@ -147,7 +147,11 @@ fn width_spec(style: &ComputedValues) -> Spec {
     use style::values::computed::Size;
     match style.clone_width() {
         Size::LengthPercentage(ref lp) => match lp.0.maybe_to_used_value(None) {
-            Some(a) => Spec::Length(a.max(Au(0))),
+            // A cell or a column that is to have no width has the one of what is in it.
+            Some(a) if a <= Au(0) => Spec::Auto,
+            Some(a) => Spec::Length(a),
+            // What is part length, part share is `auto` (css-tables-3, section 4.1).
+            None if lp.0.to_percentage().is_none() => Spec::Auto,
             None => {
                 let basis = crate::geom::au(60_000_000);
                 Spec::Percent((i64::from(lp.0.to_used_value(basis).0) + 3000) / 6000)
@@ -177,6 +181,9 @@ enum VAlign {
 
 struct Cell {
     src: CellSrc,
+    /// What an anonymous one inherits from, if not the table: the element that has no box and
+    /// that its content is in.
+    around: Option<NodeId>,
     row: usize,
     col: usize,
     colspan: usize,
@@ -198,6 +205,8 @@ struct Row {
     group: usize,
     cells: Vec<usize>,
     spec_h: Option<Au>,
+    /// `visibility: collapse`: it takes no room (CSS 2.1, section 17.5.5).
+    folded: bool,
     frag: Option<FragmentId>,
     height: Au,
 }
@@ -245,9 +254,14 @@ pub(crate) struct Table {
     edges: Edges,
     specified_height: Option<Au>,
     height_bounds: Bounds,
+    /// Those are without its border and padding.
+    bare: bool,
     wrapper_inline: Au,
     grid_inline: Au,
     borders: Option<borders::Resolved>,
+    /// How tall each cell is by itself, and its baseline, once some are laid out again
+    /// because something in them is a share of their height.
+    known: Option<(Vec<Au>, Vec<Au>)>,
 }
 
 /// `border-spacing`: the gap between cells along each axis.
@@ -289,6 +303,32 @@ enum Tok {
     Content(Vec<NodeId>),
 }
 
+/// Whether an element has no box and is around something that belongs to a table: that is in
+/// the table then (css-display-3, section 2.5).
+fn has_only_contents(
+    dom: px_css::view::Dom<'_>,
+    arena: &Arena,
+    id: NodeId,
+    style: &ComputedValues,
+) -> bool {
+    use style::values::specified::box_::DisplayInside as I;
+    let contents = |s: &ComputedValues| matches!(s.clone_display().inside(), I::Contents);
+    let mut left = vec![id];
+    if !contents(style) {
+        return false;
+    }
+    while let Some(at) = left.pop() {
+        for kid in children_in_order(arena, at) {
+            match computed_style(dom, kid) {
+                Some(s) if is_internal(&s) => return true,
+                Some(s) if contents(&s) => left.push(kid),
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
 fn tokenize(dom: px_css::view::Dom<'_>, arena: &Arena, nodes: &[NodeId]) -> Vec<Tok> {
     let mut out: Vec<Tok> = Vec::new();
     let mut run: Vec<NodeId> = Vec::new();
@@ -304,7 +344,8 @@ fn tokenize(dom: px_css::view::Dom<'_>, arena: &Arena, nodes: &[NodeId]) -> Vec<
             run.clear();
         }
     };
-    for &id in nodes {
+    let mut left: Vec<NodeId> = nodes.iter().rev().copied().collect();
+    while let Some(id) = left.pop() {
         let Some(node) = arena.get(id) else { continue };
         if node.element_name().is_none() {
             if node.text().is_some() {
@@ -316,6 +357,10 @@ fn tokenize(dom: px_css::view::Dom<'_>, arena: &Arena, nodes: &[NodeId]) -> Vec<
             continue;
         };
         if is_display_none(&style) {
+            continue;
+        }
+        if has_only_contents(dom, arena, id, &style) {
+            left.extend(children_in_order(arena, id).into_iter().rev());
             continue;
         }
         let tok = match kind_of(&style) {
@@ -516,6 +561,7 @@ fn build(
     own: Option<&ComputedValues>,
     inherit: &ComputedValues,
     containing: Au,
+    basis: Option<Au>,
 ) -> Table {
     let shape = shape(dom, arena, nodes);
     let collapsed = collapsed_of(inherit);
@@ -628,6 +674,14 @@ fn build(
                 group: group_index,
                 cells: Vec::new(),
                 spec_h,
+                folded: rs
+                    .node
+                    .or(*gnode)
+                    .and_then(|n| computed_style(dom, n))
+                    .is_some_and(|s| {
+                        use style::computed_values::visibility::T as V;
+                        s.get_inherited_box().clone_visibility() == V::Collapse
+                    }),
                 frag: None,
                 height: Au(0),
             });
@@ -664,8 +718,16 @@ fn build(
                 }
                 budget = budget.saturating_sub(colspan * rowspan);
                 let cell_index = cells.len();
+                let around = match src {
+                    CellSrc::Node(_) => None,
+                    CellSrc::Anon(nodes) => {
+                        let up = nodes.first().and_then(|n| arena.get(*n)?.parent());
+                        up.filter(|n| computed_style(dom, *n).is_some())
+                    }
+                };
                 cells.push(Cell {
                     src: src.clone(),
+                    around,
                     row: row_index,
                     col: x,
                     colspan,
@@ -704,7 +766,11 @@ fn build(
             .unwrap_or(reach);
         extent.min(declared_cols).max(reach).min(MAX_COLUMNS)
     } else {
-        max_col.min(MAX_COLUMNS)
+        // Those after the last cell are there only for how wide they are to be.
+        let sized = |c: &ColSpec| matches!(c.spec, Spec::Length(_));
+        let reach = cells.iter().map(|c| c.col + c.colspan).max().unwrap_or(0);
+        let last = cols.iter().rposition(sized).map_or(0, |i| i + 1);
+        max_col.min(reach.max(last)).min(MAX_COLUMNS)
     };
     cols.truncate(ncols.max(declared_cols.min(ncols)));
     while cols.len() < ncols {
@@ -712,17 +778,18 @@ fn build(
     }
 
     // Edges and the table's own style.
-    let (edges, specified_height, height_bounds) = match own {
+    let (edges, specified_height, height_bounds, bare) = match own {
         Some(s) => {
             let mut e = resolve_edges(s, containing);
             e.margin = LogicalEdges::ZERO;
             (
                 e,
-                resolve_block_size(s, None, Au(0)),
-                block_bounds(s, None, Au(0)),
+                resolve_block_size(s, basis, Au(0)),
+                block_bounds(s, basis, Au(0)),
+                !border_box_sizing(s),
             )
         }
-        None => (Edges::ZERO, None, Bounds::NONE),
+        None => (Edges::ZERO, None, Bounds::NONE, false),
     };
 
     let captions = shape
@@ -740,7 +807,7 @@ fn build(
         })
         .collect();
 
-    Table {
+    let mut table = Table {
         node,
         style_node,
         collapsed,
@@ -756,9 +823,34 @@ fn build(
         edges,
         specified_height,
         height_bounds,
+        bare,
         wrapper_inline: Au(0),
         grid_inline: Au(0),
         borders: None,
+        known: None,
+    };
+    if inherit.clone_direction() == style::computed_values::direction::T::Rtl {
+        table.turn();
+    }
+    table
+}
+
+impl Table {
+    /// Count the columns from the left, of a table whose first one is on the right.
+    fn turn(&mut self) {
+        let n = self.ncols;
+        for c in &mut self.cells {
+            let span = c.colspan.min(n.saturating_sub(c.col));
+            c.col = n.saturating_sub(c.col + span);
+            c.colspan = span.max(1);
+        }
+        for c in &mut self.col_nodes {
+            let count = c.count.min(n.saturating_sub(c.first));
+            c.first = n.saturating_sub(c.first + count);
+            c.count = count;
+        }
+        self.cols.truncate(n);
+        self.cols.reverse();
     }
 }
 

@@ -94,7 +94,7 @@
 
 use px_css::paint::{
     BackgroundClip, CornerKind, Decoration, LineStyle, PaintCorner, PaintStyle, RadiusLen, Rgba,
-    paint_style,
+    TablePart, paint_style,
 };
 use px_css::view::StyleRoot;
 use px_dom::{Arena, NodeId};
@@ -205,6 +205,8 @@ struct Facts {
     style: Vec<Option<PaintStyle>>,
     /// What the fragment inherits from its parent.
     inherited: Vec<Inherited>,
+    /// The table that each column is in.
+    tables: std::collections::BTreeMap<FragmentId, FragmentId>,
     /// The letters that lines under text have met.
     shapes: std::cell::RefCell<ink::Shapes>,
 }
@@ -258,9 +260,11 @@ fn gather(
     let mut facts = Facts {
         style: vec![None; n],
         inherited: vec![initial; n],
+        tables: std::collections::BTreeMap::new(),
         shapes: std::cell::RefCell::default(),
     };
     let mut stack = vec![(root, initial)];
+    let mut table = root;
     while let Some((id, inherited)) = stack.pop() {
         let Some(fragment) = tree.get(id) else {
             continue;
@@ -268,6 +272,14 @@ fn gather(
         let i = id.index();
         let style = fragment.node.and_then(&style_of);
         facts.style[i] = style;
+        // What is in a table comes after it, its columns first.
+        match style.map_or(TablePart::None, |s| s.part) {
+            TablePart::Column => {
+                facts.tables.insert(id, table);
+            }
+            TablePart::None => table = id,
+            TablePart::Row | TablePart::Rows => {}
+        }
         facts.inherited[i] = inherited;
         let mut out = inherited;
         if fragment.kind != FragmentKind::Line
@@ -817,6 +829,18 @@ fn emit_ops(
                         }
                     }
                     let at = list.items.len();
+                    let parts = match style.part {
+                        TablePart::None => None,
+                        _ if style.background[3] == 0 && layers.is_empty() => None,
+                        part => Some(cells_over(tree, facts, id, part)),
+                    };
+                    if let Some(cells) = parts {
+                        for cell in cells {
+                            paint_behind(list, cell, &style, &layers);
+                        }
+                        layers.clear();
+                        style.background[3] = 0;
+                    }
                     paint_box(list, rect, &style, skip_bg, (left, right), &layers);
                     if let Some(legend) = legend {
                         break_border(list, at, rect, legend);
@@ -1380,6 +1404,45 @@ fn break_border(list: &mut DisplayList, at: usize, rect: Rect, legend: Rect) {
             list.push(border);
             list.push(Item::PopClip);
         }
+    }
+}
+
+/// Where the cells of a row, a group of rows or a column are: what is behind it is seen in
+/// those and not between them (CSS 2.1, section 17.5.1).
+fn cells_over(tree: &FragmentTree, facts: &Facts, id: FragmentId, part: TablePart) -> Vec<Rect> {
+    let rects = |rows: &[FragmentId]| -> Vec<Rect> {
+        let cells = rows.iter().flat_map(|r| tree.children(*r));
+        cells.filter_map(|c| tree.get(*c)).map(frag_rect).collect()
+    };
+    match part {
+        TablePart::None => Vec::new(),
+        TablePart::Row => rects(&[id]),
+        TablePart::Rows => rects(tree.children(id)),
+        TablePart::Column => {
+            let table = facts.tables.get(&id);
+            let (Some(table), Some(column)) = (table, tree.get(id).map(frag_rect)) else {
+                return Vec::new();
+            };
+            let groups = tree.children(*table).iter();
+            let rows: Vec<FragmentId> = groups.flat_map(|g| tree.children(*g)).copied().collect();
+            let inside = |c: &Rect| c.x >= column.x && c.x < column.x + column.width;
+            rects(&rows).into_iter().filter(inside).collect()
+        }
+    }
+}
+
+/// What a part of a table paints behind one of its cells.
+fn paint_behind(list: &mut DisplayList, cell: Rect, style: &PaintStyle, layers: &[Item]) {
+    if style.background[3] > 0 {
+        list.push(Item::FillRect {
+            rect: cell,
+            color: color(style.background),
+        });
+    }
+    if !layers.is_empty() {
+        list.push(Item::PushClip { rect: cell });
+        list.items.extend_from_slice(layers);
+        list.push(Item::PopClip);
     }
 }
 

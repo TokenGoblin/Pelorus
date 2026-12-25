@@ -837,13 +837,17 @@ fn expand_flexible(
         }
         find_fr(tracks, &all, gutters, space)
     };
+    // What is lost by rounding one down goes to the next, so that together they fill it.
     let apply = |tracks: &mut [Track], frac: Frac| {
+        let (mut sum, mut given) = (0_i64, Au(0));
         for t in tracks.iter_mut() {
-            if let MaxFn::Flex(f) = t.max {
-                let product = frac.of(f);
-                if product > t.base {
-                    t.base = product;
-                }
+            if let MaxFn::Flex(f) = t.max
+                && frac.of(f) > t.base
+            {
+                sum = sum.saturating_add(f);
+                let end = frac.of(sum);
+                t.base = end - given;
+                given = end;
             }
         }
     };

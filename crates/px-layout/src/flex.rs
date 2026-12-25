@@ -22,17 +22,14 @@
 //!
 //! Each is a named gap, not a silent one.
 //!
-//! - **Writing modes and `direction`.** Horizontal-tb, left to right only.
+//! - **Writing modes.** Horizontal-tb only.
 //! - **Baselines.** Items of a row share their first baseline; `last baseline` is
 //!   treated as `flex-end`.
 //! - **Re-layout in a wrapping column.** A stretched item's content keeps its
 //!   fit-content width. (Heights are another matter: see [`crate::relay`].)
 //! - **Percentage heights** resolve only against a container with a definite
 //!   `height`; otherwise they behave as `auto`.
-//! - **`inline-flex`** is an atomic inline (see `crate::inline`): it shrinks to fit
-//!   and sits on a line, with the baseline of its last line box rather than the
-//!   first item's.
-//! - **`visibility: collapse`**, `aspect-ratio`, replaced elements.
+//! - **`visibility: collapse`**, which hides an item and leaves its room.
 //!
 //! # Integers
 //!
@@ -44,6 +41,7 @@
 use app_units::Au;
 use px_dom::{Arena, NodeId};
 use style::computed_values::box_sizing::T as BoxSizing;
+use style::computed_values::direction::T as Reading;
 use style::computed_values::flex_direction::T as Direction;
 use style::computed_values::flex_wrap::T as Wrap;
 use style::properties::ComputedValues;
@@ -54,9 +52,9 @@ use style::values::specified::align::AlignFlags;
 use style::values::specified::box_::{DisplayInside, DisplayOutside};
 
 use crate::block::{
-    Content, Edges, Intrinsic, children_in_order, computed_style, inline_bounds,
+    Bounds, Content, Edges, Intrinsic, children_in_order, computed_style, inline_bounds,
     intrinsic_inline_size_with, is_absolutely_positioned, is_block_level, is_display_none,
-    resolve_edges, shrink_to_fit,
+    resolve_edges, shrink_to_fit, width_by_word,
 };
 use crate::fragment::{FragmentId, FragmentTree};
 use crate::geom::au;
@@ -114,17 +112,22 @@ impl Al {
 
 /// Resolve an `AlignFlags` into the flex frame.
 ///
-/// `reversed` says the axis runs against the physical one (`row-reverse`,
-/// `wrap-reverse`), which is what makes `start` and `flex-start` different words.
-fn resolve_al(flags: AlignFlags, reversed: bool, normal: Al) -> Al {
+/// `reversed` says that the axis runs against the way things are read (`row-reverse`,
+/// `wrap-reverse`), which is what makes `start` and `flex-start` different words, and
+/// `left` where the left is, if the axis goes from side to side.
+fn resolve_al(flags: AlignFlags, reversed: bool, left: Option<Al>, normal: Al) -> Al {
     let v = flags.value();
-    let physical_start = if reversed { Al::End } else { Al::Start };
+    let start = if reversed { Al::End } else { Al::Start };
     if v == AlignFlags::AUTO || v == AlignFlags::NORMAL {
         normal
-    } else if v == AlignFlags::START || v == AlignFlags::SELF_START || v == AlignFlags::LEFT {
-        physical_start
-    } else if v == AlignFlags::END || v == AlignFlags::SELF_END || v == AlignFlags::RIGHT {
-        physical_start.flipped()
+    } else if v == AlignFlags::START || v == AlignFlags::SELF_START {
+        start
+    } else if v == AlignFlags::END || v == AlignFlags::SELF_END {
+        start.flipped()
+    } else if v == AlignFlags::LEFT {
+        left.unwrap_or(start)
+    } else if v == AlignFlags::RIGHT {
+        left.map_or(start, Al::flipped)
     } else if v == AlignFlags::FLEX_START {
         Al::Start
     } else if v == AlignFlags::BASELINE {
@@ -147,10 +150,12 @@ fn resolve_al(flags: AlignFlags, reversed: bool, normal: Al) -> Al {
 }
 
 /// Where packing starts and how much extra goes between `n` things, given `free`
-/// space (8.2 and 8.3). Negative free space falls back as the spec says.
-fn distribute(al: Al, free: i64, n: usize) -> (i64, i64) {
+/// space (8.2 and 8.3). What does not fit begins at `start` when it is to be safe, which it
+/// always is around equal gaps (css-align-3, section 4.4).
+fn distribute(al: Al, free: i64, n: usize, safe: bool, start: Al) -> (i64, i64) {
     let count = i64::try_from(n).unwrap_or(i64::MAX).max(1);
-    match al {
+    let safe = free < 0 && (safe || matches!(al, Al::Around | Al::Evenly));
+    match if safe { start } else { al } {
         Al::Start | Al::Stretch | Al::Baseline => (0, 0),
         Al::End => (free, 0),
         Al::Center => (free / 2, 0),
@@ -223,10 +228,14 @@ struct Item {
     ax: [Axis; 2],
     basis: Basis,
     align: Al,
-    /// `safe`, which only what is out of the flow goes by.
+    /// `safe`: what does not fit begins where the line does.
     safe: bool,
     /// `overflow: visible`, which is what makes `min-width: auto` content-based.
     visible: bool,
+    /// Whether `height` and `min-height` are a word for the height of what is in it.
+    by_content: [bool; 2],
+    /// The width and height of a picture's shape.
+    shape: Option<(i64, i64)>,
     /// Intrinsic inner inline sizes.
     min_i: Au,
     max_i: Au,
@@ -257,6 +266,8 @@ impl Item {
             align: Al::Stretch,
             safe: false,
             visible: true,
+            by_content: [false; 2],
+            shape: None,
             min_i: Au(0),
             max_i: Au(0),
             base: Au(0),
@@ -272,14 +283,22 @@ impl Item {
 #[derive(Clone)]
 struct Cont {
     row: bool,
+    /// Whether what is read here begins on the right.
+    rtl: bool,
+    /// Whether the axes begin on the right or at the bottom.
     main_rev: bool,
     wrap: bool,
     cross_rev: bool,
+    /// `wrap-reverse`.
+    against: bool,
     justify: Al,
     content: Al,
     items_align: Al,
     justify_safe: bool,
+    content_safe: bool,
     items_safe: bool,
+    /// Where `start` is along the axes, seen from where the first item or line goes.
+    starts: [Al; 2],
     main_gap: Au,
     cross_gap: Au,
     inner_inline: Au,
@@ -308,6 +327,22 @@ pub(crate) struct FlexState {
 pub(crate) fn is_flex_container(style: &ComputedValues) -> bool {
     let d = style.clone_display();
     d.inside() == DisplayInside::Flex && d.outside() != DisplayOutside::None
+}
+
+/// Whether an item with this style, whose height is `auto`, is as tall as the container
+/// (section 9.8): the only line of a row is.
+pub(crate) fn stretches(container: &ComputedValues, item: &ComputedValues) -> bool {
+    let row = matches!(
+        container.clone_flex_direction(),
+        Direction::Row | Direction::RowReverse
+    );
+    let one = matches!(container.clone_flex_wrap(), Wrap::Nowrap);
+    let all = resolve_al(container.clone_align_items().0, false, None, Al::Stretch);
+    let own = resolve_al(item.clone_align_self().0, false, None, all);
+    let margin = item.get_margin();
+    let auto = |m: &style::values::computed::Margin| matches!(m, GenericMargin::Auto);
+    let held = auto(&margin.margin_top) || auto(&margin.margin_bottom);
+    is_flex_container(container) && row && one && own == Al::Stretch && !held
 }
 
 fn is_inline_flex(style: &ComputedValues) -> bool {
@@ -384,10 +419,13 @@ impl Cont {
     ) -> Self {
         let dir = style.clone_flex_direction();
         let row = matches!(dir, Direction::Row | Direction::RowReverse);
-        let main_rev = matches!(dir, Direction::RowReverse | Direction::ColumnReverse);
+        let rtl = style.clone_direction() == Reading::Rtl;
+        let backwards = matches!(dir, Direction::RowReverse | Direction::ColumnReverse);
+        let main_rev = backwards != (row && rtl);
         let wrap_v = style.clone_flex_wrap();
         let wrap = !matches!(wrap_v, Wrap::Nowrap);
-        let cross_rev = matches!(wrap_v, Wrap::WrapReverse);
+        let against = matches!(wrap_v, Wrap::WrapReverse);
+        let cross_rev = against != (!row && rtl);
 
         let edges = resolve_edges(style, inner_inline);
         let bp_b = edges.border.block_sum() + edges.padding.block_sum();
@@ -407,20 +445,34 @@ impl Cont {
         };
 
         let items_flags = style.clone_align_items().0;
-        let items_align = resolve_al(items_flags, cross_rev, Al::Stretch);
+        let items_align = resolve_al(items_flags, against, None, Al::Stretch);
         Self {
             row,
+            rtl,
             main_rev,
             wrap,
             cross_rev,
-            justify: resolve_al(style.clone_justify_content().primary(), main_rev, Al::Start),
+            against,
+            justify: resolve_al(
+                style.clone_justify_content().primary(),
+                backwards,
+                match (row, main_rev) {
+                    (false, _) => None,
+                    (true, false) => Some(Al::Start),
+                    (true, true) => Some(Al::End),
+                },
+                Al::Start,
+            ),
             content: resolve_al(
                 style.clone_align_content().primary(),
-                cross_rev,
+                against,
+                None,
                 Al::Stretch,
             ),
             items_align,
             justify_safe: (style.clone_justify_content().primary()).contains(AlignFlags::SAFE),
+            content_safe: (style.clone_align_content().primary()).contains(AlignFlags::SAFE),
+            starts: [backwards, against].map(|r| if r { Al::End } else { Al::Start }),
             items_safe: items_flags.contains(AlignFlags::SAFE),
             main_gap,
             cross_gap,
@@ -526,6 +578,8 @@ fn read_item(
     it.ax[0].max = max_of(&style.clone_max_width(), wb).map(|v| inner(border_box, v, bp_i));
     it.ax[1].max = max_of(&style.clone_max_height(), hb).map(|v| inner(border_box, v, bp_b));
 
+    it.shape = crate::replaced::shape(node, style);
+
     let main_basis = if cont.row { wb } else { hb };
     let main_bp = if cont.row { bp_i } else { bp_b };
     it.basis = match style.clone_flex_basis() {
@@ -534,13 +588,17 @@ fn read_item(
             .map_or(Basis::Auto, |v| Basis::Len(inner(border_box, v, main_bp))),
     };
     let own = style.clone_align_self().0;
-    it.align = resolve_al(own, cont.cross_rev, cont.items_align);
+    // Where the item itself is read from, which only matters across a column.
+    let turned = !cont.row && (style.clone_direction() == Reading::Rtl) != cont.rtl;
+    let own_side = matches!(own.value(), AlignFlags::SELF_START | AlignFlags::SELF_END);
+    let against = cont.against != (turned && own_side);
+    it.align = resolve_al(own, against, None, cont.items_align);
     it.safe = match own.value() {
         AlignFlags::AUTO => cont.items_safe,
         _ => own.contains(AlignFlags::SAFE),
     };
-    it.visible = style.clone_overflow_x() == Overflow::Visible
-        && style.clone_overflow_y() == Overflow::Visible;
+    let shows = |o: Overflow| matches!(o, Overflow::Visible | Overflow::Clip);
+    it.visible = shows(style.clone_overflow_x()) && shows(style.clone_overflow_y());
 
     // Intrinsic inline sizes are needed by a row for every item's base size and
     // content minimum, and by a column only where the width is not stated.
@@ -549,6 +607,22 @@ fn read_item(
         let intr = intrinsic_inline_size_with(dom, arena, node, true);
         it.min_i = (intr.min - s0).max(Au(0));
         it.max_i = (intr.max - s0).max(Au(0));
+        // So wide as a word says of what is in it.
+        if it.shape.is_none() {
+            let sizes = Intrinsic {
+                min: it.min_i,
+                max: it.max_i,
+            };
+            let room = (cont.inner_inline - it.ax[0].extra()).max(Au(0));
+            it.ax[0].size = (it.ax[0].size).or(width_by_word(style, sizes, room));
+            let words = Bounds::NONE.with_words(style, (cont.inner_inline, &edges), &mut || intr);
+            let least = matches!(
+                style.clone_min_width(),
+                Size::MinContent | Size::MaxContent | Size::FitContent
+            );
+            it.ax[0].min = least.then_some(words.min).or(it.ax[0].min);
+            it.ax[0].max = words.max.or(it.ax[0].max);
+        }
         // One with a shape is as wide as its height makes it, also where the line does that.
         let shaped = if crate::replaced::is_replaced(node) || it.ax[0].size.is_some() {
             None
@@ -574,7 +648,8 @@ fn read_item(
             it.max_i = own.unwrap_or(it.max_i);
         }
     }
-    let _ = (arena, dom);
+    let word = |s: &Size| matches!(s, Size::MinContent | Size::MaxContent | Size::FitContent);
+    it.by_content = [word(&style.clone_height()), word(&style.clone_min_height())];
     it
 }
 
@@ -606,6 +681,11 @@ impl FlexState {
         let cont = self.containers.get(&container)?;
         let it = cont.items.get(slot)?;
         Some(if cont.row { it.main } else { it.cross })
+    }
+
+    /// How wide the content box of `node` is because of the container that it is an item of.
+    pub(crate) fn inner_width(&self, node: NodeId) -> Option<Au> {
+        self.forced.get(&node).copied()
     }
 
     /// The inner inline size a box should take: the flex algorithm's for an item,
@@ -691,8 +771,12 @@ impl FlexState {
                     continue;
                 }
                 if is_absolutely_positioned(&s) {
+                    // Text before and after it is not one text (section 4).
+                    flush(&mut run, &mut contents, &mut cont);
                     let mut it = read_item(dom, arena, id, &s, &cont);
                     it.absolute = true;
+                    // Nor is it before or behind anything for its `order`.
+                    it.order = 0;
                     cont.items.push(it);
                     contents.push(Content::Absolute(id));
                 } else if is_block_level(&s) {
@@ -852,9 +936,19 @@ impl FlexState {
             .collect();
         // Its own first baseline: of an item of the first line that shares its, or of the
         // first item (section 8.5).
-        let line = cont.lines.first().map_or(&[][..], Vec::as_slice);
+        let first = match cont.row && cont.cross_rev {
+            // The line at the top.
+            true => cont.lines.last(),
+            false => cont.lines.first(),
+        };
+        let line = first.map_or(&[][..], Vec::as_slice);
         let shares = |i: &&usize| cont.items.get(**i).is_some_and(Item::shares_baseline);
-        let speaks = line.iter().find(|i| cont.row && shares(i)).or(line.first());
+        let front = if cont.main_rev {
+            line.last()
+        } else {
+            line.first()
+        };
+        let speaks = line.iter().find(|i| cont.row && shares(i)).or(front);
         let own = speaks.and_then(|&i| {
             let frag = tree.get(slots.get(i).copied().flatten()?)?;
             let known = heights.get(i).copied().flatten().and_then(|h| h.first);
@@ -912,6 +1006,16 @@ pub(crate) struct Rest {
 }
 
 impl Rest {
+    /// Of a box that begins `room` further to the right, where it ends instead, if what is
+    /// around it is read from there.
+    pub(crate) fn from_right(room: Au, rtl: bool) -> Self {
+        Self {
+            room: if rtl { room } else { Au(0) },
+            halves: if rtl { 2 } else { 0 },
+            safe: false,
+        }
+    }
+
     /// Where a box goes that is `size` long with its margins and was put at `start`.
     /// `edge` is where one is that begins with what contains it.
     pub(crate) fn at(self, start: Au, size: Au, edge: Au) -> Au {
@@ -982,7 +1086,12 @@ fn row_main_sizes(cont: &mut Cont) {
     let flow = cont.flow.clone();
     for &i in &flow {
         if let Some(it) = cont.items.get_mut(i) {
-            let (content, content_min) = (it.max_i, it.min_i);
+            // What a picture's height makes of its width counts, not what it is stated to be.
+            let by_height = it.shape.zip(it.ax[1].size).map(|((w, h), tall)| {
+                let tall = clamp_au(tall, it.ax[1].min.unwrap_or(Au(0)), it.ax[1].max);
+                from_raw(mul_div(raw(tall), w, h))
+            });
+            let (content, content_min) = (it.max_i, by_height.unwrap_or(it.min_i));
             main_params(it, 0, content, content_min);
         }
     }
@@ -1231,11 +1340,20 @@ fn place(cont: &mut Cont, heights: &[Option<Tall>]) -> (Au, Vec<Option<Spot>>) {
             continue;
         };
         let content_h = (content_h - it.ax[1].bp).max(Au(0));
+        if it.by_content[0] {
+            it.ax[1].size = Some(content_h);
+        }
+        if it.by_content[1] {
+            it.ax[1].min = Some(content_h);
+        }
         if cont.row {
             let h = it.ax[1].size.unwrap_or(content_h);
             it.cross = clamp_au(h, it.ax[1].min.unwrap_or(Au(0)), it.ax[1].max);
         } else {
-            main_params(it, 1, content_h, content_h);
+            let by_width = it
+                .shape
+                .map(|(w, h)| from_raw(mul_div(raw(it.cross), h, w)));
+            main_params(it, 1, content_h, by_width.unwrap_or(content_h));
         }
     }
 
@@ -1322,7 +1440,13 @@ fn place(cont: &mut Cont, heights: &[Option<Tall>]) -> (Au, Vec<Option<Spot>>) {
         free = cross_total - (line_cross.iter().sum::<i64>() + gaps_total);
     }
     let (line_start, line_extra) = if cont.wrap {
-        distribute(cont.content, free, n_lines)
+        distribute(
+            cont.content,
+            free,
+            n_lines,
+            cont.content_safe,
+            cont.starts[1],
+        )
     } else {
         (0, 0)
     };
@@ -1368,6 +1492,7 @@ fn place(cont: &mut Cont, heights: &[Option<Tall>]) -> (Au, Vec<Option<Spot>>) {
             // `stretch` that could not stretch behaves as `flex-start`, and
             // `flex-start` is the physical bottom in a `wrap-reverse` container.
             let align = match it.align {
+                _ if it.safe && spare < 0 => cont.starts[1],
                 Al::End => Al::End,
                 Al::Center => Al::Center,
                 _ => Al::Start,
@@ -1408,7 +1533,13 @@ fn place(cont: &mut Cont, heights: &[Option<Tall>]) -> (Au, Vec<Option<Spot>>) {
         let (start, extra, auto_share) = if autos_total > 0 && main_free > 0 {
             (0, 0, main_free / i64::try_from(autos_total).unwrap_or(1))
         } else {
-            let (s, e) = distribute(cont.justify, main_free, count);
+            let (s, e) = distribute(
+                cont.justify,
+                main_free,
+                count,
+                cont.justify_safe,
+                cont.starts[0],
+            );
             (s, e, 0)
         };
 

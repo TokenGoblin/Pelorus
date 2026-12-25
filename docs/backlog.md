@@ -1092,14 +1092,10 @@ follows.
   HTML table attributes (`border`, `cellspacing`, `cellpadding`, `width`,
   `height`, `align`, `valign`, `bgcolor`, `nowrap`) and the table elements'
   `display` at the presentational-hint level (`crates/px-css/src/hints.rs`).
-  Still open, found while building it: percentage `height` on tables and cells
-  (needs the containing block's height threaded through `Enter`);
-  `visibility: collapse` on rows and columns; `th`'s `-internal-center`
-  `text-align` (a `th` inside a table with an explicit `text-align` should follow
-  it); the `rules` and `frame` attributes; `display: contents` inside tables;
-  tables as flex or grid items take their own width, not the one the flex or grid
-  algorithm computes; table fragmentation (print, multicol); quirks-mode table
-  rules. The css-tables corpus pairs that still fail mostly compare a table to a
+  Still open, found while building it: percentage `height` on cells and rows;
+  `visibility: collapse` on columns; the `rules` and `frame` attributes;
+  collapsed borders over positioned cells; table fragmentation (print, multicol);
+  quirks-mode table rules. The css-tables corpus pairs that still fail mostly compare a table to a
   non-table reference, which the geometry comparison cannot equate.
 - Original entry, kept for the record:
 
@@ -1623,11 +1619,6 @@ sites showed, none of it fixed here:
   containing height, flex stretch of an image item and `<img>` as a grid item are
   not specialised. A broken image with `width`/`height` attributes and `alt`
   shows only the alt text, not a sized box.
-- **WPT image tests.** `grid-abspos-staticpos-align-self-img-001` passes only
-  because the render corpus renders vendored WPT pages without pictures: with its
-  `colors-8x16.png` loaded the test and reference differ, because `align-self` for
-  an absolutely positioned grid child is not implemented. Revisit when that lands,
-  then let WPT pages load pictures (`px-paint/examples/render_pages.rs`, `own`).
 - **`px-paint` still has its own PNG decoder** next to `px-image` (ADR 042).
 
 ## Layout of real pages (phase7/layout-real-sites)
@@ -1955,7 +1946,9 @@ that sites miss most first:
 - Anchors are not read, and `text-wrap: pretty` is `wrap`.
 - `subgrid` (px-layout `grid/sub`): one in another one gets its lines, but counts as a whole
   for the size of the tracks two further out. A gutter that is a share of the height is
-  nothing. Nothing in a grid goes by its baseline, here or elsewhere.
+  nothing. What is in it does not share a baseline with what is beside it.
+- Grid (px-layout `grid`): `last baseline` is `end`; the width of an item that comes from its
+  height does not count for the columns a second time.
 - Columns (px-layout `multicol`): a box with a border, a background or room around what is in
   it is never cut, `column-fill` and `orphans`/`widows` are not
   read, and `column-span: all` only counts for a child of the box with the columns.

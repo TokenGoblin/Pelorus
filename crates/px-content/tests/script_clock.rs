@@ -35,11 +35,12 @@ fn script_clock_process_performance_now_is_on_the_grid_as_script_sees_it() {
     // that ten times the value is an integer to within float noise, over many
     // reads, and that the sequence only moves forward. The read COUNT must not
     // depend on interpreter speed (a loaded machine ran fewer than 20 reads in
-    // 2 ms and failed this test 2 runs in 5): `n > 1` only proves the loop ran.
+    // 2 ms and failed this test 2 runs in 5), nor on the machine running this
+    // process at all in those 2 ms: the loop goes on until it has read twice.
     let verdict = peer.run(
         "var last = -1, bad = 0, n = 0;
          var end = performance.now() + 2;
-         while (performance.now() < end) {
+         while (performance.now() < end || n < 2) {
            var v = performance.now();
            if (Math.abs(v * 10 - Math.round(v * 10)) > 1e-6) bad++;
            if (v < last) bad++;
