@@ -78,6 +78,35 @@ pub fn line(line: &mut [u32], scratch: &mut Vec<u32>, by: &Boxes) {
     }
 }
 
+/// Blur every row of a picture, `w` pixels of four values to a row, each below `1 << 16`:
+/// what [`line`] makes of each of the four.
+pub fn every_row(plane: &mut [[u32; 4]], w: usize, by: &Boxes) {
+    let mut scratch: Vec<[u32; 4]> = Vec::new();
+    for row in plane.chunks_exact_mut(w.max(1)) {
+        for &(before, after) in by {
+            scratch.clear();
+            scratch.resize(before + 1, [0; 4]);
+            scratch.extend_from_slice(row);
+            scratch.resize(before + 1 + row.len() + after, [0; 4]);
+            let mean = Mean::of(before + after + 1);
+            let mut sum = [0u32; 4];
+            for v in scratch.iter().skip(before + 1).take(after) {
+                for (s, v) in sum.iter_mut().zip(v) {
+                    *s += v;
+                }
+            }
+            let coming = scratch.get(before + 1 + after..).unwrap_or_default();
+            for ((out, new), old) in row.iter_mut().zip(coming).zip(&scratch) {
+                for (((o, s), new), old) in out.iter_mut().zip(&mut sum).zip(new).zip(old) {
+                    // What goes was there: the sum is of values that are all in it.
+                    *s = s.wrapping_add(*new).wrapping_sub(*old);
+                    *o = mean.get(*s);
+                }
+            }
+        }
+    }
+}
+
 /// How many columns are blurred side by side.
 const SIDE: usize = 16;
 
@@ -213,6 +242,21 @@ mod tests {
                 every_column(&mut a, w, &by);
                 columns(&mut b, w, |c| line(c, &mut Vec::new(), &by));
                 assert_eq!(a, b, "{w} {h} {d}");
+            }
+        }
+    }
+
+    #[test]
+    fn four_values_side_by_side_are_as_one_by_one() {
+        for (w, d) in [(1, 3), (30, 2), (30, 9), (30, 70)] {
+            let by = boxes(d).unwrap_or([(0, 0); 3]);
+            let four: Vec<Vec<u32>> = (0..4).map(|i| values(w * 3, i)).collect();
+            let of = |i: usize| [0, 1, 2, 3].map(|c| four[c][i]);
+            let mut a: Vec<[u32; 4]> = (0..w * 3).map(of).collect();
+            every_row(&mut a, w, &by);
+            for (c, mut one) in four.into_iter().enumerate() {
+                rows(&mut one, w, |r| line(r, &mut Vec::new(), &by));
+                assert!(a.iter().map(|v| v[c]).eq(one), "{w} {d}");
             }
         }
     }

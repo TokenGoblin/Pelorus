@@ -55,6 +55,16 @@ pub(crate) fn blur_plane(plane: &mut [u32], w: usize, blur_au: i64) {
     blur::every_column(plane, w, &p);
 }
 
+/// Blur a picture of four values a pixel, `w` pixels to a row, as much as a shadow with this
+/// blur is. There is nothing past its edges.
+pub(crate) fn blur_picture(plane: &mut [[u32; 4]], w: usize, blur_au: i64) {
+    let Some(p) = passes(blur_au).filter(|_| w > 0) else {
+        return;
+    };
+    blur::every_row(plane, w, &p);
+    blur::every_column(plane.as_flattened_mut(), w * 4, &p);
+}
+
 /// The coverage (`0..=255`) of `shape` blurred by `blur_au`, for every pixel of
 /// `win`, row by row. Pixels outside `win` count: the result is a window onto the
 /// whole blurred shape.

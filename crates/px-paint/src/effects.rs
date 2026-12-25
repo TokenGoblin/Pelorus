@@ -386,10 +386,18 @@ pub(crate) fn behind(cv: &mut Canvas, clip: &Clip, shape: &RoundedRect, filters:
     let mut pixels = Vec::with_capacity((w * h * 4) as usize);
     let most = (i64::from(cv.width) - 1, i64::from(cv.height) - 1);
     for y in area.y0..area.y1 {
-        for x in area.x0..area.x1 {
-            let (x, y) = (x.clamp(0, most.0), y.clamp(0, most.1));
-            let p = cv.pixel(x as u32, y as u32).unwrap_or([255; 4]);
-            pixels.extend_from_slice(&p);
+        let y = y.clamp(0, most.1);
+        let one = |x: i64| cv.pixel(x as u32, y as u32).unwrap_or([255; 4]);
+        let (a, b) = (
+            area.x0.clamp(0, cv.width.into()),
+            area.x1.clamp(0, cv.width.into()),
+        );
+        for _ in area.x0..a {
+            pixels.extend_from_slice(&one(0));
+        }
+        pixels.extend_from_slice(cv.part(y, a, b));
+        for _ in b..area.x1 {
+            pixels.extend_from_slice(&one(most.0));
         }
     }
     let mut layer = Layer {
@@ -401,8 +409,13 @@ pub(crate) fn behind(cv: &mut Canvas, clip: &Clip, shape: &RoundedRect, filters:
     apply(&mut layer, filters);
     let clip = clip.within(shape);
     for y in shown.y0..shown.y1 {
+        let (a, b) = clip.plain(y);
         for x in shown.x0..shown.x1 {
             let mut px = layer.at(x - area.x0, y - area.y0);
+            if px[3] == 255 && a <= x && x < b {
+                cv.set(x, y, px);
+                continue;
+            }
             if !solid {
                 plot_instead(cv, &clip, x, y, px);
                 continue;
@@ -479,20 +492,12 @@ fn blur(layer: &mut Layer, deviation: Au) {
     if shadow::reach(amount) == 0 {
         return;
     }
-    let (w, h) = (layer.width as usize, layer.height as usize);
-    let mut plane = vec![0u32; w * h];
-    for channel in 0..4 {
-        let own = layer.pixels.as_chunks::<4>().0.iter();
-        for (v, p) in plane.iter_mut().zip(own) {
-            *v = u32::from(p.get(channel).copied().unwrap_or(0)) << 8;
-        }
-        shadow::blur_plane(&mut plane, w, amount);
-        let own = layer.pixels.as_chunks_mut::<4>().0.iter_mut();
-        for (p, v) in own.zip(&plane) {
-            if let Some(p) = p.get_mut(channel) {
-                *p = ((v + 128) >> 8).min(255) as u8;
-            }
-        }
+    let own = layer.pixels.as_chunks::<4>().0.iter();
+    let mut plane: Vec<_> = own.map(|p| p.map(|v| u32::from(v) << 8)).collect();
+    shadow::blur_picture(&mut plane, layer.width as usize, amount);
+    let own = layer.pixels.as_chunks_mut::<4>().0.iter_mut();
+    for (p, v) in own.zip(&plane) {
+        *p = v.map(|v| ((v + 128) >> 8).min(255) as u8);
     }
     // Rounding can leave a colour a little over how solid it is.
     for p in layer.pixels.as_chunks_mut::<4>().0 {

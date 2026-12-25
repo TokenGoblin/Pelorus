@@ -344,6 +344,12 @@ impl Canvas {
         }
     }
 
+    /// The pixels `[a, b)` of a row.
+    pub(crate) fn part(&self, y: i64, a: i64, b: i64) -> &[u8] {
+        let at = |x: i64| (y as usize * self.width as usize + x as usize) * 4;
+        self.pixels.get(at(a)..at(b)).unwrap_or_default()
+    }
+
     /// What is at `(x, y)` from here on.
     pub(crate) fn set(&mut self, x: i64, y: i64, px: [u8; 4]) {
         let i = (y as usize * self.width as usize + x as usize) * 4;
