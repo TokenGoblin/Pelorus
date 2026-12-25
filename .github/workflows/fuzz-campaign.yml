@@ -104,6 +104,8 @@ jobs:
           - { target: parcel, shard: 1 }
           # ADR 084: what a page did to a database of its site.
           - { target: shelf, shard: 1 }
+          # ADR 106: a file with bookmarks from another browser.
+          - { target: bookmarks, shard: 1 }
           - { target: net_talk, shard: 1 }
           # ADR 088: many answers at once on one connection.
           - { target: net_http2, shard: 1 }

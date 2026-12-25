@@ -1101,6 +1101,15 @@ impl Shell {
                 self.forget_closed(None);
                 self.show_places(PlacesTab::History);
             }
+            AppRequest::ImportBookmarks => self.choose_bookmarks(),
+            AppRequest::UndoImport => {
+                self.library.take_out_again(&self.net);
+                self.show_places(PlacesTab::Bookmarks);
+            }
+            AppRequest::ExportBookmarks => {
+                let page = self.library.page(&self.net).into_bytes();
+                self.save_file(px_brand::ui::BOOKMARKS_FILE, "text/html", page);
+            }
             AppRequest::ToggleBookmark => {
                 if let Some(url) = self.page_address() {
                     let title = self.tabs.get(self.active).map(|t| self.title_of(t));

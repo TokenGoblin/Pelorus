@@ -6,6 +6,7 @@
 
 use crate::geom::{Point, Rect};
 use crate::input::{AppRequest, Effect, Key, KeyEvent};
+use crate::layout;
 use crate::text::{self, TextShaper};
 
 const W: i32 = 420;
@@ -51,6 +52,31 @@ impl Place {
     }
 }
 
+/// What the buttons under a list do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FootAct {
+    /// Take bookmarks from a file that another browser wrote.
+    Import,
+    /// Have them as they were before that.
+    Undo,
+    /// Put the bookmarks in a file that another browser reads.
+    Export,
+    /// Empty the history.
+    ForgetAll,
+}
+
+impl FootAct {
+    #[must_use]
+    pub fn words(self) -> &'static str {
+        match self {
+            FootAct::Import => px_brand::ui::IMPORT_BOOKMARKS,
+            FootAct::Undo => px_brand::ui::UNDO_IMPORT,
+            FootAct::Export => px_brand::ui::EXPORT_BOOKMARKS,
+            FootAct::ForgetAll => px_brand::ui::FORGET_ALL,
+        }
+    }
+}
+
 /// What a list holds.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PlacesView {
@@ -59,6 +85,8 @@ pub struct PlacesView {
     pub list: Vec<Place>,
     /// Where it is kept, or why there is nothing in it.
     pub about: String,
+    /// The buttons under it.
+    pub foot: Vec<FootAct>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,8 +97,8 @@ pub enum PlacesPart {
     Go(usize),
     /// Take it out of the list.
     Forget(usize),
-    /// Empty the history.
-    ForgetAll,
+    /// A button under the list.
+    Foot(FootAct),
     /// The panel around them.
     Panel,
 }
@@ -93,8 +121,8 @@ pub struct PlacesLayout {
     pub close: Rect,
     pub about: Vec<(Rect, String)>,
     pub rows: Vec<PlaceLayout>,
-    /// "Forget all", under a history that has something in it.
-    pub forget_all: Rect,
+    /// The buttons under the list.
+    pub foot: Vec<(Rect, FootAct)>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -102,6 +130,8 @@ pub struct Places {
     open: bool,
     view: PlacesView,
     about: Vec<String>,
+    /// How wide the words on the buttons under the list are.
+    words: Vec<i32>,
     first: usize,
     focus: Option<PlacesPart>,
     hover: Option<PlacesPart>,
@@ -141,6 +171,11 @@ impl Places {
     pub fn set_view(&mut self, view: PlacesView, page: Rect, shaper: &dyn TextShaper) {
         let room = width(page) - 4 * PAD;
         self.about = text::wrap(shaper, &view.about, TEXT_SMALL, room);
+        let wide = |act: &FootAct| {
+            let words = shaper.shape(act.words(), layout::TEXT_CHROME).width;
+            words / text::AU_PER_PX
+        };
+        self.words = view.foot.iter().map(wide).collect();
         if !self.open || view.tab != self.view.tab {
             self.first = 0;
             self.focus = Some(if view.list.is_empty() {
@@ -158,8 +193,20 @@ impl Places {
         {
             self.focus = Some(PlacesPart::Go(last));
         }
-        if self.view.list.is_empty() && !matches!(self.focus, None | Some(PlacesPart::Close)) {
+        if self.view.list.is_empty()
+            && !matches!(
+                self.focus,
+                None | Some(PlacesPart::Close | PlacesPart::Foot(_))
+            )
+        {
             self.focus = Some(PlacesPart::Tab(self.view.tab));
+        }
+        // The button that was pressed may be another one now.
+        if let Some(PlacesPart::Foot(act)) = self.focus
+            && !self.view.foot.contains(&act)
+        {
+            let first = self.view.foot.first().copied();
+            self.focus = Some(first.map_or(PlacesPart::Tab(self.view.tab), PlacesPart::Foot));
         }
     }
 
@@ -185,8 +232,7 @@ impl Places {
             .collect();
         y += 6;
         let list = &self.view.list;
-        let clears = self.view.tab == PlacesTab::History && !list.is_empty();
-        let foot = if clears { FOOT } else { 0 };
+        let foot = if self.view.foot.is_empty() { 0 } else { FOOT };
         let room = (page.bottom() - MARGIN - PAD - foot - y) / ROW;
         let seen = usize::try_from(room).unwrap_or(0).clamp(1, SEEN);
         let rows: Vec<PlaceLayout> = (self.first..list.len())
@@ -210,12 +256,15 @@ impl Places {
                 }
             })
             .collect();
-        let forget_all = if clears {
-            y += FOOT;
-            Rect::new(x, y - FOOT + 6, 92, BUTTON)
-        } else {
-            Rect::default()
-        };
+        let mut at = x;
+        let buttons = self.view.foot.iter().zip(&self.words).map(|(act, wide)| {
+            let room = (left + w - 2 * PAD - at).max(0);
+            let r = Rect::new(at, y + 6, (wide + 24).min(room), BUTTON);
+            at += r.w + PAD;
+            (r, *act)
+        });
+        let buttons = buttons.collect();
+        y += foot;
         let tab = |n: i32| Rect::new(left + PAD + n * 100, top + PAD, 96, 32);
         PlacesLayout {
             panel: Rect::new(left, top, w, y + PAD - top),
@@ -223,7 +272,7 @@ impl Places {
             close: Rect::new(left + w - 9 - BUTTON, top + 9, BUTTON, BUTTON),
             about,
             rows,
-            forget_all,
+            foot: buttons,
         }
     }
 
@@ -240,8 +289,8 @@ impl Places {
         if l.close.contains(p) {
             return Some(PlacesPart::Close);
         }
-        if l.forget_all.contains(p) {
-            return Some(PlacesPart::ForgetAll);
+        if let Some((_, act)) = l.foot.iter().find(|(r, _)| r.contains(p)) {
+            return Some(PlacesPart::Foot(*act));
         }
         if let Some((_, tab)) = l.tabs.iter().find(|(r, _)| r.contains(p)) {
             return Some(PlacesPart::Tab(*tab));
@@ -302,7 +351,12 @@ impl Places {
                     })]
                 })
                 .unwrap_or_default(),
-            PlacesPart::ForgetAll => vec![Effect::App(AppRequest::ForgetHistory)],
+            PlacesPart::Foot(act) => vec![Effect::App(match act {
+                FootAct::Import => AppRequest::ImportBookmarks,
+                FootAct::Undo => AppRequest::UndoImport,
+                FootAct::Export => AppRequest::ExportBookmarks,
+                FootAct::ForgetAll => AppRequest::ForgetHistory,
+            })],
             PlacesPart::Panel => Vec::new(),
         }
     }
@@ -343,10 +397,8 @@ impl Places {
                 if n > 0 {
                     let i = at.unwrap_or(self.first);
                     stops.extend([PlacesPart::Go(i), PlacesPart::Forget(i)]);
-                    if self.view.tab == PlacesTab::History {
-                        stops.push(PlacesPart::ForgetAll);
-                    }
                 }
+                stops.extend(self.view.foot.iter().map(|act| PlacesPart::Foot(*act)));
                 stops.push(PlacesPart::Close);
                 let now = stops.iter().position(|p| Some(*p) == self.focus);
                 let step = if ev.mods.shift { stops.len() - 1 } else { 1 };
@@ -470,6 +522,11 @@ mod tests {
                 })
                 .collect(),
             about: "Where these are kept.".into(),
+            foot: match tab {
+                PlacesTab::Bookmarks => vec![FootAct::Import, FootAct::Export],
+                PlacesTab::History if n > 0 => vec![FootAct::ForgetAll],
+                PlacesTab::History => Vec::new(),
+            },
         }
     }
 
@@ -487,7 +544,6 @@ mod tests {
     fn a_row_goes_there_and_its_button_forgets_it() {
         let mut p = open(PlacesTab::Bookmarks, 3);
         let l = p.layout(PAGE);
-        assert!(l.forget_all.is_empty());
         assert_eq!(
             p.hit(l.rows[1].title.center(), PAGE),
             Some(PlacesPart::Go(1))
@@ -540,6 +596,33 @@ mod tests {
         );
         key(&mut p, Key::Escape);
         assert!(!p.is_open());
+    }
+
+    #[test]
+    fn the_buttons_under_the_bookmarks_are_there_without_any() {
+        let mut p = open(PlacesTab::Bookmarks, 0);
+        let l = p.layout(PAGE);
+        assert!(l.foot[0].0.right() < l.foot[1].0.x && l.foot[1].0.right() < l.panel.right());
+        assert!(l.foot[1].0.bottom() < l.panel.bottom());
+        assert_eq!(
+            p.hit(l.foot[1].0.center(), PAGE),
+            Some(PlacesPart::Foot(FootAct::Export))
+        );
+        assert_eq!(p.focus(), Some(PlacesPart::Tab(PlacesTab::Bookmarks)));
+        key(&mut p, Key::Tab);
+        assert_eq!(
+            key(&mut p, Key::Enter),
+            vec![Effect::App(AppRequest::ImportBookmarks)]
+        );
+        // The button is another one after that, and has the keyboard.
+        let mut now = view(PlacesTab::Bookmarks, 3);
+        now.foot = vec![FootAct::Undo, FootAct::Export];
+        p.set_view(now, PAGE, &Mono);
+        assert_eq!(p.focus(), Some(PlacesPart::Foot(FootAct::Undo)));
+        assert_eq!(
+            key(&mut p, Key::Enter),
+            vec![Effect::App(AppRequest::UndoImport)]
+        );
     }
 
     #[test]

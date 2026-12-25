@@ -591,12 +591,11 @@ fn paint_places(p: &mut Painter, chrome: &Chrome) {
             icons::close(p, r.forget, rgb(c.muted, 255));
         }
     }
-    if !l.forget_all.is_empty() {
-        p.squircle(l.forget_all, 9, rgb(c.surfaces.hairline, 130));
-        under(p, l.forget_all, PlacesPart::ForgetAll);
-        let words = px_brand::ui::FORGET_ALL;
+    for (at, act) in l.foot {
+        p.squircle(at, 9, rgb(c.surfaces.hairline, 130));
+        under(p, at, PlacesPart::Foot(act));
+        let words = act.words();
         let w = p.shaper.shape(words, size * k).width / (AU_PER_PX * k);
-        let at = l.forget_all;
         p.text(words, size, at.x + (at.w - w) / 2, at, rgb(c.text, 255));
     }
 }

@@ -1,0 +1,19 @@
+<!DOCTYPE NETSCAPE-Bookmark-file-1>
+<!-- This is an automatically generated file. -->
+<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">
+<TITLE>Bookmarks</TITLE>
+<H1>Bookmarks</H1>
+<DL><p>
+    <DT><H3 ADD_DATE="1" PERSONAL_TOOLBAR_FOLDER="true">Bar &gt; one</H3>
+    <DL><p>
+        <DT><A HREF="https://one.example/?a=1&amp;b=2" ADD_DATE="1" ICON="data:image/png;base64,AA==">One &amp; only</A>
+        <DT><A ADD_DATE='2' href = 'http://two.example/'>L&#39;&#xe9;t&eacute; &</A>
+        <DT><A HREF="javascript:alert(1)">A little program</A>
+        <DT><A HREF="place:sort=8">Most visited</A>
+        <DD>What somebody wrote about it
+    </DL><p>
+    <DT><a href=HTTPS://Three.example/x>
+      Three
+    </a><DT><A NAME="none">No address</A><address>
+    <DT><A HREF="https://one.example/?a=1&amp;b=2">Again</A>
+</DL><p>

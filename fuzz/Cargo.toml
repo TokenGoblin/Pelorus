@@ -43,6 +43,8 @@ px-update = { path = "../crates/px-update" }
 # ADR 101: what programs on the reader's bus send to the window on Linux.
 px-display = { path = "../crates/px-display", features = ["testing"] }
 px-ui = { path = "../crates/px-ui" }
+# ADR 106: a file with bookmarks from another browser.
+px-store = { path = "../crates/px-store" }
 
 [[bin]]
 name = "frame_request"
@@ -264,6 +266,13 @@ bench = false
 [[bin]]
 name = "shelf"
 path = "fuzz_targets/shelf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bookmarks"
+path = "fuzz_targets/bookmarks.rs"
 test = false
 doc = false
 bench = false

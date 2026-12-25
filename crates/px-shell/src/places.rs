@@ -6,8 +6,8 @@
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use px_brand::ui as say;
-use px_store::places::{Bookmarks, History};
-use px_ui::places::{OFFERED, Place, PlacesTab, PlacesView};
+use px_store::places::{Bookmarks, Brought, History};
+use px_ui::places::{FootAct, OFFERED, Place, PlacesTab, PlacesView};
 use px_ui::text::sanitize;
 
 use crate::web::Net;
@@ -21,6 +21,10 @@ pub(crate) struct Library {
     marks: Bookmarks,
     /// Why bookmarks are not to be had or changed here.
     trouble: Option<&'static str>,
+    /// What came of bringing bookmarks in, until something else is done with them.
+    news: Option<String>,
+    /// The bookmarks before that.
+    before: Option<Bookmarks>,
     history: History,
     loaded: bool,
     /// Visits that are not written, since when.
@@ -80,8 +84,7 @@ impl Library {
     /// Bookmark `url`, or take its bookmark away.
     pub(crate) fn toggle(&mut self, net: &Net, url: &str, title: &str) {
         self.load(net);
-        // What could not be read must not be written over.
-        if self.trouble.is_some_and(|t| t != say::BOOKMARKS_NOT_SAVED) {
+        if !self.can_change() {
             return;
         }
         if self.marks.has(url) {
@@ -92,7 +95,51 @@ impl Library {
         self.save_marks(net);
     }
 
+    /// What could not be read must not be written over.
+    fn can_change(&self) -> bool {
+        self.trouble.is_none_or(|t| t == say::BOOKMARKS_NOT_SAVED)
+    }
+
+    /// Put the bookmarks of a file below those that are here (ADR 106).
+    pub(crate) fn bring(&mut self, net: &Net, file: Option<&[u8]>) {
+        self.load(net);
+        if !self.can_change() {
+            return;
+        }
+        let Some(file) = file else {
+            self.news = Some(say::BOOKMARKS_FILE_UNREADABLE.to_string());
+            return;
+        };
+        let before = self.marks.clone();
+        let came = self.marks.bring(&String::from_utf8_lossy(file));
+        if came.new > 0 {
+            self.save_marks(net);
+            self.before = Some(before);
+        }
+        self.news = Some(if came == Brought::default() {
+            say::NOT_BOOKMARKS.to_string()
+        } else {
+            say::brought(came.new, came.known, came.left)
+        });
+    }
+
+    /// Have them as they were before [`Library::bring`].
+    pub(crate) fn take_out_again(&mut self, net: &Net) {
+        if let Some(before) = self.before.take() {
+            self.marks = before;
+            self.save_marks(net);
+        }
+    }
+
+    /// The bookmarks as other browsers read them.
+    pub(crate) fn page(&mut self, net: &Net) -> String {
+        self.load(net);
+        self.marks.page()
+    }
+
     fn save_marks(&mut self, net: &Net) {
+        // What is changed after bringing some in is not lost by taking those out again.
+        (self.news, self.before) = (None, None);
         self.trouble = net.save_bookmarks(&self.marks).err();
     }
 
@@ -122,7 +169,7 @@ impl Library {
     /// One of the lists as the panel shows it.
     pub(crate) fn view(&mut self, net: &Net, tab: PlacesTab) -> PlacesView {
         self.load(net);
-        let (list, about) = match tab {
+        let (list, about, foot) = match tab {
             PlacesTab::Bookmarks => {
                 let list: Vec<Place> = self
                     .marks
@@ -136,7 +183,19 @@ impl Library {
                 } else {
                     say::BOOKMARKS_KEPT
                 };
-                (list, self.trouble.unwrap_or(usual))
+                let mut foot = Vec::new();
+                if self.can_change() {
+                    foot.push(match self.before {
+                        Some(_) => FootAct::Undo,
+                        None => FootAct::Import,
+                    });
+                }
+                if !list.is_empty() {
+                    foot.push(FootAct::Export);
+                }
+                let about = self.trouble.unwrap_or(usual);
+                let news = self.news.as_deref().filter(|_| self.trouble.is_none());
+                (list, news.unwrap_or(about), foot)
             }
             PlacesTab::History => {
                 let all = self.history.list().iter().rev();
@@ -146,13 +205,16 @@ impl Library {
                 } else {
                     say::HISTORY_PASSING
                 };
-                (all.map(|v| place(&v.url, &v.title)).collect(), about)
+                let list: Vec<Place> = all.map(|v| place(&v.url, &v.title)).collect();
+                let foot = (!list.is_empty()).then_some(FootAct::ForgetAll);
+                (list, about, foot.into_iter().collect())
             }
         };
         PlacesView {
             tab,
             list,
             about: about.to_string(),
+            foot,
         }
     }
 
