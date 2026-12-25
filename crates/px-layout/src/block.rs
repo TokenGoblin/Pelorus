@@ -1207,6 +1207,9 @@ fn lay_out(
                                 }
                                 None => Some(h),
                             })
+                    } else if grid_item.is_some() {
+                        // Of its area, which is not all of the container.
+                        grids.get(&parent.index()).and_then(|g| g.item_block(slot))
                     } else {
                         tables.percent_basis.get(parent.index()).copied().flatten()
                     };

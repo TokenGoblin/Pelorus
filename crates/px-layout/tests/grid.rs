@@ -1476,3 +1476,29 @@ fn layout_grid_a_row_folds_up() {
     let html = "<div id=g><div id=a>text</div><div></div></div>";
     assert_eq!(grid(&lay(html, css)).1[0].2, px(6));
 }
+
+/// Section 6.2: a share of the height of an item is of its area, and while the rows are not
+/// sized it is of nothing.
+#[test]
+fn layout_grid_a_share_of_the_height_is_of_the_row() {
+    let tall = |rows: &str, more: &str| {
+        let css = format!(
+            "#g {{ width: 90px; height: 100px; row-gap: 4px; grid-template-rows: {rows} }} \
+             #b {{ height: 100% }} {more}"
+        );
+        let (all, items) = grid(&lay(
+            "<div id=g><div id=a>a</div><div id=b>b</div></div>",
+            &css,
+        ));
+        assert_eq!(all.3, px(100));
+        (items[1].1, items[1].3)
+    };
+    assert_eq!(tall("30px 1fr", ""), (px(34), px(66)));
+    assert_eq!(tall("auto 1fr", ""), (px(24), px(76)));
+    assert_eq!(tall("30px 40px", ""), (px(34), px(40)));
+    assert_eq!(tall("30% 50%", ""), (px(34), px(50)));
+    assert_eq!(
+        tall("10px 20px 10px", "#b { grid-row: 1 / 4 }"),
+        (px(0), px(48))
+    );
+}

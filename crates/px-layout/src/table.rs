@@ -147,8 +147,7 @@ fn width_spec(style: &ComputedValues) -> Spec {
     use style::values::computed::Size;
     match style.clone_width() {
         Size::LengthPercentage(ref lp) => match lp.0.maybe_to_used_value(None) {
-            // A cell or a column that is to have no width has the one of what is in it.
-            Some(a) if a <= Au(0) => Spec::Auto,
+            Some(a) if a < Au(0) => Spec::Auto,
             Some(a) => Spec::Length(a),
             // What is part length, part share is `auto` (css-tables-3, section 4.1).
             None if lp.0.to_percentage().is_none() => Spec::Auto,
@@ -589,7 +588,11 @@ fn build(
     let mut cols: Vec<ColSpec> = Vec::new();
     let mut col_nodes = Vec::new();
     for (group, col, span) in &shape.columns {
-        let spec = computed_style(dom, *col).map_or(Spec::Auto, |s| width_spec(&s));
+        let spec = match computed_style(dom, *col).map_or(Spec::Auto, |s| width_spec(&s)) {
+            // One that is to have no width is as wide as what is in it.
+            Spec::Length(Au(0)) => Spec::Auto,
+            spec => spec,
+        };
         let first = cols.len();
         for _ in 0..(*span).min(MAX_COLUMNS.saturating_sub(cols.len())) {
             cols.push(ColSpec { spec });

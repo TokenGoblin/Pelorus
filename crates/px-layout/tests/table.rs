@@ -523,3 +523,17 @@ fn layout_table_the_rows_that_say_nothing_get_what_is_left() {
     assert_eq!(tall("30px", "20px"), (60, 40));
     assert_eq!(tall("40%", "20px"), (80, 20));
 }
+
+/// A cell of no width is as wide as what is in it has to be, and the others take the rest.
+#[test]
+fn layout_table_a_cell_of_no_width_takes_what_it_needs() {
+    let wide = |w: &str| {
+        let r = t(
+            &format!("<table style='width:200px'><tr><td style='width:{w}'>aa bb<td>c</table>"),
+            "",
+        );
+        (r[3].2, r[4].2)
+    };
+    assert_eq!(wide("0"), (20, 180));
+    assert_eq!(wide("1px"), (20, 180));
+}

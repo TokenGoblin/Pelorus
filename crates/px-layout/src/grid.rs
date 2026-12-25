@@ -1037,6 +1037,28 @@ impl Container {
         self.items.get(index)?.inline
     }
 
+    /// How tall the area of an item is, if its rows are that whatever is in them. Before the
+    /// rows are sized a share of any other is not known (css-grid-1, section 6.2).
+    pub(crate) fn item_block(&self, slot: usize) -> Option<Au> {
+        let index = self.slot_item.get(slot).copied().flatten()?;
+        let (from, count) = self.items.get(index)?.row;
+        let specs = self.rows.specs.get(from..from.checked_add(count)?)?;
+        let folded = self.rows.collapsed.get(from..)?;
+        let mut tall = Au(0);
+        let mut gaps = 0;
+        for (spec, folded) in specs.iter().zip(folded) {
+            let track = to_track(spec, self.definite_block);
+            let (MinFn::Fixed(least), MaxFn::Fixed(most)) = (track.min, track.max) else {
+                return None;
+            };
+            if !folded {
+                tall += least.max(most);
+                gaps += 1;
+            }
+        }
+        (self.rows.lent.is_none()).then(|| tall + self.row_gap * (gaps - 1).max(0))
+    }
+
     /// The items that hold an element, by slot, with their inner widths.
     pub(crate) fn widths(&self) -> impl Iterator<Item = (usize, Au)> + '_ {
         self.items
@@ -1125,13 +1147,17 @@ impl Container {
                 _ => None,
             };
             let definite = said(&it.style.height);
+            // A picture that is a share of its row gives way to that (section 6.6).
+            let share = |k: &SizeKind| matches!(k, SizeKind::Len(l) if resolve(l, None).is_none());
+            let gives =
+                it.picture.is_some() && (share(&it.style.height) || share(&it.style.max_height));
             out.push(RowShare {
                 at: it.row,
                 outer: floor0(definite.unwrap_or(natural) + margins),
                 least: margins + bp,
                 explicit_min: said(&it.style.min_height).map(|e| floor0(e + margins)),
                 definite: definite.is_some(),
-                scrolls: it.style.scrolls,
+                scrolls: it.style.scrolls || gives,
             });
         }
         out
