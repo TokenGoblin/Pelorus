@@ -700,6 +700,10 @@ pub struct State {
 
 /// How many hosts are remembered to have no `https`.
 const MAX_PLAIN: usize = 1000;
+/// In how many parts a file may come that keeps breaking off.
+const MOST_PARTS: usize = 100;
+/// How many seconds to wait before asking for the rest of it, each time that nothing more came.
+const PAUSES: [u64; 7] = [1, 2, 4, 8, 15, 30, 60];
 
 /// What pages are to do without, and which may have it all the same.
 #[derive(Debug, Default)]
@@ -1461,6 +1465,7 @@ impl<'a> SecureFetcher<'a> {
                 url: url.serialize(true),
                 plaintext: out.urls.iter().any(is_exposed),
                 by: Arc::clone(by),
+                half: Arc::default(),
             });
         }
         let manner = Manner {
@@ -1552,6 +1557,7 @@ impl<'a> SecureFetcher<'a> {
                 answered = self.answer(ctx, &key, &spec, manner, &early);
             }
         }
+        let answered = answered.or_else(|e| self.go_on(&key, &spec, e));
         let response = match answered {
             Ok(r) => r,
             Err(e) => {
@@ -1710,6 +1716,65 @@ impl<'a> SecureFetcher<'a> {
                 HopResult::Denied
             }
         }
+    }
+
+    /// Ask for the rest of a file that broke off on its way to the disk, for as long as more
+    /// of it comes: a connection that is gone for a moment need not cost all of it. With
+    /// nothing more to be had it is what broke it off (`cut`) that is said.
+    fn go_on(
+        &self,
+        key: &PartitionKey,
+        spec: &RequestSpec,
+        cut: FetchError,
+    ) -> Result<Response, FetchError> {
+        let broke = matches!(cut, FetchError::Io(_) | FetchError::Protocol(_));
+        let take = spec.take.as_ref();
+        let Some(take) = take.filter(|_| broke && spec.method == "GET") else {
+            return Err(cut);
+        };
+        let (mut had, mut tries) = (0, 0);
+        for _ in 0..MOST_PARTS {
+            let Some(rest) = take.rest() else { break };
+            if rest.got > had {
+                (had, tries) = (rest.got, 0);
+            }
+            let Some(pause) = PAUSES.get(tries) else {
+                break;
+            };
+            tries += 1;
+            let since = Instant::now();
+            while since.elapsed() < Duration::from_secs(*pause) {
+                spec.cancel.check()?;
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let mut more = spec.clone();
+            more.headers.retain(|(n, _)| {
+                let of_it = ["range", "if-range", "accept-encoding"];
+                !of_it.iter().any(|o| n.eq_ignore_ascii_case(o))
+            });
+            more.headers.extend([
+                ("Range".to_owned(), format!("bytes={}-", rest.got)),
+                ("If-Range".to_owned(), rest.mark),
+                ("Accept-Encoding".to_owned(), "identity".to_owned()),
+            ]);
+            let all = &self.state.connections;
+            match all.request_early(key, &more, self.preload, None) {
+                Ok(mut r) if r.taken => {
+                    let Some(head) = take.whole() else { break };
+                    r.head = head;
+                    return Ok(r);
+                }
+                Ok(r) if r.head.status >= 500 || r.head.status == 429 => {}
+                Err(FetchError::Cancelled) => return Err(FetchError::Cancelled),
+                Err(FetchError::Save(e)) if e.kind() != std::io::ErrorKind::BrokenPipe => {
+                    return Err(FetchError::Save(e));
+                }
+                // It is another one by now, or is not to be had in parts.
+                Ok(_) | Err(FetchError::Save(_)) => break,
+                Err(_) => {}
+            }
+        }
+        Err(cut)
     }
 
     /// The answer to `spec`: one that is here already, if it will do, or else the

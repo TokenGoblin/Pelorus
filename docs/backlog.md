@@ -1755,8 +1755,9 @@ What an address answers with is saved when the engine cannot show it or its site
   crate allowed to touch files may make. A new file is not executable. Needs a decision.
 - On Linux the folder of a saved file is shown without the file being marked in it (ADR 119):
   that is asked for over the bus of the desktop (`org.freedesktop.FileManager1`).
-- The list is of this window and is forgotten with it. One that is cut off cannot be
-  taken up again (`Range`).
+- The list is of this window and is forgotten with it. One that breaks off is
+  asked for from there for about two minutes, if the server can tell that it is still the same
+  one; after that, or when the reader stopped it, it cannot be taken up again.
 - What is saved from the menu gets no name of the reader's, and a page can be saved as a PDF
   file only (ADR 094). A file that a page makes is held
   whole until it is written, 60 MiB at most (ADR 081).
