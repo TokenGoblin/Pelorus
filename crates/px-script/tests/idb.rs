@@ -75,9 +75,14 @@ impl Window {
                     any = true;
                 }
                 any |= self.see_to(pages, i);
-                if let Step::Waiting(long) = pages[i].host.step() {
-                    any = true;
-                    std::thread::sleep(long);
+                match pages[i].host.step() {
+                    // It was time just now.
+                    Step::Ran => any = true,
+                    Step::Waiting(long) => {
+                        any = true;
+                        std::thread::sleep(long);
+                    }
+                    _ => {}
                 }
             }
             if !any {
