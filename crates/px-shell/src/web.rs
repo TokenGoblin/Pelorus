@@ -37,7 +37,7 @@ use px_net::secure::Keep;
 use px_net::sock::{Kind, Mouth};
 use px_net::talk::Wire;
 use px_net::transport::Cancel;
-use px_store::places::{Bookmarks, History};
+use px_store::places::{Bookmarks, History, Tabs};
 use px_store::profile::{Profile, ProfileError, Settings};
 use px_websec::cors::{CredentialsMode, Header, RequestMode, Tainting};
 use px_websec::referrer::ReferrerPolicy;
@@ -239,6 +239,25 @@ impl Net {
     pub fn set_keep_history(&self, on: bool) -> Result<(), &'static str> {
         let profile = self.profile().as_ref().map_err(|e| *e)?;
         profile.set_keep_history(on).map_err(|e| not_set(&e))
+    }
+
+    /// As [`Net::set_remember_sites`], for the tabs that are open.
+    pub fn set_keep_tabs(&self, on: bool) -> Result<(), &'static str> {
+        let profile = self.profile().as_ref().map_err(|e| *e)?;
+        profile.set_keep_tabs(on).map_err(|e| not_set(&e))
+    }
+
+    /// The tabs of the last time.
+    pub(crate) fn tabs(&self) -> Tabs {
+        let profile = self.profile().as_ref();
+        profile.map(|p| p.tabs()).unwrap_or_default()
+    }
+
+    /// Keep them, if any are to be. A full disk keeps what it had.
+    pub(crate) fn save_tabs(&self, all: &Tabs) {
+        if let Ok(p) = self.profile() {
+            let _ = p.save_tabs(all);
+        }
     }
 
     /// Have pages do without what is there to follow the reader, or have everything.

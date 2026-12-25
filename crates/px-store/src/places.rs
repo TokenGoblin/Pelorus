@@ -362,6 +362,53 @@ impl History {
     }
 }
 
+/// The most tabs that are kept.
+const MAX_TABS: usize = 500;
+
+/// A tab as it is to be there again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptTab {
+    pub url: String,
+    pub title: String,
+}
+
+/// The tabs of a window, and which of them was in front.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tabs {
+    pub list: Vec<KeptTab>,
+    pub active: usize,
+}
+
+impl Tabs {
+    pub(crate) fn to_text(&self) -> String {
+        let all = self.list.iter().take(MAX_TABS).enumerate();
+        all.filter(|(_, t)| t.url.len() <= MAX_URL)
+            .map(|(i, t)| {
+                let front = if i == self.active { "front" } else { "" };
+                line(&[front, &t.url, &short(&t.title)])
+            })
+            .collect()
+    }
+
+    pub(crate) fn parse(text: &str) -> Tabs {
+        let mut out = Tabs::default();
+        for l in text.lines().take(MAX_TABS) {
+            if let [front, url, title] = parts(l).as_slice()
+                && !url.is_empty()
+            {
+                if front == "front" {
+                    out.active = out.list.len();
+                }
+                out.list.push(KeptTab {
+                    url: url.clone(),
+                    title: short(title),
+                });
+            }
+        }
+        out
+    }
+}
+
 /// A title in one line, cut where it is too long.
 fn short(title: &str) -> String {
     let words: Vec<&str> = title.split_whitespace().collect();

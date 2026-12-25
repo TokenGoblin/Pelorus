@@ -206,6 +206,11 @@ pub const KEEP_HISTORY_ABOUT: &str = "Pages you have been to can be found again 
      address bar next time. They are saved in a file on this computer, which is not \
      encrypted yet, so whoever can use your account here can read it. Turning this off \
      deletes the file and empties the list.";
+pub const KEEP_TABS: &str = "Open the same tabs next time";
+pub const KEEP_TABS_ABOUT: &str = "The pages that are open when you close the window are \
+     there again when you start. Each loads once you look at it. Their addresses and names are \
+     saved in a file on this computer, which is not encrypted yet, so whoever can use your \
+     account here can read it. Turning this off deletes the file.";
 pub const BLOCK_TRACKERS: &str = "Block trackers and ads";
 pub const BLOCK_TRACKERS_ABOUT: &str = "What a page wants from companies known for following \
      people from site to site is not loaded, and links lose the marks that say who sent you. \

@@ -69,6 +69,11 @@ fn until(s: &mut Shell, w: &mut Mock, done: impl Fn(&Shell) -> bool) {
 
 /// Every path is a page called after it, but for `/gone`.
 fn serve() -> SocketAddr {
+    listen(|_| {})
+}
+
+/// The same, and `heard` is told of each path that is asked for.
+fn listen(heard: impl Fn(&str) + Send + 'static) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     std::thread::spawn(move || {
@@ -78,6 +83,7 @@ fn serve() -> SocketAddr {
             let n = s.read(&mut buf).unwrap_or(0);
             let req = String::from_utf8_lossy(&buf[..n]).into_owned();
             let path = req.split(' ').nth(1).unwrap_or("/");
+            heard(path);
             if path == "/gone" {
                 continue;
             }
@@ -373,4 +379,80 @@ fn what_other_programs_open_comes_in_tabs_of_this_window() {
     assert!(pass_on(&place, &[]));
     until(&mut w.s, &mut w.w, |s| s.tab_titles().len() == 4);
     assert_eq!(w.w.front, 2);
+}
+
+/// The tabs are there again, if that is wanted, and only the one in front asks for its page
+/// (ADR 111).
+#[test]
+fn the_tabs_of_the_last_time_come_back_when_that_is_turned_on() {
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = std::sync::Arc::clone(&asked);
+    let addr = listen(move |p| log.lock().unwrap().push(p.to_owned()));
+    let dir = temp_dir("again");
+    let set = |on| AppRequest::Set {
+        setting: Setting::KeepTabs,
+        on,
+    };
+    let file = dir.join(px_brand::CONFIG_DIR).join("tabs");
+    let open = |w: &mut Window, path: &str| {
+        w.s.open_tab(Target::web(&format!("http://site.test{path}")));
+        w.settle();
+    };
+
+    // Off, as it is at first, nothing is written.
+    let mut w = window(addr, Some(&dir));
+    open(&mut w, "/two");
+    w.s.close();
+    drop(w);
+    assert!(!file.exists());
+
+    let mut w = window(addr, Some(&dir));
+    w.s.bring_tabs_back(true);
+    assert_eq!(w.s.tab_titles(), ["Page one"]);
+    w.s.apply(set(true));
+    open(&mut w, "/two#here");
+    open(&mut w, "/three");
+    w.s.apply(AppRequest::NewTab);
+    w.key(Key::Char('2'), true);
+    w.s.close();
+    drop(w);
+    assert!(file.exists());
+
+    // Started by itself: what was there, and not the page of a new window.
+    asked.lock().unwrap().clear();
+    let mut w = window(addr, Some(&dir));
+    asked.lock().unwrap().clear();
+    w.s.bring_tabs_back(false);
+    w.settle();
+    let all = ["Page one", "Page two", "Page three"];
+    assert_eq!(w.s.tab_titles(), all);
+    until(&mut w.s, &mut w.w, |_| !asked.lock().unwrap().is_empty());
+    w.settle();
+    assert_eq!(w.s.address_text(), "site.test/two#here");
+    assert_eq!(*asked.lock().unwrap(), ["/two"]);
+    // The next loads once it is looked at.
+    w.key(Key::Char('3'), true);
+    until(&mut w.s, &mut w.w, |_| asked.lock().unwrap().len() == 2);
+    w.settle();
+    assert_eq!(*asked.lock().unwrap(), ["/two", "/three"]);
+    assert_eq!(w.s.tab_titles(), all);
+    w.s.close();
+    drop(w);
+
+    // Started with an address: that is in front, after the others.
+    let mut w = window(addr, Some(&dir));
+    asked.lock().unwrap().clear();
+    w.s.bring_tabs_back(true);
+    w.settle();
+    let more = ["Page one", "Page two", "Page three", "Page one"];
+    assert_eq!(w.s.tab_titles(), more);
+    assert_eq!(w.s.address_text(), "site.test/one");
+    assert!(asked.lock().unwrap().is_empty());
+    // Off deletes it at once, and it is not written again.
+    w.s.apply(set(false));
+    assert!(!file.exists());
+    w.s.close();
+    assert!(!file.exists());
+    drop(w);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

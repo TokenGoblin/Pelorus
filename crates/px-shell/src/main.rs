@@ -155,6 +155,7 @@ fn real_main(args: Args) -> Result<(), String> {
     let (size, config) = (window.size(), window.config());
     let pages = Box::new(Remote::new(Arc::new(SystemFaces)));
     let mut shell = Shell::new(size, config, theme, &args.pages, net, pages);
+    shell.bring_tabs_back(!args.pages.is_empty());
     shell.begin_programs();
     // Without a place of its own the browser does without: each start is a window then.
     if let (Some(place), Some(wake)) = (place, wake)
