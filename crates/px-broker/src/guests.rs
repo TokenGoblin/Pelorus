@@ -15,7 +15,7 @@
 //! that does not read ends too.
 
 use std::collections::HashMap;
-use std::io::{BufReader, BufWriter, Read, Write};
+use std::io::{BufWriter, Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -28,6 +28,7 @@ use px_ipc::{Channel, IpcError};
 use px_sandbox::local::{Listener, Stream};
 
 use crate::page::Lost;
+use crate::starts;
 
 /// How much may wait for a program, or for the process, to read it.
 const OWED: usize = 32 << 20;
@@ -124,31 +125,8 @@ impl Guests {
             _ => Closed::NoPlace(e),
         })?;
         let lost = Closed::Process;
-        if !program.is_file() {
-            return Err(lost(Lost::Missing));
-        }
-        let mut child = px_sandbox::spawn(program).map_err(|_| lost(Lost::Unconfined))?;
-        let (Some(from), Some(to)) = (child.take_stdout(), child.take_stdin()) else {
-            let _ = child.kill();
-            return Err(lost(Lost::Ended));
-        };
-        let mut said = Channel::new(BufReader::new(from), std::io::sink());
-        let up = said.recv::<FromMcp>();
-        // The kernel is asked, not the process, before anything goes in.
-        let confined = child.verify_stage_two().is_ok();
-        let why = match up {
-            Ok(FromMcp::Up) if confined => None,
-            Ok(FromMcp::Up) => Some(Lost::Unconfined),
-            Ok(_) => Some(Lost::Protocol),
-            Err(_) => Some(Lost::Ended),
-        };
-        if let Some(why) = why {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(lost(why));
-        }
-        let (from, _) = said.into_parts();
-        Self::begin(Some(child), from, to, door).ok_or(lost(Lost::Ended))
+        let up = starts::start(program, |m| matches!(m, FromMcp::Up)).map_err(lost)?;
+        Self::begin(Some(up.child), up.from, up.to, door).ok_or(lost(Lost::Ended))
     }
 
     fn begin(
