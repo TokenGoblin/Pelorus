@@ -1727,6 +1727,15 @@ pub enum FromPage {
         /// What it says.
         name: ShortText,
     },
+    /// How much of its address goes along with a request (Referrer Policy).
+    Refers {
+        /// The page.
+        page: PageId,
+        /// The policy's name.
+        policy: ShortText,
+        /// With all that it asks for from here on, and not only with what it says next.
+        all: bool,
+    },
 }
 
 /// How a page would have a lock ([`FromPage::Lock`]).
@@ -1810,6 +1819,7 @@ impl FromPage {
             | Self::Frame { page, .. }
             | Self::Unframe { page, .. }
             | Self::Calls { page, .. }
+            | Self::Refers { page, .. }
             | Self::Frames { page, .. }
             | Self::Over { page, .. }
             | Self::Unscrolled { page, .. }

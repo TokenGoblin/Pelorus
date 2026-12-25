@@ -863,6 +863,7 @@ impl Shell {
             post,
             form,
             alone,
+            refers,
             ..
         } = trip;
         let Location::Web(mut url) = at.loc else {
@@ -878,6 +879,7 @@ impl Shell {
             from,
             form,
             acted: !alone,
+            refers,
             ..Ask::default()
         };
         self.fill(page, frame, ask);

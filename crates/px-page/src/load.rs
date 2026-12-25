@@ -39,6 +39,7 @@ use px_script::{
 use px_websec::cors::{CredentialsMode, RequestMode};
 use px_websec::csp::RequestKind;
 use px_websec::reference::file_url;
+use px_websec::referrer::{self, ReferrerPolicy};
 use px_websec::storage::{Area, MAX_ENCODED};
 
 use crate::decode::decode_html;
@@ -93,6 +94,8 @@ struct Wanted {
     parsed: bool,
     /// It is the script of a worker.
     works: bool,
+    /// `referrerpolicy`.
+    refers: Option<ReferrerPolicy>,
 }
 
 /// A script that runs once it is here.
@@ -218,6 +221,8 @@ struct Plan {
     scripts: Vec<Wanted>,
     /// Something in it runs.
     runs: bool,
+    /// How much of its address goes along with what it asks for (`<meta name=referrer>`).
+    refers: Option<ReferrerPolicy>,
 }
 
 /// See the module documentation.
@@ -232,6 +237,8 @@ pub struct Load {
     scripting: bool,
     /// Where it is.
     pub(crate) address: String,
+    /// What the elements of these pictures and stylesheets say (`referrerpolicy`).
+    refers: HashMap<String, ReferrerPolicy>,
     /// Where its server says that it leads by itself (`Refresh`).
     pub(crate) leads_on: Option<String>,
     /// The origin of its scripts.
@@ -315,6 +322,24 @@ fn attr<'a>(node: &'a Node, name: &str) -> Option<&'a str> {
 
 /// The `Wanted` of a `<script src>`.
 /// What a worker wants to run: itself, or something that it takes in.
+/// What elements with a `referrerpolicy` ask for, but for scripts.
+fn said_to_refer(arena: &Arena, res: &page::Resources) -> HashMap<String, ReferrerPolicy> {
+    let mut out = HashMap::new();
+    for id in arena.with_shadows(arena.document()) {
+        let Some(node) = arena.get(id) else { continue };
+        let said = attr(node, "referrerpolicy").and_then(referrer::parse_attribute);
+        let Some(policy) = said else { continue };
+        if node.is_html("img") {
+            let all = images::candidates(arena, id, images::PLAN);
+            out.extend(all.iter().filter_map(|r| Some((res.key(r)?, policy))));
+        } else if node.is_html("link") {
+            let sheet = attr(node, "href").and_then(|h| res.sheet_key(h));
+            out.extend(sheet.map(|k| (k, policy)));
+        }
+    }
+    out
+}
+
 fn wanted_by_work(key: String, works: bool) -> Wanted {
     Wanted {
         key,
@@ -323,6 +348,7 @@ fn wanted_by_work(key: String, works: bool) -> Wanted {
         cors: None,
         parsed: false,
         works,
+        refers: None,
     }
 }
 
@@ -335,6 +361,7 @@ fn wanted(arena: &Arena, node: NodeId, key: String, parsed: bool) -> Wanted {
         cors: get("crossorigin").map(|c| c.trim().eq_ignore_ascii_case("use-credentials")),
         parsed,
         works: false,
+        refers: get("referrerpolicy").and_then(referrer::parse_attribute),
     }
 }
 
@@ -363,6 +390,12 @@ impl Plan {
                 if let Some(src) = attr(node, "src").filter(|s| !s.trim().is_empty()) {
                     out.scripts.push(wanted(arena, id, src.to_owned(), true));
                 }
+            } else if node.is_html("meta")
+                && attr(node, "name").is_some_and(|n| n.trim().eq_ignore_ascii_case("referrer"))
+            {
+                // The last that says anything counts.
+                let said = attr(node, "content").and_then(referrer::parse_meta_content);
+                out.refers = said.or(out.refers);
             } else if node.is_html("meta")
                 && attr(node, "http-equiv")
                     .is_some_and(|h| h.trim().eq_ignore_ascii_case("content-security-policy"))
@@ -505,6 +538,7 @@ impl Load {
             policy,
             scripting,
             address,
+            refers: HashMap::new(),
             leads_on: opening.leads_on.map(ShortText::into_string),
             origin: opening.scripts_of.map(|o| o.into_string()),
             within: opening.within,
@@ -718,6 +752,13 @@ impl Load {
         self.next = self.next.wrapping_add(1);
         let page = self.page;
         cx.live.tell_cookies(page, cx.out);
+        let refers = match &what {
+            What::Sheet(key, _) | What::Picture(key, _) => self.refers.get(key).copied(),
+            What::Script(w) => w.refers,
+            _ => None,
+        };
+        cx.out
+            .extend(refers.map(|p| crate::view::refers(page, p, false)));
         cx.out.push(FromPage::Needs { page, id, need });
         self.waiting.insert(
             id,
@@ -1092,6 +1133,10 @@ impl Load {
             self.ahead = Document::read(&self.source, false);
         }
         let Some(doc) = &self.ahead else { return };
+        if let Some(policy) = self.plan.refers {
+            cx.out.push(crate::view::refers(self.page, policy, true));
+        }
+        self.refers = said_to_refer(&doc.arena.borrow(), &live.res);
         let (links, styles) = sheets_of(&live.res, doc);
         self.below = links;
         self.look_at_styles(styles, live);
@@ -1926,6 +1971,12 @@ impl Load {
         };
         if !self.loose.contains(&node) {
             self.loose.push(node);
+        }
+        if let Some(doc) = &cx.live.doc
+            && let Some(p) = doc.arena.borrow().attribute(node, "referrerpolicy")
+            && let Some(p) = referrer::parse_attribute(p)
+        {
+            self.refers.insert(key.clone(), p);
         }
         if self.may_have_another(cx.live) {
             self.fetch_picture(key, cx);

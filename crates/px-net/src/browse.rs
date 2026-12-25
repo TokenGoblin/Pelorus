@@ -25,7 +25,7 @@
 //! content/network process split is Phase 19.
 
 use std::borrow::Cow;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use px_websec::coop;
 use px_websec::cors::{CredentialsMode, RequestMode, Tainting};
@@ -260,6 +260,8 @@ pub struct Source {
     facts: Option<DocumentFacts>,
     /// The documents it is in, when it is in a frame, nearest first.
     within: Vec<Arc<Source>>,
+    /// What a `<meta name=referrer>` in it says.
+    said: Mutex<Option<ReferrerPolicy>>,
 }
 
 impl Source {
@@ -267,6 +269,16 @@ impl Source {
     #[must_use]
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    /// It says itself how much of its address goes along with what it asks for.
+    pub fn refer(&self, policy: ReferrerPolicy) {
+        *self.said.lock().unwrap_or_else(PoisonError::into_inner) = Some(policy);
+    }
+
+    fn referrer_policy(&self) -> Option<ReferrerPolicy> {
+        let said = *self.said.lock().unwrap_or_else(PoisonError::into_inner);
+        said.or_else(|| self.facts.as_ref()?.referrer_policy)
     }
 
     /// Whether the page came over a connection that nobody on the way could change.
@@ -357,8 +369,8 @@ impl Source {
             ctx.csp = f.csp.clone();
             ctx.embedder_policy = f.embedder_policy.value;
             ctx.place = f.place;
-            ctx.document_referrer_policy = f.referrer_policy;
         }
+        ctx.document_referrer_policy = self.referrer_policy();
         Some(ctx)
     }
 }
@@ -403,12 +415,14 @@ impl Frame {
         if let Some(f) = &mut facts {
             crate::secure::confine(&mut f.csp, self.sandbox.as_deref(), None);
             f.sandbox = f.csp.sandbox_flags();
+            f.referrer_policy = self.of.referrer_policy();
             f.origin = px_websec::frame::sandboxed_origin(f.sandbox, &f.origin);
         }
         Arc::new(Source {
             url: self.of.url.clone(),
             facts,
             within: self.within(),
+            said: Mutex::default(),
         })
     }
 }
@@ -432,6 +446,8 @@ pub struct Ask {
     pub saves: bool,
     /// The frame it is for, if it is for one.
     pub frame: Option<Frame>,
+    /// What the link says about how much of the page's address goes along.
+    pub refers: Option<ReferrerPolicy>,
     /// Who may take the answer to save it. One that is taken comes back with no body and
     /// [`Document::taken`].
     pub taker: Option<Arc<dyn Taker>>,
@@ -495,6 +511,8 @@ pub struct ScriptAsk<'a> {
     /// It was in the markup.
     pub parsed: bool,
     pub read_as: ScriptAs,
+    /// `referrerpolicy`.
+    pub refers: Option<ReferrerPolicy>,
 }
 
 /// An image body that passed the loader's checks.
@@ -842,6 +860,7 @@ impl Loader<'_> {
             ctx.outer_sandbox = frame.of.facts.as_ref().and_then(|f| f.sandbox);
             ctx.request_referrer_policy = frame.referrer_policy;
         }
+        ctx.request_referrer_policy = ask.refers.or(ctx.request_referrer_policy);
         match &ask.from {
             Some(_) => {
                 (ctx.form, ctx.acted) = (ask.form, ask.acted);
@@ -881,6 +900,7 @@ impl Loader<'_> {
             url: final_url.clone(),
             facts: out.document.take(),
             within: ask.frame.as_ref().map(Frame::within).unwrap_or_default(),
+            said: Mutex::default(),
         });
         self.document = Some(Arc::clone(&source));
         let no_store = resp.headers.iter().any(|h| {
@@ -982,6 +1002,7 @@ impl Loader<'_> {
         let mut ctx = doc.context(destination).ok_or(LoadError::BadAddress)?;
         ctx.nonce = ask.nonce.map(str::to_string);
         ctx.parser_inserted = ask.parsed;
+        ctx.request_referrer_policy = ask.refers;
         ctx.integrity = (!ask.integrity.is_empty()).then(|| ask.integrity.to_string());
         let module = matches!(ask.read_as, ScriptAs::Module | ScriptAs::Json);
         if ask.read_as == ScriptAs::Worker {
@@ -1169,6 +1190,15 @@ impl Loader<'_> {
     /// from another origin if it says anything: whoever reads the result may not be
     /// trusted with another site's page.
     pub fn stylesheet(&self, href: &str) -> Result<FetchedSheet, LoadError> {
+        self.stylesheet_as(href, None)
+    }
+
+    /// The same for a link that has a `referrerpolicy`.
+    pub fn stylesheet_as(
+        &self,
+        href: &str,
+        refers: Option<ReferrerPolicy>,
+    ) -> Result<FetchedSheet, LoadError> {
         if data_url::is_data_url(href) {
             let d = self.inline_resource(Destination::Style, href, MAX_STYLESHEET_BYTES)?;
             if d.essence != "text/css" {
@@ -1182,9 +1212,9 @@ impl Loader<'_> {
         }
         let doc = self.document.as_ref().ok_or(LoadError::BadAddress)?;
         let target = resolve(&doc.url, href).ok_or(LoadError::BadAddress)?;
-        let ctx = doc
-            .context(Destination::Style)
-            .ok_or(LoadError::BadAddress)?;
+        let ctx = doc.context(Destination::Style);
+        let mut ctx = ctx.ok_or(LoadError::BadAddress)?;
+        ctx.request_referrer_policy = refers;
         let mut out = self.fetcher.fetch(&ctx, &target);
         let Some(resp) = out.response.take() else {
             return Err(failure(out));
@@ -1275,15 +1305,24 @@ impl Loader<'_> {
     /// A `data:` picture is decoded in place, under the same `img-src` and size
     /// cap, by [`inline_image`].
     pub fn image(&self, src: &str) -> Result<FetchedImage, LoadError> {
+        self.image_as(src, None)
+    }
+
+    /// The same for a picture that has a `referrerpolicy`.
+    pub fn image_as(
+        &self,
+        src: &str,
+        refers: Option<ReferrerPolicy>,
+    ) -> Result<FetchedImage, LoadError> {
         if data_url::is_data_url(src) {
             let d = self.inline_resource(Destination::Image, src, MAX_IMAGE_BYTES)?;
             return checked_inline_image(d).ok_or(LoadError::NoResponse);
         }
         let doc = self.document.as_ref().ok_or(LoadError::BadAddress)?;
         let target = resolve(&doc.url, src).ok_or(LoadError::BadAddress)?;
-        let ctx = doc
-            .context(Destination::Image)
-            .ok_or(LoadError::BadAddress)?;
+        let ctx = doc.context(Destination::Image);
+        let mut ctx = ctx.ok_or(LoadError::BadAddress)?;
+        ctx.request_referrer_policy = refers;
         let mut out = self.fetcher.fetch(&ctx, &target);
         let Some(resp) = out.response.take() else {
             return Err(failure(out));

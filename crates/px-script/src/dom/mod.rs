@@ -645,6 +645,8 @@ pub trait Outside: Easel {
 /// What a page wants done, once it has been running.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Ask {
+    /// Nobody is to hear of the page from what it asks for next (`noreferrer`).
+    Quiet,
     /// Get all that is in one of the site's databases, for [`crate::Host::shelf`].
     Shelf {
         name: String,

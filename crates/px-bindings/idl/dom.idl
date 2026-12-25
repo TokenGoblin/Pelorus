@@ -266,7 +266,8 @@ dictionary GetRootNodeOptions {
   [NewObject] Range createRange();
   [NewObject] NodeIterator createNodeIterator(Node root, optional unsigned long whatToShow = 0xFFFFFFFF, optional NodeFilter? filter = null);
   [NewObject] TreeWalker createTreeWalker(Node root, optional unsigned long whatToShow = 0xFFFFFFFF, optional NodeFilter? filter = null);
-  Document open(optional DOMString unused1, optional DOMString unused2);
+  // With three arguments it is `window.open()`.
+  (Document or Window or FramedWindow)? open(optional DOMString url, optional DOMString name, optional DOMString features);
   undefined close();
 };
 

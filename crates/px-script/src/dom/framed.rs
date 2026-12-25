@@ -201,12 +201,16 @@ impl Page {
     ) -> R<Option<WindowOrFramedWindow>> {
         let is_blank = name.is_empty() || name.eq_ignore_ascii_case("_blank");
         let to = self.window_called(name);
+        let says = |what: &str| {
+            features.split([',', ' ']).any(|f| {
+                let (name, value) = f.split_once('=').unwrap_or((f, "yes"));
+                name.trim().eq_ignore_ascii_case(what)
+                    && !matches!(value.trim(), "0" | "no" | "false")
+            })
+        };
         // Neither is to know anything of the other.
-        let apart = features.split([',', ' ']).any(|f| {
-            let (name, value) = f.split_once('=').unwrap_or((f, "yes"));
-            let is = |n: &str| name.trim().eq_ignore_ascii_case(n);
-            (is("noopener") || is("noreferrer")) && !matches!(value.trim(), "0" | "no" | "false")
-        });
+        let quiet = says("noreferrer");
+        let apart = quiet || says("noopener");
         if to == Whom::Beside && !apart {
             if !self.is_pressed() || self.windows.names.len() >= MOST_OPENED {
                 return Ok(None);
@@ -233,6 +237,9 @@ impl Page {
             let Some(address) = self.address_to_open(address) else {
                 return dom("SyntaxError", "that is not an address");
             };
+            if quiet {
+                self.ask(Ask::Quiet);
+            }
             self.send_window(to, address);
         }
         Ok((to != Whom::Beside).then(|| self.window_for(to)))

@@ -22,6 +22,7 @@ use px_paint::raster::Canvas;
 use px_paint::scene::Bar;
 use px_script::{Fired, Member, Target, Writing};
 use px_ui::input::{Key, KeyEvent, Modifiers, PrimaryModifier};
+use px_websec::referrer::ReferrerPolicy;
 
 use crate::acts::Acts;
 use crate::ahead::Glance;
@@ -230,6 +231,15 @@ fn key_of(k: px_ipc::page::Key) -> Key {
         W::PageUp => Key::PageUp,
         W::PageDown => Key::PageDown,
         W::F(n) => Key::F(n),
+    }
+}
+
+/// See [`FromPage::Refers`].
+pub(crate) fn refers(page: PageId, policy: ReferrerPolicy, all: bool) -> FromPage {
+    FromPage::Refers {
+        page,
+        policy: ShortText::truncated(policy.as_str().to_owned()),
+        all,
     }
 }
 
@@ -1014,6 +1024,7 @@ impl View {
         let into = self.window_of(&target);
         if let (Ok(action), Some(send)) = (UrlText::new(s.action), send) {
             self.out.append(&mut pieces);
+            self.refers(s.quiet.then_some(ReferrerPolicy::NoReferrer));
             self.out.push(FromPage::Submit {
                 page,
                 action,
@@ -1021,6 +1032,11 @@ impl View {
                 into,
             });
         }
+    }
+
+    /// What comes next has something to say about how much of the page's address goes along.
+    pub(crate) fn refers(&mut self, policy: Option<ReferrerPolicy>) {
+        self.out.extend(policy.map(|p| refers(self.id, p, false)));
     }
 
     pub(crate) fn follow(&mut self, link: Link) {
@@ -1036,6 +1052,7 @@ impl View {
             return;
         }
         if let Ok(href) = UrlText::new(link.href) {
+            self.refers(link.refers);
             self.out.push(FromPage::Follow {
                 page: self.id,
                 href,

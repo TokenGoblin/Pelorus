@@ -8,6 +8,7 @@ use px_ipc::page::{Beneath, Edit, UrlText, Whom};
 use px_ui::geom::Point;
 use px_ui::menu::MenuItem;
 use px_ui::shortcuts::{Command, Here, keys_of};
+use px_websec::referrer::ReferrerPolicy;
 
 use super::Shell;
 use super::going::address_of;
@@ -19,17 +20,26 @@ pub(super) struct Pressed {
     doc: DocId,
     link: Option<String>,
     picture: Option<String>,
+    /// What the link says about how much of the page's address goes along.
+    refers: Option<ReferrerPolicy>,
 }
 
 impl Shell {
     /// Open the menu for what `doc` has at a point of the window.
-    pub(super) fn open_here(&mut self, doc: DocId, what: Beneath, at: Point) {
+    pub(super) fn open_here(
+        &mut self,
+        doc: DocId,
+        what: Beneath,
+        at: Point,
+        refers: Option<ReferrerPolicy>,
+    ) {
         // Only what a link can go to, whole, so that what is copied is what is opened.
         let mut whole = |a: Option<UrlText>| address_of(&self.pressed_target(doc, a?.as_str())?);
         let pressed = Pressed {
             doc,
             link: whole(what.link),
             picture: whole(what.picture),
+            refers,
         };
         let items = self.here_items(&pressed, what.chosen, what.field);
         self.here = Some(pressed);
@@ -90,15 +100,21 @@ impl Shell {
 
     /// The reader took this from the menu.
     pub(super) fn do_here(&mut self, what: Here) {
-        let Some(Pressed { doc, link, picture }) = self.here.take() else {
+        let Some(Pressed {
+            doc,
+            link,
+            picture,
+            refers,
+        }) = self.here.take()
+        else {
             return;
         };
         if !self.is_attended(doc) {
             return;
         }
         match what {
-            Here::OpenLink => self.go_beside(doc, link),
-            Here::OpenPicture => self.go_beside(doc, picture),
+            Here::OpenLink => self.go_beside(doc, link, refers),
+            Here::OpenPicture => self.go_beside(doc, picture, None),
             Here::CopyLink => self.errands.extend(link.map(Errand::Copy)),
             Here::CopyPicture => self.errands.extend(picture.map(Errand::Copy)),
             Here::SaveLink => self.save_what_is_at(doc, link),
@@ -110,9 +126,9 @@ impl Shell {
         }
     }
 
-    fn go_beside(&mut self, doc: DocId, address: Option<String>) {
+    fn go_beside(&mut self, doc: DocId, address: Option<String>, refers: Option<ReferrerPolicy>) {
         if let Some(address) = address {
-            self.follow(doc, Whom::Beside, &address, None, Some(false));
+            self.follow(doc, Whom::Beside, &address, None, (Some(false), refers));
         }
     }
 

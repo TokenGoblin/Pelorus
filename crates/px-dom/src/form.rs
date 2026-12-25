@@ -560,6 +560,7 @@ struct FormFacts {
     method: String,
     enctype: String,
     target: String,
+    quiet: bool,
     no_validate: bool,
 }
 
@@ -588,6 +589,8 @@ pub struct Submission {
     pub send: Send,
     /// The `target`, as written.
     pub target: String,
+    /// Nobody is to hear where it comes from (`rel=noreferrer`).
+    pub quiet: bool,
 }
 
 /// How a control stands, for the selectors that ask (`:checked`, `:disabled`, …).
@@ -1049,6 +1052,9 @@ impl Forms {
                             method: a("method"),
                             enctype: a("enctype"),
                             target: a("target"),
+                            quiet: a("rel")
+                                .split_ascii_whitespace()
+                                .any(|r| r.eq_ignore_ascii_case("noreferrer")),
                             no_validate: attr(node, "novalidate").is_some(),
                         },
                     );
@@ -1870,6 +1876,7 @@ impl Forms {
                 .to_string(),
             send,
             target: pick(&facts.target, over.map(|o| &o.target)),
+            quiet: facts.quiet,
         })
     }
 }

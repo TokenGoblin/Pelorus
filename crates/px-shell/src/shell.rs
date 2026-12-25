@@ -65,6 +65,7 @@ use px_ui::shortcuts::Command;
 use px_ui::tabs::{Tab, TabId};
 use px_ui::theme::Theme;
 use px_ui::{Chrome, PlatformConfig};
+use px_websec::referrer::ReferrerPolicy;
 
 pub use self::reading::Seeking;
 
@@ -175,6 +176,8 @@ struct Trip {
     replace: bool,
     /// In a tab of its own that stays behind the one that is seen.
     behind: bool,
+    /// What the link says about how much of the page's address goes along.
+    refers: Option<ReferrerPolicy>,
 }
 
 impl Trip {
@@ -198,6 +201,7 @@ impl Trip {
             saves: false,
             replace: false,
             behind: false,
+            refers: None,
         }
     }
 }
@@ -793,6 +797,7 @@ impl Shell {
                     acted: !trip.alone,
                     named: trip.save.clone(),
                     saves: trip.saves,
+                    refers: trip.refers,
                     as_it_is: typed,
                     ..Ask::default()
                 }),

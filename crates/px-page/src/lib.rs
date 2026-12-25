@@ -26,6 +26,7 @@ pub mod images;
 mod kin;
 mod live;
 pub mod load;
+mod maps;
 pub mod marks;
 mod onward;
 pub mod page;

@@ -117,6 +117,13 @@ fn act<R: std::io::Read, W: std::io::Write>(
                 into: Whom::Own,
                 save: None,
             })?;
+            for all in [true, false] {
+                c.send(&FromPage::Refers {
+                    page,
+                    policy: ShortText::truncated("unsafe-url".to_owned()),
+                    all,
+                })?;
+            }
             c.send(&FromPage::Calls {
                 page,
                 name: ShortText::truncated(String::new()),

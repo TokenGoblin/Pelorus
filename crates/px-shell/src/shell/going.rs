@@ -13,6 +13,7 @@ use px_ipc::page::{ToPage, UrlText, Whom};
 use px_ui::tabs::TabId;
 use px_websec::origin::{Origin, Url};
 use px_websec::reference::file_url;
+use px_websec::referrer::ReferrerPolicy;
 
 use super::pages::DocId;
 use super::{Entry, Goal, Shell, Trip};
@@ -248,13 +249,14 @@ impl Shell {
         page: DocId,
         whom: Whom,
         address: &str,
-        replace: bool,
-        alone: bool,
+        (replace, alone): (bool, bool),
+        refers: Option<ReferrerPolicy>,
     ) {
         if let Some(at) = self.link_target(page, address) {
             let trip = Trip {
                 alone,
                 replace: replace || alone,
+                refers,
                 ..Trip::from_page(at, page)
             };
             self.send(whom, trip);

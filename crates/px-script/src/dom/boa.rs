@@ -18744,8 +18744,9 @@ fn document_open<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Cont
     let this = this_handle::<H, Document>(ctx, this, Document::NAME)?;
     let a0 = match args.get(0) { Some(v) if !v.is_undefined() => Some(conv_string(v, ctx, false)?), _ => None };
     let a1 = match args.get(1) { Some(v) if !v.is_undefined() => Some(conv_string(v, ctx, false)?), _ => None };
-    let r = with_host::<H, _>(ctx, |h| <H as DocumentHost>::open(h, this, a0, a1))?;
-    let r = wrap::<H, _>(ctx, Document::NAME, r)?;
+    let a2 = match args.get(2) { Some(v) if !v.is_undefined() => Some(conv_string(v, ctx, false)?), _ => None };
+    let r = with_host::<H, _>(ctx, |h| <H as DocumentHost>::open(h, this, a0, a1, a2))?;
+    let r = match r { None => JsValue::null(), Some(x0) => match x0 { DocumentOrWindowOrFramedWindow::Document(x1) => wrap::<H, _>(ctx, Document::NAME, x1)?, DocumentOrWindowOrFramedWindow::Window(x1) => wrap::<H, _>(ctx, Window::NAME, x1)?, DocumentOrWindowOrFramedWindow::FramedWindow(x1) => wrap::<H, _>(ctx, FramedWindow::NAME, x1)?, } };
     settle::<H>(ctx)?;
     Ok(r)
 }

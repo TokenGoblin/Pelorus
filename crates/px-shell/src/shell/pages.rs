@@ -22,6 +22,7 @@ use px_ui::input::{CursorShape, ResizeEdge};
 use px_ui::platform::PlatformWindow;
 use px_ui::tabs::TabId;
 use px_ui::text::sanitize;
+use px_websec::referrer::ReferrerPolicy;
 
 use super::doors::Door;
 use super::frames::{Nest, Next, Piece, put_rows};
@@ -188,6 +189,8 @@ pub(super) struct Doc {
     pub(super) door: Option<Door>,
     /// The name that it says a window has.
     pub(super) calls: ShortText,
+    /// How much of its address goes along with what it asks for next, where it says.
+    pub(super) refers: Option<ReferrerPolicy>,
     pub(super) sayings: Sayings,
     /// It wants to be heard before the reader leaves it, and they have done something in it
     /// that it was not asked about since.
@@ -697,6 +700,8 @@ impl Shell {
             // It has been closed.
             return;
         };
+        // What it says of the next thing alone is of this.
+        let refers = d.refers.take();
         match said {
             FromPage::Needs {
                 id: need,
@@ -704,7 +709,7 @@ impl Shell {
                 ..
             } => match what {
                 Need::Kept => self.give_kept(id, need),
-                what => self.fetch(id, need, what),
+                what => self.fetch(id, need, what, refers),
             },
             FromPage::Say {
                 need,
@@ -796,13 +801,24 @@ impl Shell {
             FromPage::Sends { bytes, .. } => {
                 d.sends.more(bytes.as_slice());
             }
-            FromPage::Calls { name, .. } => d.calls = name,
+            FromPage::Calls { name, .. } => {
+                d.calls = name;
+                d.refers = refers;
+            }
+            FromPage::Refers { policy, all, .. } => {
+                let policy = ReferrerPolicy::from_token(policy.as_str());
+                if !all {
+                    d.refers = policy;
+                } else if let (Some(from), Some(policy)) = (&d.from, policy) {
+                    from.refer(policy);
+                }
+            }
             FromPage::Follow {
                 href, into, save, ..
             } => {
                 if std::mem::take(&mut d.grants.go) && is_attended {
                     let beside = d.grants.beside.take();
-                    self.follow(id, into, href.as_str(), save, beside);
+                    self.follow(id, into, href.as_str(), save, (beside, refers));
                 }
             }
             FromPage::Open {
@@ -819,7 +835,7 @@ impl Shell {
                 if let Some(at) = d.grants.menu.take()
                     && is_attended
                 {
-                    self.open_here(id, *what, at);
+                    self.open_here(id, *what, at, refers);
                 }
             }
             FromPage::Save {
@@ -859,7 +875,7 @@ impl Shell {
             } => {
                 let before = std::mem::take(&mut d.sends);
                 let alone = !(std::mem::take(&mut d.grants.go) && is_attended);
-                self.submit(id, into, action.as_str(), (send, before), alone);
+                self.submit(id, into, action.as_str(), (send, before), (alone, refers));
             }
             FromPage::Go {
                 address,
@@ -868,7 +884,7 @@ impl Shell {
                 ..
             } => {
                 let alone = !(std::mem::take(&mut d.grants.go) && is_attended);
-                self.go(id, whom, address.as_str(), replace, alone);
+                self.go(id, whom, address.as_str(), (replace, alone), refers);
             }
             FromPage::Frame { frame, said, .. } => self.frame_said(id, frame, *said),
             FromPage::Unframe { frame, .. } => self.unframe(id, frame),
@@ -950,7 +966,7 @@ impl Shell {
     }
 
     /// Get a page something it needs, if it may have it.
-    fn fetch(&mut self, doc: DocId, need: NeedId, what: Need) {
+    fn fetch(&mut self, doc: DocId, need: NeedId, what: Need, refers: Option<ReferrerPolicy>) {
         let Some(d) = self.docs.get_mut(&doc) else {
             return;
         };
@@ -959,7 +975,7 @@ impl Shell {
             _ => Some(Vec::new()),
         };
         if let Some(load) = d.load {
-            let asked = sends.is_some_and(|body| self.loads.want(load, need, what, body));
+            let asked = sends.is_some_and(|body| self.loads.want(load, need, what, body, refers));
             if !asked {
                 self.give(doc, need, None);
             }
@@ -975,7 +991,7 @@ impl Shell {
         into: Whom,
         href: &str,
         save: Option<ShortText>,
-        beside: Option<bool>,
+        (beside, refers): (Option<bool>, Option<ReferrerPolicy>),
     ) {
         if let Some(at) = self.pressed_target(page, href) {
             if self.docs.get(&page).is_some_and(|d| d.own)
@@ -993,6 +1009,7 @@ impl Shell {
             let trip = Trip {
                 save: save.map(ShortText::into_string),
                 behind: beside == Some(false),
+                refers,
                 ..Trip::from_page(at, page)
             };
             self.send(into, trip);
@@ -1065,7 +1082,7 @@ impl Shell {
         into: Whom,
         action: &str,
         (send, mut before): (SendAs, Sends),
-        alone: bool,
+        (alone, refers): (bool, Option<ReferrerPolicy>),
     ) {
         let to = if action.is_empty() {
             self.place_of(page).map(|at| Target::from(at.loc))
@@ -1104,6 +1121,7 @@ impl Shell {
             post,
             alone,
             replace: alone,
+            refers,
             ..Trip::from_page(at, page)
         };
         self.send_form(page, into, trip);
@@ -1235,6 +1253,7 @@ impl Doc {
             waiting: None,
             door: None,
             calls: ShortText::truncated(String::new()),
+            refers: None,
             sayings: Sayings::default(),
             holds: false,
             touched: false,

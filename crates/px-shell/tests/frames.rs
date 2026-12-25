@@ -25,6 +25,11 @@ type Log = Arc<Mutex<Vec<String>>>;
 
 /// Sites that answer with what is written here: the address, more headers, and the body.
 fn serve(all: &[(&str, &str, &str)]) -> (SocketAddr, Log) {
+    serve_and_note(all, |at, _| at.to_owned())
+}
+
+/// The same, with something else noted of each request than its address.
+fn serve_and_note(all: &[(&str, &str, &str)], note: fn(&str, &str) -> String) -> (SocketAddr, Log) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let all: HashMap<String, (String, String)> = all
@@ -45,7 +50,7 @@ fn serve(all: &[(&str, &str, &str)]) -> (SocketAddr, Log) {
                 let host = req.lines().find_map(|l| l.strip_prefix("Host: "));
                 let path = req.split(' ').nth(1).unwrap_or("/");
                 let at = format!("{}{path}", host.unwrap_or("").trim());
-                log.lock().unwrap().push(at.clone());
+                log.lock().unwrap().push(note(&at, &req));
                 let (head, body) = match all.get(&at) {
                     Some((h, b)) => (format!("200 OK{h}"), b.as_str()),
                     None => ("404 Not Found".to_string(), "<p>nothing"),
@@ -116,14 +121,16 @@ impl Reader {
         let until = std::time::Instant::now() + Duration::from_secs(30);
         self.shell.frame();
         let mut still = 0;
-        while still < 3 {
+        while still < 60 {
             assert!(std::time::Instant::now() < until, "it never ended");
-            let busy = self.shell.poll(&mut self.hand).is_some_and(|_| {
-                // One that only waits for its time is as good as still.
-                let soon = |d: Duration| d < Duration::from_millis(100);
-                self.shell.is_loading() || self.shell.poll(&mut self.hand).is_some_and(soon)
-            });
-            still = if busy { 0 } else { still + 1 };
+            // One that only waits for its time is as good as still, if it goes on so.
+            let next = self.shell.poll(&mut self.hand);
+            still = match next.and_then(|_| self.shell.poll(&mut self.hand)) {
+                _ if self.shell.is_loading() => 0,
+                None => still + 20,
+                Some(d) if d >= Duration::from_millis(100) => still + 1,
+                Some(_) => 0,
+            };
             std::thread::sleep(Duration::from_millis(2));
         }
         self.shell.frame();
@@ -1254,4 +1261,105 @@ fn an_empty_page_in_a_frame_is_a_page_of_its_site() {
     let (addr, _) = serve(&[("a.test/", "", &outer), ("a.test/empty", "", "")]);
     let r = Reader::at(addr, "http://a.test/");
     assert_eq!(r.shell.active_title(), "minehttp://a.test/empty");
+}
+
+/// How much of the page's address goes along is for the page to say, and "nothing" above all.
+#[test]
+fn a_page_can_keep_to_itself_where_a_request_comes_from() {
+    let note = |at: &str, req: &str| {
+        let said = req.lines().find_map(|l| l.strip_prefix("Referer: "));
+        format!("{at} {}", said.unwrap_or("-"))
+    };
+    let links = page(
+        "<a rel='nofollow NoReferrer' href=//b.test/1>1</a>\
+         <a referrerpolicy=origin href=/2>2</a><a href=//b.test/3>3</a>\
+         <a onclick=\"open('//b.test/4', '_blank', 'noreferrer')\">4</a>\
+         <form action=//b.test/5 rel=noreferrer><button style='display:block;margin:0;\
+         height:20px'>5</button></form>\
+         <img referrerpolicy=no-referrer src=//b.test/quiet.png><img src=//b.test/i.png>\
+         <script referrerpolicy=no-referrer src=//b.test/quiet.js></script>\
+         <link rel=stylesheet referrerpolicy=no-referrer href=//b.test/quiet.css>\
+         <script>let i = new Image; i.referrerPolicy = 'no-referrer';\
+         i.src = '//b.test/made.png'</script>",
+    );
+    let quiet = page(
+        "<meta name=Referrer content=never><a href=//b.test/3>3</a><a href=/2>2</a>\
+         <img src=//b.test/i.png><iframe src=//b.test/f></iframe>",
+    );
+    let sites = [
+        ("a.test/", "", links.as_str()),
+        ("a.test/quiet", "", quiet.as_str()),
+    ];
+    let (addr, log) = serve_and_note(&sites, note);
+    let heard = |log: &Log| {
+        let mut all = std::mem::take(&mut *log.lock().unwrap());
+        all.sort();
+        all.join("\n")
+    };
+    let _ = Reader::at(addr, "http://a.test/");
+    assert_eq!(
+        heard(&log),
+        "a.test/ -\nb.test/i.png http://a.test/\nb.test/made.png -\nb.test/quiet.css -\n\
+         b.test/quiet.js -\nb.test/quiet.png -"
+    );
+    for (row, said) in [
+        (0, "b.test/1 -"),
+        (1, "a.test/2 http://a.test/"),
+        (2, "b.test/3 http://a.test/"),
+        (3, "b.test/4 -"),
+        (4, "b.test/5? -"),
+    ] {
+        let mut r = Reader::at(addr, "http://a.test/");
+        heard(&log);
+        r.click(5, row * 20 + 10);
+        assert_eq!(heard(&log), said);
+    }
+    let _ = Reader::at(addr, "http://a.test/quiet");
+    assert_eq!(heard(&log), "a.test/quiet -\nb.test/f -\nb.test/i.png -");
+    for (row, said) in [(0, "b.test/3 -"), (1, "a.test/2 -")] {
+        let mut r = Reader::at(addr, "http://a.test/quiet");
+        heard(&log);
+        r.click(5, row * 20 + 10);
+        assert_eq!(heard(&log), said);
+    }
+}
+
+#[test]
+fn a_picture_may_have_links_in_it() {
+    let picture = "<svg xmlns='http://www.w3.org/2000/svg' width='100' height='60'/>";
+    let outer = page(&format!(
+        "<div style='height:20px'></div><img usemap=#shop style='padding:10px;\
+         display:block' src=\"data:image/svg+xml,{}\"><map name=shop>\
+         <area alt=Road shape=rect coords=0,0,50,60 href=/road>\
+         <area alt=Trail shape=circle coords=75,30,20 href=/trail onclick='document.title=\
+         event.target.alt+event.offsetX'></map>",
+        picture.replace('#', "%23").replace('"', "'")
+    ));
+    let (addr, _) = serve(&[
+        ("a.test/", "", &outer),
+        ("a.test/road", "", "<p>road"),
+        ("a.test/trail", "", "<p>trail"),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    for (x, y, hand) in [
+        (5, 60, false),
+        (15, 60, true),
+        (62, 60, false),
+        (90, 60, true),
+    ] {
+        r.pointer(x, y, PointerKind::Move);
+        r.settle();
+        let is = r.hand.cursor == Some(CursorShape::Pointer);
+        assert_eq!(is, hand, "{x} {:?}", r.hand.cursor);
+    }
+    r.click(90, 60);
+    assert_eq!(r.address(), "http://a.test/trail");
+    let mut r = Reader::at(addr, "http://a.test/");
+    r.click(200, 200);
+    for key in [Key::Tab, Key::Enter] {
+        let key = Event::Key(KeyEvent::new(key));
+        r.shell.handle(&mut r.hand, key);
+        r.settle();
+    }
+    assert_eq!(r.address(), "http://a.test/road");
 }
