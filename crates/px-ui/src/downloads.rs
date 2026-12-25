@@ -17,6 +17,8 @@ const ASKING: i32 = 92;
 const PAD: i32 = 8;
 const BUTTON: i32 = 28;
 const CHOICE_W: i32 = 84;
+/// Room for the longest words on one.
+const FOLDER_W: i32 = 124;
 /// The most rows seen at once; the wheel brings the others.
 const SEEN: usize = 5;
 
@@ -31,6 +33,10 @@ pub enum DownloadAct {
     Keep,
     /// Delete what arrived.
     Discard,
+    /// Have the system open it.
+    Open,
+    /// Have the system show the folder that it is in.
+    Folder,
 }
 
 /// How a file is getting on.
@@ -51,15 +57,26 @@ pub struct DownloadRow {
     /// What there is to say about it.
     pub words: String,
     pub state: DownloadState,
+    /// It can be shown in its folder, and `Some(true)` opened from here too.
+    pub outside: Option<bool>,
 }
 
 impl DownloadRow {
-    fn height(&self) -> i32 {
-        if self.state == DownloadState::Asking {
-            ASKING
-        } else {
-            ROW
+    /// What can be done with it, in the order that the keyboard goes through.
+    fn acts(&self) -> &'static [DownloadAct] {
+        match (self.state, self.outside) {
+            (DownloadState::Running(_), _) => &[DownloadAct::Stop],
+            (DownloadState::Asking, _) => &[DownloadAct::Discard, DownloadAct::Keep],
+            (DownloadState::Saved, Some(true)) => {
+                &[DownloadAct::Open, DownloadAct::Folder, DownloadAct::Remove]
+            }
+            (DownloadState::Saved, Some(false)) => &[DownloadAct::Folder, DownloadAct::Remove],
+            _ => &[DownloadAct::Remove],
         }
+    }
+
+    fn height(&self) -> i32 {
+        if self.acts().len() > 1 { ASKING } else { ROW }
     }
 }
 
@@ -202,20 +219,18 @@ impl Downloads {
                 y += r.height();
                 let side = button(top + 12);
                 let right = side.x - 8;
-                let acts = match r.state {
-                    DownloadState::Running(_) => vec![(side, DownloadAct::Stop)],
-                    DownloadState::Asking => {
-                        let choice =
-                            |n: i32| Rect::new(x + n * (CHOICE_W + 8), top + 54, CHOICE_W, BUTTON);
-                        vec![
-                            (choice(0), DownloadAct::Discard),
-                            (choice(1), DownloadAct::Keep),
-                        ]
-                    }
-                    DownloadState::Saved | DownloadState::Failed => {
-                        vec![(side, DownloadAct::Remove)]
-                    }
+                let mut at = x;
+                let place = |act: &DownloadAct| {
+                    let w = match act {
+                        DownloadAct::Stop | DownloadAct::Remove => return (side, *act),
+                        DownloadAct::Folder => FOLDER_W,
+                        _ => CHOICE_W,
+                    };
+                    let here = Rect::new(at, top + 54, w, BUTTON);
+                    at += w + 8;
+                    (here, *act)
                 };
+                let acts = r.acts().iter().map(place).collect();
                 RowLayout {
                     index,
                     name: Rect::new(x, top + 6, (right - x).max(0), 20),
@@ -278,12 +293,8 @@ impl Downloads {
         self.rows
             .iter()
             .flat_map(|r| {
-                let acts: &[DownloadAct] = match r.state {
-                    DownloadState::Running(_) => &[DownloadAct::Stop],
-                    DownloadState::Asking => &[DownloadAct::Discard, DownloadAct::Keep],
-                    _ => &[DownloadAct::Remove],
-                };
-                acts.iter().map(|a| DownloadPart::Act(r.id, *a))
+                let acts = r.acts().iter();
+                acts.map(|a| DownloadPart::Act(r.id, *a))
             })
             .chain([DownloadPart::Close])
     }
@@ -360,6 +371,7 @@ mod tests {
             name: format!("{id}.zip"),
             words: String::new(),
             state,
+            outside: None,
         }
     }
 
@@ -391,6 +403,35 @@ mod tests {
             x: l.panel.x,
             y: l.panel.y
         }));
+    }
+
+    #[test]
+    fn a_saved_file_is_opened_or_shown_by_the_system() {
+        let mut d = Downloads::default();
+        let mut rows = vec![row(1, DownloadState::Saved), row(2, DownloadState::Saved)];
+        (rows[0].outside, rows[1].outside) = (Some(true), Some(false));
+        d.set_rows(rows);
+        d.open(true);
+        let l = d.layout(PAGE);
+        let acts = |r: usize| l.rows[r].acts.iter().map(|a| a.1).collect::<Vec<_>>();
+        use DownloadAct::{Folder, Open, Remove};
+        assert_eq!(
+            (acts(0), acts(1)),
+            (vec![Open, Folder, Remove], vec![Folder, Remove])
+        );
+        for r in &l.rows {
+            for (at, act) in &r.acts {
+                let id = d.rows()[r.index].id;
+                assert_eq!(d.hit(at.center(), PAGE), Some(DownloadPart::Act(id, *act)));
+                assert!(at.right() < l.panel.right());
+            }
+        }
+        assert!(l.rows[0].acts[0].0.bottom() < l.rows[1].name.y);
+        let act = Open;
+        assert_eq!(
+            d.key(press(Key::Enter), PAGE),
+            vec![Effect::App(AppRequest::Download { id: 1, act })]
+        );
     }
 
     #[test]

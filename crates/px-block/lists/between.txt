@@ -1,0 +1,29 @@
+! Addresses through which a company sends those who follow a link on its pages, to count
+! who went where, and which say in the open where the link leads.
+!
+! Written for this project from what is generally known, like `known.txt`. Each line is a
+! host, a path and the parameter that has the address. `*` in a host is the end that a
+! country has. `coded` after it: the address is in the letters of Base64, after two others.
+!
+! What does not belong here: an address that does something for the reader on the way, such
+! as a warning by whoever looks after their mail; one that pays whoever recommended a
+! product, since the reader may count on that; and one that does not say where it leads.
+
+www.google.* /url q
+www.google.* /url url
+www.bing.com /ck/a u coded
+duckduckgo.com /l/ uddg
+l.facebook.com /l.php u
+lm.facebook.com /l.php u
+l.messenger.com /l.php u
+l.instagram.com / u
+www.youtube.com /redirect q
+out.reddit.com * url
+t.umblr.com /redirect z
+www.linkedin.com /redir/redirect url
+www.linkedin.com /safety/go url
+www.pinterest.com /offsite/ url
+exit.sc / url
+gate.sc / url
+slack-redir.net /link url
+vk.com /away.php to

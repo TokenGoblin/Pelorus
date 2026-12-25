@@ -16,10 +16,11 @@ use std::path::PathBuf;
 
 use px_paint::raster::rasterize_with;
 use px_ui::address::UrlDisplay;
+use px_ui::downloads::{DownloadRow, DownloadState};
 use px_ui::geom::{Point, Scale, Size};
 use px_ui::input::{Button, Event, Key, KeyEvent, PointerEvent, PointerKind};
 use px_ui::paint::paint_preview;
-use px_ui::places::{FootAct, Past, Place, PlacesTab, PlacesView};
+use px_ui::places::{FootAct, Head, Past, Place, PlacesTab, PlacesView};
 use px_ui::saying::{Said, Wanted};
 use px_ui::tabs::{Tab, TabId};
 use px_ui::theme::Theme;
@@ -182,6 +183,7 @@ fn bookmarks() -> Chrome {
     let place = |url: &str, title: &str| Place {
         url: url.into(),
         title: title.into(),
+        folder: String::new(),
     };
     let view = PlacesView {
         tab: PlacesTab::Bookmarks,
@@ -190,11 +192,91 @@ fn bookmarks() -> Chrome {
             place("https://bread.example/sourdough", "Sourdough for beginners"),
             place("https://trains.example/", ""),
         ],
-        ages: Vec::new(),
+        heads: Vec::new(),
         about: px_brand::ui::brought(2, 1, 3),
         foot: vec![FootAct::Undo, FootAct::Export],
     };
     c.set_places(view, &n);
+    c
+}
+
+/// Bookmarks in folders (ADR 116).
+fn folders() -> Chrome {
+    let n = Noto::load();
+    let mut c = base();
+    let place = |url: &str, title: &str, folder: &str| Place {
+        url: url.into(),
+        title: title.into(),
+        folder: folder.into(),
+    };
+    let head = |name: &str| Head::Folder(name.into());
+    let view = PlacesView {
+        tab: PlacesTab::Bookmarks,
+        list: vec![
+            place("https://news.example/world/today", "World news today", ""),
+            place("https://bread.example/sourdough", "Sourdough", "Baking"),
+            place("https://bread.example/rye", "Rye in three days", "Baking"),
+            place("https://trains.example/", "Trains", "Travel / Japan"),
+        ],
+        heads: vec![(1, head("Baking")), (3, head("Travel / Japan"))],
+        about: px_brand::ui::BOOKMARKS_KEPT.into(),
+        foot: vec![FootAct::Import, FootAct::Export],
+    };
+    c.set_places(view, &n);
+    c
+}
+
+/// One of them, to be called something else.
+fn marking() -> Chrome {
+    let n = Noto::load();
+    let mut c = folders();
+    for key in [Key::Down, Key::F(2)] {
+        c.event(Event::Key(KeyEvent::new(key)), &n);
+    }
+    c
+}
+
+/// Files: one that can be opened, one that can run programs, and one on its way (ADR 119).
+fn downloads() -> Chrome {
+    let mut c = base();
+    let row = |id, name: &str, words: &str, state, outside| DownloadRow {
+        id,
+        name: name.into(),
+        words: words.into(),
+        state,
+        outside,
+    };
+    let saved = px_brand::ui::saved_in("Downloads");
+    let half = px_brand::ui::so_far(1 << 20, Some(2 << 20));
+    let rows = vec![
+        row(
+            3,
+            "photos.zip",
+            &half,
+            DownloadState::Running(Some(500)),
+            None,
+        ),
+        row(
+            2,
+            "size chart.pdf",
+            &saved,
+            DownloadState::Saved,
+            Some(true),
+        ),
+        row(1, "setup.exe", &saved, DownloadState::Saved, Some(false)),
+    ];
+    c.set_downloads(rows);
+    c.show_downloads();
+    c
+}
+
+/// The menu of a tab behind the one in front (ADR 120).
+fn tab_menu() -> Chrome {
+    let n = Noto::load();
+    let mut c = base();
+    let p = c.layout().tabs[1].rect.center();
+    let down = PointerKind::Down(Button::Secondary);
+    c.event(Event::Pointer(PointerEvent::new(p.x, p.y, down)), &n);
     c
 }
 
@@ -205,6 +287,7 @@ fn history() -> Chrome {
     let place = |url: &str, title: &str| Place {
         url: url.into(),
         title: title.into(),
+        folder: String::new(),
     };
     let view = PlacesView {
         tab: PlacesTab::History,
@@ -214,7 +297,11 @@ fn history() -> Chrome {
             place("https://trains.example/", "Trains"),
             place("https://maps.example/", "Maps"),
         ],
-        ages: vec![(0, Past::Hour), (2, Past::Day), (3, Past::All)],
+        heads: vec![
+            (0, Past::Hour.into()),
+            (2, Past::Day.into()),
+            (3, Past::All.into()),
+        ],
         about: px_brand::ui::HISTORY_PASSING.into(),
         foot: [Past::All, Past::Day, Past::Hour]
             .map(FootAct::Forget)
@@ -280,6 +367,26 @@ const SCENES: &[Scene] = &[
         id: "chrome-dark-bookmarks",
         theme: Theme::Dark,
         build: bookmarks,
+    },
+    Scene {
+        id: "chrome-light-folders",
+        theme: Theme::Light,
+        build: folders,
+    },
+    Scene {
+        id: "chrome-dark-downloads",
+        theme: Theme::Dark,
+        build: downloads,
+    },
+    Scene {
+        id: "chrome-light-tab-menu",
+        theme: Theme::Light,
+        build: tab_menu,
+    },
+    Scene {
+        id: "chrome-dark-marking",
+        theme: Theme::Dark,
+        build: marking,
     },
     Scene {
         id: "chrome-light-history",

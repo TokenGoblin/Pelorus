@@ -17,20 +17,20 @@
 
 use std::cell::RefCell;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use px_broker::links::{self, Links};
 use px_display::{WindowOptions, run};
 use px_shell::reader::Reader;
 use px_shell::remote::{Remote, SystemFaces};
+use px_shell::shell::{Opening, Shared, Wake, What};
 use px_shell::web::Net;
 use px_shell::{Shell, Target};
 use px_ui::input::Event;
 use px_ui::platform::PlatformWindow;
 use px_ui::theme::Theme;
-
-type Wake = Arc<dyn Fn() + Send + Sync>;
 
 struct Args {
     light: bool,
@@ -113,10 +113,21 @@ fn main() {
     }
 }
 
+/// What every window of the browser is opened with.
+struct Common {
+    shared: Arc<Shared>,
+    /// Where other programs pass on what they open (ADR 110).
+    place: Option<String>,
+    private: bool,
+    stop: Option<Instant>,
+    /// The windows that were opened from others, each on a thread of its own.
+    more: Mutex<Vec<JoinHandle<()>>>,
+}
+
 fn real_main(args: Args) -> Result<(), String> {
     let root = args.profile.or_else(px_store::profile::default_root);
     let root = root.filter(|_| !args.private);
-    // The window that has this profile is the one to open more in (ADR 110).
+    // The browser that has this profile is the one to open more in (ADR 110).
     let place = root.as_deref().map(|r| links::place(px_brand::LINKS, r));
     if let Some(place) = &place {
         #[cfg(windows)]
@@ -132,11 +143,6 @@ fn real_main(args: Args) -> Result<(), String> {
     // serif, sans-serif, monospace, system-ui, cursive, fantasy: the installed
     // faces if there are any, the bundled Noto Sans otherwise.
     px_shell::fonts::install_system_generics();
-    let opts = WindowOptions::new(px_brand::PRODUCT_NAME, args.size.0, args.size.1);
-    let (mut window, wake) = open(&opts)?;
-    let sizes = [16, 24, 32, 48, 64, 128];
-    let icon = sizes.map(|side| px_paint::svg::drawn(px_brand::LOGO, side));
-    window.set_icon(&icon.into_iter().flatten().collect::<Vec<_>>());
     let reader = Arc::new(Reader::new());
     let net = Net::over(Arc::clone(&reader) as Arc<_>);
     // By the time an address is typed it runs. One that cannot be started here is started
@@ -147,34 +153,77 @@ fn real_main(args: Args) -> Result<(), String> {
         None => net,
     };
     let net = net.with_downloads(px_store::downloads::default_folder());
-    let (size, config) = (window.size(), window.config());
-    let pages = Box::new(Remote::new(Arc::new(SystemFaces)));
     let theme = if args.light || net.settings().is_ok_and(|s| s.light) {
         Theme::Light
     } else {
         Theme::Dark
     };
-    let mut shell = Shell::new(size, config, theme, &args.pages, net, pages);
-    shell.bring_tabs_back(!args.pages.is_empty());
-    shell.be_ready_for_address();
-    shell.open_private_windows(|theme| {
-        let more: &[&str] = match theme {
-            Theme::Light => &["--private", "--light"],
-            Theme::Dark => &["--private"],
-        };
-        px_broker::another::start(more).is_ok()
+    let common = Arc::new(Common {
+        shared: Shared::new(net),
+        place,
+        private: args.private,
+        stop: args.stop,
+        more: Mutex::default(),
     });
-    shell.begin_programs();
+    let ended = show(&common, args.size, theme, First::Start(args.pages));
+    // The browser is there until its last window is closed.
+    while let Some(window) = more(&common).pop() {
+        let _ = window.join();
+    }
+    ended
+}
+
+fn more(common: &Common) -> MutexGuard<'_, Vec<JoinHandle<()>>> {
+    common.more.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// As much as the first thread of a program has on Linux.
+const STACK: usize = 8 << 20;
+
+/// What a window has first.
+enum First {
+    /// What the browser was started with, and the tabs of the last time.
+    Start(Vec<Target>),
+    /// What another window opened it for.
+    Beside(What),
+}
+
+/// Have a window until it is closed.
+fn show(common: &Arc<Common>, size: (u32, u32), theme: Theme, first: First) -> Result<(), String> {
+    let opts = WindowOptions::new(px_brand::PRODUCT_NAME, size.0, size.1);
+    let (mut window, wake) = open(&opts)?;
+    let sizes = [16, 24, 32, 48, 64, 128];
+    let icon = sizes.map(|side| px_paint::svg::drawn(px_brand::LOGO, side));
+    window.set_icon(&icon.into_iter().flatten().collect::<Vec<_>>());
+    let (size, config) = (window.size(), window.config());
+    let pages = Box::new(Remote::new(Arc::new(SystemFaces)));
+    let start = match &first {
+        First::Start(start) => start.as_slice(),
+        First::Beside(_) => &[],
+    };
+    let mut shell = Shell::beside(&common.shared, (size, config), theme, start, pages);
+    let all = Arc::clone(common);
+    shell.open_windows(move |opening| open_beside(&all, opening));
+    shell.open_saved_files(px_broker::outside::hand);
     // Without a place of its own the browser does without: each start is a window then.
-    if let (Some(place), Some(wake)) = (place, wake)
-        && let Ok(links) = Links::open(&place, wake)
-    {
-        shell.hear_links(links);
+    if let (Some(place), Some(wake)) = (common.place.clone(), wake.clone()) {
+        shell.hear_links(move || Links::open(&place, Arc::clone(&wake)).ok());
+    }
+    if let Some(wake) = wake {
+        shell.wake_with(wake);
+    }
+    match first {
+        First::Start(start) => {
+            shell.bring_tabs_back(!start.is_empty());
+            shell.be_ready_for_address();
+            shell.lead();
+        }
+        First::Beside(what) => shell.begin_with(what),
     }
     let shell = RefCell::new(shell);
     let ended = run(
         &mut window,
-        args.stop,
+        common.stop,
         |w, ev: Event| shell.borrow_mut().handle(w, ev),
         |w, last| {
             let mut shell = shell.borrow_mut();
@@ -186,4 +235,36 @@ fn real_main(args: Args) -> Result<(), String> {
     );
     shell.borrow_mut().close();
     ended.map_err(|e| e.to_string())
+}
+
+/// Open a window from another. Whether it is on its way.
+fn open_beside(common: &Arc<Common>, opening: Opening) -> bool {
+    let Opening { what, theme, size } = opening;
+    // One that keeps nothing is a browser of its own, with nothing of this one. The other way
+    // round it is the same: from such a window the reader opens one of the browser they have.
+    let start: Option<&[&str]> = match (&what, theme) {
+        (What::Private, Theme::Light) => Some(&["--private", "--light"]),
+        (What::Private, Theme::Dark) => Some(&["--private"]),
+        (What::Nothing, _) if common.private => Some(&[]),
+        _ => None,
+    };
+    if let Some(start) = start {
+        return px_broker::another::start(start).is_ok();
+    }
+    let side = |n: i32| u32::try_from(n).unwrap_or(1);
+    let size = (side(size.w), side(size.h));
+    let all = Arc::clone(common);
+    let begun = std::thread::Builder::new()
+        .name("window".into())
+        .stack_size(STACK)
+        .spawn(move || {
+            if let Err(e) = show(&all, size, theme, First::Beside(what)) {
+                eprintln!("px-shell: {e}");
+            }
+        });
+    let Ok(window) = begun else { return false };
+    let mut windows = more(common);
+    windows.retain(|w| !w.is_finished());
+    windows.push(window);
+    true
 }

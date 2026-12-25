@@ -877,8 +877,7 @@ impl Outside for Around {
     fn picture(&mut self, node: NodeId) -> Option<(u32, u32)> {
         self.page(None, |p| {
             let arena = p.doc.as_ref()?.arena.borrow();
-            let all = crate::images::candidates(&arena, node, p.window()).into_iter();
-            let keys: Vec<String> = all.filter_map(|raw| p.res.key(&raw)).collect();
+            let keys = p.res.pictures_of(&arena, node, p.window());
             let here = keys.iter().find_map(|k| p.res.images.get(k));
             let lost = |k: &String| p.res.lost_pictures.contains(k);
             here.map(|i| i.natural)

@@ -15,7 +15,8 @@ use px_shell::{Location, Shell, Target};
 use px_ui::PlatformConfig;
 use px_ui::geom::{Rect, Size};
 use px_ui::input::{
-    Button, CursorShape, Event, Key, KeyEvent, PointerEvent, PointerKind, WheelEvent, WindowAction,
+    AppRequest, Button, CursorShape, Event, Key, KeyEvent, PointerEvent, PointerKind, WheelEvent,
+    WindowAction,
 };
 use px_ui::platform::{PlatformError, PlatformWindow};
 
@@ -261,7 +262,7 @@ fn a_link_in_a_frame_changes_the_frame_and_one_for_the_page_the_page() {
     r.click(5, 25);
     assert_eq!(r.colour(5, 150), RED);
     assert_eq!(r.address(), "http://a.test/");
-    assert_eq!(r.shell.history_len(), 1);
+    assert_eq!(r.shell.history_len(), 2);
     // A link beside the frame that names it.
     r.click(5, 5);
     assert_eq!(r.colour(5, 150), WHITE);
@@ -274,7 +275,7 @@ fn a_link_in_a_frame_changes_the_frame_and_one_for_the_page_the_page() {
     r.settle();
     r.click(5, 45);
     assert_eq!(r.address(), "http://a.test/other");
-    assert_eq!(r.shell.history_len(), 2);
+    assert_eq!(r.shell.history_len(), 4);
 }
 
 #[test]
@@ -507,6 +508,264 @@ fn frames_in_frames_end_somewhere() {
     let r = Reader::at(addr, "http://c.test/");
     assert_eq!(r.shell.frame_count(), 8);
     assert!(!log.lock().unwrap().contains(&"c.test/9".to_string()));
+}
+
+#[test]
+fn an_object_has_a_page_or_a_picture_in_it_or_what_is_between_its_tags() {
+    let svg = |color: &str| {
+        format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'>\
+             <rect width='40' height='20' fill='{color}'/></svg>"
+        )
+    };
+    let outer = "<style>body { margin: 0 } object, embed { display: block }</style>\
+         <object data=//b.test/in type=text/html width=100 height=50>\
+           <embed src=//b.test/never></object>\
+         <object data=/red.svg></object><embed src=/blue.svg?x=1.pdf>\
+         <object data=/map.pdf><div style='height:20px;background:lime'>Get it</div></object>\
+         <object data=/lost.png><div style='height:20px;background:red'>None</div></object>\
+         <embed src=/movie.swf><object><div style='height:20px;background:blue'></div></object>";
+    let (red, blue) = (svg("red"), svg("blue"));
+    let answers = [
+        ("a.test/", "", outer),
+        ("a.test/red.svg", "\r\nContent-Type: image/svg+xml", &*red),
+        (
+            "a.test/blue.svg?x=1.pdf",
+            "\r\nContent-Type: image/svg+xml",
+            &*blue,
+        ),
+        ("b.test/in", "", "<body style='background:lime'>"),
+        (
+            "c.test/",
+            "\r\nContent-Security-Policy: object-src 'none'",
+            outer,
+        ),
+        ("c.test/red.svg", "\r\nContent-Type: image/svg+xml", &*red),
+        (
+            "c.test/blue.svg?x=1.pdf",
+            "\r\nContent-Type: image/svg+xml",
+            &*blue,
+        ),
+    ];
+    let (addr, log) = serve(&answers);
+    let mut r = Reader::at(addr, "http://a.test/");
+    assert_eq!(r.shell.frame_count(), 1);
+    assert_eq!((r.colour(99, 49), r.colour(101, 49)), (LIME, WHITE));
+    assert_eq!((r.colour(39, 51), r.colour(41, 51)), (RED, WHITE));
+    assert_eq!((r.colour(39, 71), r.colour(41, 71)), (BLUE, WHITE));
+    assert_eq!([95, 115, 135].map(|y| r.colour(300, y)), [LIME, RED, BLUE]);
+    let asked = log.lock().unwrap().clone();
+    let of = |s: &str| asked.iter().any(|l| l.contains(s));
+    assert!(
+        !of("never") && !of("pdf\"") && !of("map") && !of("swf"),
+        "{asked:?}"
+    );
+    // A site can do without all of it.
+    let mut r = Reader::at(addr, "http://c.test/");
+    assert!(r.framed().is_empty());
+    assert!(!log.lock().unwrap().iter().any(|l| l.contains("c.test/red")));
+    let _ = r.colour(1, 1);
+}
+
+#[test]
+fn a_file_in_a_frame_can_be_saved_from_there() {
+    let kind = "\r\nContent-Type: application/pdf";
+    let (addr, _) = serve(&[
+        (
+            "a.test/",
+            "",
+            "<embed src=/size%20chart.pdf width=600 height=400>",
+        ),
+        ("a.test/size%20chart.pdf", kind, "%PDF-1.4 and so on"),
+    ]);
+    let dir = std::env::temp_dir().join(format!("px-frame-file-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut net = Net::default().with_downloads(Some(dir.clone()));
+    net.connect_to = Some(addr);
+    let (shell, pages) = common::window(net, &[Target::web("http://a.test/")]);
+    let hand = Hand::default();
+    let mut r = Reader { shell, pages, hand };
+    r.settle();
+    let all = r.framed();
+    assert!(
+        all[0].contains("size chart.pdf") && all[0].contains("Save this file"),
+        "{all:?}"
+    );
+    for key in [Key::Tab, Key::Enter] {
+        r.shell.handle(&mut r.hand, Event::Key(KeyEvent::new(key)));
+        r.settle();
+    }
+    let saved = std::fs::read_to_string(dir.join("size chart.pdf"));
+    assert_eq!(saved.unwrap(), "%PDF-1.4 and so on");
+    assert_eq!(r.address(), "http://a.test/", "the page stays");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn going_back_goes_back_in_a_frame() {
+    let link = |to: &str| page(&format!("<title>{to}</title><a href={to}>go on</a>"));
+    let outer = page(
+        "<iframe src=//b.test/1 width=300 height=100></iframe>\
+         <iframe src=//b.test/alone width=300 height=100></iframe>\
+         <button onclick=\"document.querySelector('iframe').remove()\">x</button>",
+    );
+    let back = page("<a href='' onclick='history.back(); return false'>go back</a>");
+    let (addr, log) = serve(&[
+        ("a.test/", "", &outer),
+        ("a.test/before", "", "<p>before"),
+        ("b.test/1", "", &link("/2")),
+        ("b.test/2", "", &link("/3")),
+        ("b.test/3", "", &back),
+        (
+            "b.test/alone",
+            "",
+            "<script>setTimeout(() => location = '/alone2', 20)</script>",
+        ),
+        ("b.test/alone2", "", "<p>as if nothing was"),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/before");
+    let go = |r: &mut Reader, what: AppRequest| {
+        r.shell.apply(what);
+        r.settle();
+    };
+    go(&mut r, AppRequest::Navigate("http://a.test/".into()));
+    let first = |r: &Reader| {
+        let all = r.framed();
+        let of = |s: &str| all.iter().any(|p| p.contains(s));
+        ["/2</title", "/3</title", "go back"].map(of)
+    };
+    assert_eq!(
+        (first(&r), r.shell.history_len()),
+        ([true, false, false], 2)
+    );
+    r.click(10, 10);
+    assert_eq!(
+        (first(&r), r.shell.history_len()),
+        ([false, true, false], 3)
+    );
+    r.click(10, 10);
+    assert_eq!(
+        (first(&r), r.shell.history_len()),
+        ([false, false, true], 4)
+    );
+    assert_eq!(r.address(), "http://a.test/");
+    // By the window, and by the page in the frame.
+    go(&mut r, AppRequest::Back);
+    go(&mut r, AppRequest::Back);
+    assert_eq!(first(&r), [true, false, false]);
+    go(&mut r, AppRequest::Forward);
+    go(&mut r, AppRequest::Forward);
+    assert_eq!(first(&r), [false, false, true]);
+    r.click(10, 10);
+    assert_eq!(first(&r), [false, true, false]);
+    // One step further is another page, and what was in the frame is there afterwards.
+    go(&mut r, AppRequest::Back);
+    go(&mut r, AppRequest::Back);
+    assert_eq!(r.address(), "http://a.test/before");
+    go(&mut r, AppRequest::Forward);
+    assert_eq!(
+        (r.address().as_str(), first(&r)),
+        ("http://a.test/", [true, false, false])
+    );
+    assert_eq!(
+        log.lock()
+            .unwrap()
+            .iter()
+            .filter(|l| *l == "a.test/")
+            .count(),
+        1
+    );
+    // A frame that is gone leaves no places behind.
+    r.click(10, 10);
+    r.click(10, 210);
+    assert_eq!((first(&r), r.shell.history_len()), ([false; 3], 2));
+    go(&mut r, AppRequest::Back);
+    assert_eq!(r.address(), "http://a.test/before");
+}
+
+/// The find bar goes through the page and what is in its frames, and what is around a frame
+/// scrolls to what is found in it.
+#[test]
+fn the_find_bar_looks_in_frames_too() {
+    use px_ui::input::AppRequest;
+    let inner = page(
+        "<p>none</p><div style='height:2000px'></div>\
+         <p style='background:#0f0'>one key</p><p>two key</p>\
+         <iframe src=//c.test/ height=100></iframe>",
+    );
+    let (addr, _) = serve(&[
+        (
+            "a.test/",
+            "",
+            &page(
+                "<p>a key<p>and a key<div style='height:3000px'></div>\
+                 <iframe src=//b.test/ width=300 height=400></iframe>\
+                 <div style='height:3000px'></div>",
+            ),
+        ),
+        ("b.test/", "", &inner),
+        (
+            "c.test/",
+            "",
+            &page("<p style='background:red'>a last KEY, and a lock"),
+        ),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    let found = |r: &Reader| {
+        let c = r.shell.finding().unwrap().count().unwrap();
+        (c.at, c.of)
+    };
+    let ask = |r: &mut Reader, what: AppRequest| {
+        r.shell.apply(what);
+        r.settle();
+    };
+    let on = AppRequest::FindStep { back: false };
+    let back = AppRequest::FindStep { back: true };
+    let sees = |r: &mut Reader, what: [u8; 3]| (0..500).any(|y| r.colour(250, y) == what);
+    ask(&mut r, AppRequest::Find("key".into()));
+    assert_eq!((found(&r), r.shell.scroll()), ((1, 5), 0));
+    ask(&mut r, on.clone());
+    assert_eq!((found(&r), r.shell.scroll()), ((2, 5), 0));
+    // Into the frame, which is far down, and what is found is far down in it.
+    ask(&mut r, on.clone());
+    assert_eq!(found(&r), (3, 5));
+    assert!((2600..3400).contains(&r.shell.scroll()));
+    assert!(sees(&mut r, LIME));
+    ask(&mut r, on.clone());
+    assert_eq!(found(&r), (4, 5));
+    // And in the one that is in it.
+    ask(&mut r, on.clone());
+    assert_eq!(found(&r), (5, 5));
+    assert!(sees(&mut r, RED));
+    // Round the end and back.
+    ask(&mut r, on.clone());
+    assert_eq!((found(&r), r.shell.scroll()), ((1, 5), 0));
+    ask(&mut r, back.clone());
+    assert_eq!(found(&r), (5, 5));
+    ask(&mut r, back.clone());
+    assert_eq!(found(&r), (4, 5));
+    // Typed on, it stays in the page where it is, and goes to another if there is none.
+    ask(&mut r, AppRequest::Find("two key".into()));
+    assert_eq!(found(&r), (1, 1));
+    ask(&mut r, AppRequest::Find("lock".into()));
+    assert_eq!(found(&r), (1, 1));
+    ask(&mut r, on);
+    assert_eq!(found(&r), (1, 1));
+    ask(&mut r, AppRequest::Find("nowhere".into()));
+    assert_eq!(found(&r), (0, 0));
+    ask(&mut r, AppRequest::FindClosed);
+    assert!(r.shell.finding().is_none());
+
+    // A page does not move what is around it unless the reader looks for something in it.
+    r.shell.set_scroll(0);
+    let inner = r.shell.framed_pages()[0];
+    r.pages.pretend(px_ipc::page::FromPage::Shows {
+        page: inner,
+        top: 200,
+        high: 20,
+    });
+    r.settle();
+    assert_eq!(r.shell.scroll(), 0);
 }
 
 #[test]

@@ -10,6 +10,7 @@ use px_ipc::page::{LockThere, LockWish, ShortText, ToPage};
 
 use super::Shell;
 use super::pages::DocId;
+use super::shared::Sites;
 
 /// How many a page waits for or has at once. No page of ours asks for more.
 const MOST: usize = 1000;
@@ -21,7 +22,7 @@ const MOST_TOLD: usize = 200;
 type Place = (String, String);
 
 /// Who is told of which that they have it, or have it not.
-type Told = Vec<(DocId, u32, bool)>;
+pub(super) type Told = Vec<(DocId, u32, bool)>;
 
 struct Claim {
     doc: DocId,
@@ -111,7 +112,7 @@ impl Locks {
     }
 
     /// A page is gone, and all that it had and waited for.
-    fn gone(&mut self, doc: DocId) -> Told {
+    pub(super) fn gone(&mut self, doc: DocId) -> Told {
         let mut told = Told::new();
         self.places.retain(|_, all| {
             let own = all.iter().filter(|c| c.doc == doc);
@@ -147,10 +148,10 @@ impl Locks {
 }
 
 impl Shell {
-    fn tell_locked(&mut self, told: Told) {
+    fn tell_locked(&mut self, sites: &Sites, told: Told) {
         for (doc, number, got) in told {
             let page = doc.page();
-            self.pages.tell(ToPage::Locked { page, number, got });
+            self.tell_page(sites, doc, ToPage::Locked { page, number, got });
         }
     }
 
@@ -172,37 +173,47 @@ impl Shell {
             shared,
             held: false,
         };
-        let told = match self.lock_place(doc) {
-            Some(at) => self.locks.ask(at, claim, wish),
-            // A page of no site shares nothing.
-            None => vec![(doc, number, false)],
-        };
-        self.tell_locked(told);
+        let at = self.lock_place(doc);
+        self.with_sites(|s, sites| {
+            let told = match at {
+                Some(at) => sites.locks.ask(at, claim, wish),
+                // A page of no site shares nothing.
+                None => vec![(doc, number, false)],
+            };
+            s.tell_locked(sites, told);
+        });
     }
 
     pub(super) fn unlock(&mut self, doc: DocId, number: u32) {
         if let Some(at) = self.lock_place(doc) {
-            let told = self.locks.end(&at, doc, number);
-            self.tell_locked(told);
+            self.with_sites(|s, sites| {
+                let told = sites.locks.end(&at, doc, number);
+                s.tell_locked(sites, told);
+            });
         }
     }
 
     pub(super) fn tell_of_locks(&mut self, doc: DocId) {
         let at = self.lock_place(doc);
-        let all = at.map(|at| self.locks.there(&at)).unwrap_or_default();
+        let there = |sites: &Sites| Some(sites.locks.there(at.as_ref()?));
+        let all = self.with_sites(|_, sites| there(sites)).unwrap_or_default();
         let page = doc.page();
         self.pages.tell(ToPage::Locks { page, all });
     }
 
-    pub(super) fn locks_are_gone(&mut self, doc: DocId) {
-        let told = self.locks.gone(doc);
-        self.tell_locked(told);
+    /// A page is gone, and what it had of its site's.
+    pub(super) fn is_gone_from_site(&mut self, doc: DocId) {
+        self.with_sites(|s, sites| {
+            let told = sites.gone(doc);
+            s.tell_locked(sites, told);
+        });
     }
 
     /// Whether this page or one in it has a lock or waits for one: no other page is to wait
     /// for one that is put aside.
-    pub(super) fn has_locks(&self, doc: DocId) -> bool {
-        self.tree_of(doc).into_iter().any(|d| self.locks.has(d))
+    pub(super) fn has_locks(&mut self, doc: DocId) -> bool {
+        let tree = self.tree_of(doc);
+        self.with_sites(|_, sites| tree.into_iter().any(|d| sites.locks.has(d)))
     }
 }
 

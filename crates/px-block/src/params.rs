@@ -156,7 +156,7 @@ fn hex(b: u8) -> Option<u8> {
     }
 }
 
-fn decode_name(raw: &str) -> String {
+pub(crate) fn decode_name(raw: &str) -> String {
     let b = raw.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

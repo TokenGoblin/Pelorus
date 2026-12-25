@@ -194,7 +194,7 @@ pub(crate) fn focus_tab_index(el: &El<'_>, ctx: &Ctx) -> Option<i32> {
             "input" => input_type(el) != "hidden",
             "audio" | "video" => el.has("controls"),
             "summary" => ctx.parent_is_details && ctx.first_summary == Some(el.id),
-            _ => false,
+            _ => el.node.is_frame(),
         };
     match explicit {
         Some(n) => Some(n),
@@ -284,6 +284,9 @@ pub(crate) fn implicit_role(el: &El<'_>, ctx: &Ctx) -> (Role, Cond) {
             } else {
                 plain(Role::Img)
             }
+        }
+        "object" | "embed" if matches!(el.node.embeds(), Some((px_dom::Embeds::Picture, _))) => {
+            (Role::Img, Cond::NamedElseGeneric)
         }
         "input" => plain(input_role(el)),
         "ins" => plain(Role::Insertion),

@@ -130,6 +130,11 @@ pub const BOOKMARKS: &str = "Bookmarks";
 pub const HISTORY: &str = "History";
 pub const ADD_BOOKMARK: &str = "Bookmark this page";
 pub const REMOVE_BOOKMARK: &str = "Remove bookmark";
+/// Calling one something else, and putting it in a folder (ADR 116).
+pub const CHANGE_BOOKMARK: &str = "Rename or move";
+pub const BOOKMARK_NAME: &str = "Name";
+pub const BOOKMARK_FOLDER: &str = "Folder, or empty for none";
+pub const SAVE: &str = "Save";
 /// What a server asks for by itself, before it shows anything (ADR 109).
 pub const WANTS_NAME: &str = "This site asks for a name";
 pub const WANTS_PASSWORD: &str = "This site asks for a password";
@@ -154,8 +159,8 @@ pub const UNDO_IMPORT: &str = "Take them out again";
 pub const EXPORT_BOOKMARKS: &str = "Save to a file";
 pub const PICK_BOOKMARKS: &str = "Choose a file with bookmarks";
 pub const PICK_BOOKMARKS_ABOUT: &str = "In your other browser, save (or \u{201c}export\u{201d}) \
-     the bookmarks to a file first. Only web addresses and their names are taken from it, not \
-     the folders they are in. The file itself stays as it is.";
+     the bookmarks to a file first. Only web addresses, their names and \
+     the folders they are in are taken from it. The file itself stays as it is.";
 pub const NO_BOOKMARKS_THERE: &str = "There are no files here that could have bookmarks in \
      them.";
 pub const NOT_BOOKMARKS: &str = "There are no bookmarks in that file.";
@@ -167,7 +172,7 @@ pub fn brought(new: usize, known: usize, left: usize) -> String {
     let mut out = match new {
         0 => "No new bookmarks.".to_string(),
         1 => "1 new bookmark.".to_string(),
-        n => format!("{n} new bookmarks, below the ones you had."),
+        n => format!("{n} new bookmarks."),
     };
     if known > 0 {
         out += &format!(" {known} you had already.");
@@ -182,7 +187,7 @@ pub const BOOKMARKS_KEPT: &str = "Saved in a file on this computer, which is not
      yet.";
 pub const NO_BOOKMARKS: &str = "None yet. The ones you make are saved in a file on this \
      computer, which is not encrypted yet.";
-pub const HISTORY_PASSING: &str = "Kept only until you close this window.";
+pub const HISTORY_PASSING: &str = "Kept only until you close the last window.";
 pub const HISTORY_KEPT: &str = "Kept in a file on this computer after you close the window. \
      You can turn that off in Settings.";
 pub const BOOKMARKS_PRIVATE: &str = "This window keeps nothing, so it has no bookmarks.";
@@ -191,7 +196,7 @@ pub const BOOKMARKS_ELSEWHERE: &str = "Another window is open. Bookmarks can be 
 pub const BOOKMARKS_UNREADABLE: &str = "The bookmarks could not be read. They have been left \
      as they are.";
 pub const BOOKMARKS_NOT_SAVED: &str = "The last change could not be saved, so it will be gone \
-     when you close this window.";
+     when you close the last window.";
 
 /// The settings panel. What is said about a switch names what it costs as plainly as
 /// what it gives, and does not change with how it stands (ADR 055).
@@ -224,9 +229,10 @@ pub const SAME_SEARCH_ABOUT: &str = "Words in the address bar that are not an ad
      forgets which one you picked.";
 pub const BLOCK_TRACKERS: &str = "Block trackers and ads";
 pub const BLOCK_TRACKERS_ABOUT: &str = "What a page wants from companies known for following \
-     people from site to site is not loaded, and links lose the marks that say who sent you. \
-     Now and then a page misses something it needs. The menu can then allow one site \
-     everything until you close this window.";
+     people from site to site is not loaded, links lose the marks that say who sent you, and \
+     those that go by way of a page that counts them go straight there. Now and then a page \
+     misses something it needs. The menu can then allow one site everything until you close \
+     the last window.";
 pub const LET_PROGRAMS: &str = "Let programs use this browser";
 pub const LET_PROGRAMS_ABOUT: &str = "Programs you run on this computer, such as an AI \
      assistant, can then connect and ask to use it. You are asked before one opens tabs, and \
@@ -252,6 +258,11 @@ pub const DOWNLOADS: &str = "Downloads";
 pub const NO_DOWNLOADS: &str = "Nothing saved yet";
 pub const KEEP: &str = "Keep";
 pub const DISCARD: &str = "Discard";
+/// What can be done with a file that has been saved (ADR 119).
+pub const OPEN_FILE: &str = "Open";
+pub const SHOW_IN_FOLDER: &str = "Show in folder";
+pub const FILE_GONE: &str = "It is not where it was saved any more";
+pub const NOT_OPENED: &str = "Your system could not open that";
 /// Why the reader is asked before a file is kept.
 pub const CAN_RUN: &str = "It can run programs on this computer";
 pub const COULD_BE_CHANGED: &str = "It came unprotected and could be altered";
@@ -305,6 +316,7 @@ pub fn size(bytes: u64) -> String {
 
 /// The menu about what is in a page where it is pressed.
 pub const OPEN_LINK: &str = "Open link in new tab";
+pub const OPEN_LINK_IN_WINDOW: &str = "Open link in new window";
 pub const COPY_LINK: &str = "Copy link address";
 pub const SAVE_LINK: &str = "Save link";
 pub const OPEN_PICTURE: &str = "Open picture in new tab";
@@ -323,9 +335,16 @@ pub const RELOAD: &str = "Reload";
 pub const STOP: &str = "Stop loading";
 pub const MORE: &str = "More";
 pub const NEW_TAB: &str = "New tab";
+/// The menu of a tab (ADR 120).
+pub const DUPLICATE_TAB: &str = "Duplicate";
+pub const CLOSE_OTHER_TABS: &str = "Close the other tabs";
+pub const CLOSE_TABS_AFTER: &str = "Close the tabs after it";
+pub const REOPEN_TAB: &str = "Reopen closed tab";
+/// Another window with the same bookmarks, history and sign-ins.
+pub const NEW_WINDOW: &str = "New window";
 /// Another window, which keeps nothing once it is closed, whatever is chosen in Settings.
 pub const PRIVATE_WINDOW: &str = "New private window";
-pub const NO_PRIVATE_WINDOW: &str = "Another window could not be opened";
+pub const NO_WINDOW: &str = "Another window could not be opened";
 pub const CLOSE_TAB: &str = "Close tab";
 // What is only a sign on the screen, for those who hear it.
 pub const CLOSE: &str = "Close";

@@ -230,7 +230,7 @@ impl View {
             return true;
         };
         if let Some(from) = from {
-            chosen.set(from..at);
+            chosen.set(from, at);
         } else {
             chosen.press(laid.text(), at, times, false);
         }
@@ -303,7 +303,7 @@ impl View {
             self.choose_from(host.node, e.within.start, e.within.end);
             return true;
         }
-        let Some(to) = self.moved(k, &e) else {
+        let Some(to) = self.moved(k, &e.within, (e.from, e.to)) else {
             return false;
         };
         let from = if k.mods.shift { e.from } else { to };
@@ -312,34 +312,63 @@ impl View {
         true
     }
 
-    /// Where the caret goes by a key that moves it.
-    fn moved(&mut self, k: KeyEvent, e: &Edited) -> Option<usize> {
+    /// Shift with a key that moves a caret takes the end of what is selected in the page
+    /// along, from where the reader last pressed. Returns whether this was one.
+    pub(crate) fn extend_by_key(&mut self, k: KeyEvent) -> bool {
+        // With Alt or the Windows key it is something else, but on a Mac they are the way.
+        let other = self.primary == PrimaryModifier::Ctrl && (k.mods.alt || k.mods.meta);
+        if !k.mods.shift || other || !self.selection.is_begun() {
+            return false;
+        }
+        self.ensure_layout();
+        let Some(laid) = &self.live.laid else {
+            return false;
+        };
+        let text = laid.text();
+        let ends = self.selection.ends(text);
+        let Some(to) = self.moved(k, &(0..text.text().len()), ends) else {
+            return false;
+        };
+        self.selection.set(ends.0, to);
+        self.live.dirty = true;
+        self.scroll_with(|laid, at, view| laid.reveal_caret(to, at, view));
+        true
+    }
+
+    /// Where the caret goes by a key that moves it, in a part of the page's text of which
+    /// this is selected.
+    fn moved(
+        &mut self,
+        k: KeyEvent,
+        within: &Range<usize>,
+        (from, now): (usize, usize),
+    ) -> Option<usize> {
         let words = if self.primary == PrimaryModifier::Ctrl {
             k.mods.ctrl
         } else {
             k.mods.alt
         };
         let goal = self.caret.goal.take();
-        let (first, last) = (e.from.min(e.to), e.from.max(e.to));
+        let (first, last) = (from.min(now), from.max(now));
         // Without Shift a selection ends at the side that it is left by.
         let whole = first != last && !k.mods.shift;
         let text = self.live.laid.as_ref()?.text();
-        let line = |by: i32| line_beside(text.pieces(), &e.within, e.to, by, goal);
+        let line = |by: i32| line_beside(text.pieces(), within, now, by, goal);
         let page = self.view().1 * 9 / 10;
         let (to, goal) = match k.key {
             Key::Left if whole && !words => (first, None),
             Key::Right if whole && !words => (last, None),
-            Key::Left => (beyond(text, &e.within, e.to, true, words)?, None),
-            Key::Right => (beyond(text, &e.within, e.to, false, words)?, None),
+            Key::Left => (beyond(text, within, now, true, words)?, None),
+            Key::Right => (beyond(text, within, now, false, words)?, None),
             Key::Up => line(-1)?,
             Key::Down => line(1)?,
             Key::PageUp => line(-page)?,
             Key::PageDown => line(page)?,
-            Key::Home if words => (e.within.start, None),
-            Key::End if words => (e.within.end, None),
+            Key::Home if words => (within.start, None),
+            Key::End if words => (within.end, None),
             Key::Home | Key::End => {
                 let start = k.key == Key::Home;
-                (end_of_line(text, &e.within, e.to, start)?, None)
+                (end_of_line(text, within, now, start)?, None)
             }
             _ => return None,
         };

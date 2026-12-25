@@ -19,7 +19,7 @@ pub(crate) struct El<'a> {
     pub local: &'a str,
     html: bool,
     mathml: bool,
-    node: &'a px_dom::Node,
+    pub node: &'a px_dom::Node,
 }
 
 impl<'a> El<'a> {

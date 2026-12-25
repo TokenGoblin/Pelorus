@@ -279,14 +279,14 @@ impl Net {
         profile.set_keep_tabs(on).map_err(|e| not_set(&e))
     }
 
-    /// The tabs of the last time.
-    pub(crate) fn tabs(&self) -> Tabs {
+    /// The tabs of the last time, by window.
+    pub(crate) fn tabs(&self) -> Vec<Tabs> {
         let profile = self.profile().as_ref();
         profile.map(|p| p.tabs()).unwrap_or_default()
     }
 
     /// Keep them, if any are to be. A full disk keeps what it had.
-    pub(crate) fn save_tabs(&self, all: &Tabs) {
+    pub(crate) fn save_tabs(&self, all: &[Tabs]) {
         if let Ok(p) = self.profile() {
             let _ = p.save_tabs(all);
         }
@@ -474,6 +474,12 @@ impl Net {
             return Step::Nothing;
         }
         let Some(shown) = shown_as(doc.content_type.as_deref()) else {
+            if ask.frame.is_some() {
+                let kind = doc.content_type.as_deref();
+                let name = file_name(&Disposition::default(), &doc.url, kind);
+                let page = px_pages::file_in_frame(&name, &doc.url);
+                return Step::Page(Box::new(Arrived::failed(&page)));
+            }
             let other = doc.content_type.unwrap_or_default();
             return Step::Page(Box::new(failed(
                 &doc.url,

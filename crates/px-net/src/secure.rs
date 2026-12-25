@@ -1124,17 +1124,27 @@ impl<'a> SecureFetcher<'a> {
     }
 
     /// Where a navigation goes, without what was put in the address to follow the reader
-    /// from one site to the next. Within a site its links are its own affair, and so is
-    /// everything that a form sends.
+    /// from one site to the next, and past an address that only counts who goes there (ADR
+    /// 117). Within a site its links are its own affair, and so is everything that a form
+    /// sends.
     fn unmarked(
         &self,
         ctx: &FetchContext,
         method: &str,
         from: Option<&WOrigin>,
-        url: WUrl,
+        mut url: WUrl,
     ) -> WUrl {
         if ctx.destination != Destination::Navigation || ctx.form || method != "GET" {
             return url;
+        }
+        // Those that count are often of the site that the link is on.
+        let lets = |of: &WOrigin| self.rules(of).is_none() && of.host().is_some();
+        let to = WOrigin::from_url(&url);
+        if !from.is_some_and(lets)
+            && let Some(rules) = self.rules(&to)
+            && let Some(beyond) = rules.beyond(&url)
+        {
+            url = beyond;
         }
         let to = WOrigin::from_url(&url);
         if from.is_some_and(|f| wsorigin::schemelessly_same_site(f, &to, self.psl)) {

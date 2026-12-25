@@ -21,6 +21,7 @@ use px_ui::input::{
 };
 use px_ui::platform::{PlatformError, PlatformWindow};
 use px_ui::saying::Wanted;
+use px_ui::shortcuts::TabAct;
 use px_ui::theme::Theme;
 
 struct Mock;
@@ -2912,9 +2913,21 @@ fn the_reader_is_asked_before_they_leave_what_they_wrote() {
     w.turn(AppRequest::Reload);
     assert_eq!((asks(&w), w.title()), (None, "form".into()));
 
-    // The older way, in a tab behind, when the window closes.
+    // One that minds is not closed with the others.
     w.go("/old");
     w.write("a");
+    for _ in 0..2 {
+        w.turn(AppRequest::NewTab);
+    }
+    let last = w.s.tab_ids()[2];
+    let act = TabAct::CloseOthers;
+    w.turn(AppRequest::Tab { tab: last, act });
+    assert_eq!((w.s.tab_ids().len(), w.title()), (2, "old".into()));
+    answer(&mut w, false);
+    w.turn(AppRequest::CloseTab(last));
+    assert_eq!((w.s.tab_ids().len(), w.title()), (1, "old".into()));
+
+    // The older way, in a tab behind, when the window closes.
     w.turn(AppRequest::NewTab);
     assert!(!w.s.closing(&mut Mock));
     w.settle();

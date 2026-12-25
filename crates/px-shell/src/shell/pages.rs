@@ -28,6 +28,7 @@ use super::doors::Door;
 use super::frames::{Nest, Next, Piece, put_rows};
 use super::keeping::Keeper;
 use super::saying::{Sayings, Waiting};
+use super::shared::{Link, What};
 use super::{Goal, KEPT, KEPT_IN_ALL, Shell, Trip};
 use crate::arrive::{Arrived, beside};
 use crate::loads::Step;
@@ -59,6 +60,17 @@ pub(super) enum Errand {
     Takes(bool),
 }
 
+/// Where a link goes that is not to take the place of its page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Side {
+    /// In a tab behind this one.
+    Behind,
+    /// In a tab that comes to the front.
+    Front,
+    /// In a window of its own.
+    Window,
+}
+
 /// What the reader's last act in a page lets that page ask for, once.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Grants {
@@ -74,8 +86,8 @@ pub(super) struct Grants {
     pub save: bool,
     /// Have itself put on paper, which is a file as well.
     pub print: bool,
-    /// What it follows goes in a tab of its own, and whether that comes to the front.
-    pub beside: Option<bool>,
+    /// What it follows does not go in its own tab, but here.
+    pub beside: Option<Side>,
     /// Have a menu at this point of the window.
     pub menu: Option<Point>,
 }
@@ -155,7 +167,7 @@ pub(super) struct Doc {
     /// The file it is.
     file: Option<PathBuf>,
     /// It is one of ours.
-    own: bool,
+    pub(super) own: bool,
     /// It can be put aside and shown again as it is: all of it is here, and its site did
     /// not ask for it to be forgotten.
     keeps: bool,
@@ -306,7 +318,7 @@ impl Shell {
                 self.loads.end(load);
             }
             self.drop_frames(d.frames);
-            self.locks_are_gone(doc);
+            self.is_gone_from_site(doc);
             self.opener_is_gone(doc);
         }
         self.held.take_if(|d| *d == doc);
@@ -525,7 +537,7 @@ impl Shell {
             && let Location::Web(url) = &e.at.loc
             && !t.apart
         {
-            self.library.visit(&self.net, url, &d.title);
+            self.shared.library().visit(&self.net, url, &d.title);
         }
         self.swap_doc(tab, doc);
     }
@@ -612,7 +624,7 @@ impl Shell {
             self.loads.end(load);
         }
         self.drop_frames(d.frames);
-        self.locks_are_gone(doc);
+        self.is_gone_from_site(doc);
         if let Some((page, frame)) = d.inside {
             self.lost_in(page, frame, doc, d.own);
             return;
@@ -775,6 +787,7 @@ impl Shell {
                 d.selected = (any, text.map(|t| t.into_string()));
             }
             FromPage::Found { found, .. } => self.has_found(id, found),
+            FromPage::Shows { top, high, .. } => self.shows(id, (top, high)),
             FromPage::Copy { text, .. } => {
                 if std::mem::take(&mut d.grants.copy) {
                     self.errands.push(Errand::Copy(text.into_string()));
@@ -991,7 +1004,7 @@ impl Shell {
         into: Whom,
         href: &str,
         save: Option<ShortText>,
-        (beside, refers): (Option<bool>, Option<ReferrerPolicy>),
+        (beside, refers): (Option<Side>, Option<ReferrerPolicy>),
     ) {
         if let Some(at) = self.pressed_target(page, href) {
             if self.docs.get(&page).is_some_and(|d| d.own)
@@ -999,6 +1012,11 @@ impl Shell {
                 && let Some(who) = crate::search::asked_by(url)
             {
                 self.net.picked_search(who);
+            }
+            if save.is_none() && beside == Some(Side::Window) && self.may_open_window(page) {
+                let from = self.docs.get(&page).and_then(|d| d.from.clone());
+                self.open_window(What::Link(Box::new(Link { at, from, refers })));
+                return self.point(Cursor::Default);
             }
             // For saving no other window is needed.
             let into = match (&save, beside) {
@@ -1008,11 +1026,19 @@ impl Shell {
             };
             let trip = Trip {
                 save: save.map(ShortText::into_string),
-                behind: beside == Some(false),
+                behind: matches!(beside, Some(Side::Behind | Side::Window)),
                 refers,
                 ..Trip::from_page(at, page)
             };
-            self.send(into, trip);
+            let d = self.docs.get(&page);
+            if trip.save.is_some() && d.is_some_and(|d| d.inside.is_some()) {
+                // What is in a frame stays there, and the file is for the reader.
+                if d.is_some_and(|d| d.from.as_ref().is_none_or(|f| f.may_save())) {
+                    self.leave(self.root_of(page), trip);
+                }
+            } else {
+                self.send(into, trip);
+            }
             self.point(Cursor::Default);
         }
     }

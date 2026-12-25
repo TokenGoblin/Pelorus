@@ -22,6 +22,10 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   once. A new act of a page's needs one too.
 - `Shell::turn` tells the pages what is new and hears what they say. `Shell::frame` waits
   for a page only as long as `set_patience` says, and draws what there is.
+- A browser has several windows, each a `Shell` on a thread of its own (ADR 121). What there is
+  once is in `shell::shared::Shared`. What sites keep is changed in `with_sites` alone, and a
+  page that may be in another window is told by `tell_page`. Numbers of tabs and pages are never
+  used twice in the browser.
 - What servers write is read by `reader::Reader`, in a process without a network. Only
   `main.rs` says so (`Net::over`): `Net::default()` reads in this process and is for tests.
 - A page in a frame (`shell::frames`, ADR 065) is a `Doc` like any other with `inside` set,
@@ -36,7 +40,7 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   so. A page names what it needs and `Net::serve` fetches it as what it is (a stylesheet,
   a picture, a font) or says no; the page's policy is applied here, from the headers, and
   the page process is not asked. Open connections
-  live in `px_net::browse::WebSession` until the window closes. Cookies die with it too,
+  live in `px_net::browse::WebSession` until the last window closes. Cookies die with it too,
   unless the reader has turned on "Remember sites after closing" (ADR 054): `Net` opens
   the user's profile (`px_store::profile`) on the first web load or look at the settings,
   and with the switch off nothing is written, not even a directory. No profile to open,

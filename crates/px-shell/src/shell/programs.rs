@@ -12,6 +12,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use px_broker::grants::{Grants, Place, Right, Word};
@@ -220,7 +221,8 @@ impl Shell {
     }
 
     fn open_door(&mut self) -> Result<(), &'static str> {
-        if self.programs.running.is_some() {
+        // In one window at a time.
+        if self.shared.door.load(Ordering::Relaxed) {
             return Ok(());
         }
         let at = program().ok_or(px_brand::ui::PROGRAMS_FAILED)?;
@@ -231,6 +233,7 @@ impl Shell {
 
     /// Let those connect that `door` speaks with.
     pub fn let_programs_over(&mut self, door: Box<dyn Door>) {
+        self.shared.door.store(true, Ordering::Relaxed);
         self.programs.running = Some(Running {
             door,
             grants: Grants::default(),
@@ -241,9 +244,16 @@ impl Shell {
         self.tell_programs();
     }
 
+    /// Whether programs connect to this window.
+    pub(super) fn has_door(&self) -> bool {
+        self.programs.running.is_some()
+    }
+
     /// Nobody is connected any more, and nobody can.
     pub(super) fn close_door(&mut self) {
-        self.programs.running = None;
+        if self.programs.running.take().is_some() {
+            self.shared.door.store(false, Ordering::Relaxed);
+        }
         self.programs.used.clear();
         for t in &mut self.tabs {
             t.owner = None;
@@ -264,12 +274,13 @@ impl Shell {
 
     /// The switch for it.
     pub(super) fn programs_row(&self, row: SettingRow) -> SettingRow {
-        let copy = self.programs.running.as_ref().and_then(|_| {
+        let there = self.shared.door.load(Ordering::Relaxed);
+        let copy = there.then_some(()).and_then(|()| {
             let at = connector()?;
             let words = px_brand::ui::COPY_CONNECTOR.to_string();
             Some((words, at.to_string_lossy().into_owned()))
         });
-        let failed = row.on && self.programs.running.is_none();
+        let failed = row.on && !there;
         let why = failed.then(|| px_brand::ui::PROGRAMS_FAILED.to_string());
         SettingRow {
             copy,

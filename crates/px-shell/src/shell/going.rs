@@ -102,8 +102,10 @@ impl Shell {
     /// the web, where its scripts can't go by themselves: they could carry off what is in it.
     pub(super) fn pressed_target(&mut self, page: DocId, href: &str) -> Option<Target> {
         self.link_target(page, href).or_else(|| {
-            let from = self.place_of(page)?.loc;
-            matches!(from, Location::File(_)).then_some(())?;
+            // Something that is said in a frame in place of a page is nowhere.
+            let ours = self.docs.get(&page).is_some_and(|d| d.own);
+            let from = self.place_of(page).map(|at| at.loc);
+            (ours || matches!(from, Some(Location::File(_)))).then_some(())?;
             px_net::browse::resolve(href.trim(), href).map(|u| Target::web(&u))
         })
     }
@@ -292,11 +294,18 @@ impl Shell {
         if by == 0 {
             return self.reload(page);
         }
-        let Some(tab) = self.may_go(page) else { return };
-        self.commit(page);
+        let top = self.root_of(page);
+        let Some(tab) = self.may_go(top) else { return };
+        self.commit(top);
+        self.settle(tab);
         let Some(t) = self.tabs.get(tab) else { return };
         let to = i64::try_from(t.pos).unwrap_or(0) + i64::from(by);
-        if let Some(to) = usize::try_from(to).ok().filter(|to| *to < t.history.len()) {
+        // One in a frame goes where the frames were, and does not take away the page.
+        let may = |to: &usize| {
+            let e = t.history.get(*to);
+            e.is_some_and(|e| top == page || e.doc == top)
+        };
+        if let Some(to) = usize::try_from(to).ok().filter(may) {
             self.show(tab, to);
             self.goes_alone(tab);
             self.sync();
@@ -338,7 +347,10 @@ impl Shell {
         };
         if let Some(d) = self.docs.get_mut(&page).filter(|d| d.inside.is_some()) {
             // One that is written in another stays without an address.
-            d.at = d.at.take().map(|_| at);
+            d.at = d.at.take().map(|_| at.clone());
+            if let Some(nest) = d.inside {
+                self.stays_at(nest, &at);
+            }
             return;
         }
         let Some(tab) = self.tab_of(page) else { return };
@@ -368,6 +380,7 @@ impl Shell {
                 seen: true,
                 mark: Some(mark),
                 passed: false,
+                frames: here.frames.clone(),
             };
             t.put(entry, false);
             let visited = match (self.place_of(page), self.docs.get(&page)) {
@@ -375,7 +388,7 @@ impl Shell {
                 _ => None,
             };
             if let Some((Location::Web(url), title)) = visited {
-                self.library.visit(&self.net, &url, &title);
+                self.shared.library().visit(&self.net, &url, &title);
             }
         }
         self.sync();

@@ -1,6 +1,6 @@
 //! The databases that the scripts of sites keep (`indexedDB`, ADR 084).
 //!
-//! They are here for as long as the window is open and are written nowhere, each by the page
+//! They are here for as long as a window is open and are written nowhere, each by the page
 //! at the top and the origin, as the rest of what sites keep is ([`super::keeping`]). A page
 //! that opens one gets all of it and works with that. What it does to it comes here, is done
 //! here too, and is told to every other page that has it, so all of them have the same.
@@ -12,6 +12,7 @@ use px_websec::shelf::{self, Base, MAX_BASES, Step};
 
 use super::Shell;
 use super::pages::DocId;
+use super::shared::Sites;
 
 /// The most that all sites together keep in them, and one of them.
 const MOST: usize = 128 << 20;
@@ -49,12 +50,12 @@ impl Shelves {
         all.map(|c| c.base.bytes()).sum()
     }
 
-    /// What nobody has and holds nothing need not be here. `is_open` says which pages are
-    /// still there.
-    fn tidy(&mut self, is_open: impl Fn(DocId) -> bool) {
+    /// A page is not there any more. What nobody has and holds nothing need not be here
+    /// then.
+    pub(super) fn gone(&mut self, page: DocId) {
         for bases in self.all.values_mut() {
             for case in bases.values_mut() {
-                case.pages.retain(|d| is_open(*d));
+                case.pages.remove(&page);
             }
             bases.retain(|_, c| !c.base.is_none() || !c.pages.is_empty());
         }
@@ -130,18 +131,25 @@ impl Shell {
         self.docs.get(&doc)?.keeper.as_ref().map(|k| k.place())
     }
 
-    fn tell_of(&mut self, doc: DocId, name: &ShortText, why: Shelved, steps: Vec<Vec<u8>>) {
+    fn tell_of(
+        &mut self,
+        sites: &Sites,
+        doc: DocId,
+        (name, why): (&ShortText, Shelved),
+        steps: Vec<Vec<u8>>,
+    ) {
         let mut left = steps.len();
         for steps in steps {
             left -= 1;
             let Ok(steps) = Raw::new(steps) else { continue };
-            self.pages.tell(ToPage::Shelf {
+            let word = ToPage::Shelf {
                 page: doc.page(),
                 name: name.clone(),
                 why,
                 steps,
                 last: left == 0,
-            });
+            };
+            self.tell_page(sites, doc, word);
         }
     }
 
@@ -150,12 +158,12 @@ impl Shell {
         let Some(place) = self.shelves_of(doc) else {
             return;
         };
-        let docs = &self.docs;
-        self.shelves.tidy(|d| docs.contains_key(&d));
-        let all = self.shelves.open(&place, name.as_str(), doc);
-        // With too many it finds nothing in it, and what it does is not kept.
-        let all = all.unwrap_or_else(|| shelf::in_pieces(Base::default().steps(), PIECE));
-        self.tell_of(doc, &name, Shelved::Whole, all);
+        self.with_sites(|s, sites| {
+            let all = sites.shelves.open(&place, name.as_str(), doc);
+            // With too many it finds nothing in it, and what it does is not kept.
+            let all = all.unwrap_or_else(|| shelf::in_pieces(Base::default().steps(), PIECE));
+            s.tell_of(sites, doc, (&name, Shelved::Whole), all);
+        });
     }
 
     /// A script of a page did this to one.
@@ -169,42 +177,45 @@ impl Shell {
         let Some(place) = self.shelves_of(doc) else {
             return;
         };
-        let docs = &self.docs;
-        self.shelves.tidy(|d| docs.contains_key(&d));
         // What is no list of steps does nothing.
         let list = shelf::from_bytes(steps.as_slice()).unwrap_or_default();
-        let told = self.shelves.apply(&place, name.as_str(), doc, list);
-        if last {
-            self.tell_of(doc, &name, Shelved::Yours, vec![Vec::new()]);
-        }
-        if let Some(others) = told {
-            for other in others {
-                self.pages.tell(ToPage::Shelf {
-                    page: other.page(),
-                    name: name.clone(),
-                    why: Shelved::Others,
-                    steps: steps.clone(),
-                    last: true,
-                });
+        self.with_sites(|s, sites| {
+            let told = sites.shelves.apply(&place, name.as_str(), doc, list);
+            if last {
+                s.tell_of(sites, doc, (&name, Shelved::Yours), vec![Vec::new()]);
             }
-            return;
-        }
-        // There is no room for it: everyone has it no more.
-        let gone = self.shelves.remove(&place, name.as_str());
-        let mut pages = gone.map(|c| c.pages).unwrap_or_default();
-        pages.insert(doc);
-        for page in pages {
-            let steps = shelf::in_pieces([Step::Gone], PIECE);
-            self.tell_of(page, &name, Shelved::Others, steps);
-        }
+            if let Some(others) = told {
+                for other in others {
+                    let word = ToPage::Shelf {
+                        page: other.page(),
+                        name: name.clone(),
+                        why: Shelved::Others,
+                        steps: steps.clone(),
+                        last: true,
+                    };
+                    s.tell_page(sites, other, word);
+                }
+                return;
+            }
+            // There is no room for it: everyone has it no more.
+            let gone = sites.shelves.remove(&place, name.as_str());
+            let mut pages = gone.map(|c| c.pages).unwrap_or_default();
+            pages.insert(doc);
+            for page in pages {
+                let steps = shelf::in_pieces([Step::Gone], PIECE);
+                s.tell_of(sites, page, (&name, Shelved::Others), steps);
+            }
+        });
     }
 
     /// How many databases there are.
     #[cfg(feature = "testing")]
     #[must_use]
-    pub fn shelves(&self) -> usize {
-        let all = self.shelves.all.values().flat_map(HashMap::values);
-        all.filter(|c| !c.base.is_none()).count()
+    pub fn shelves(&mut self) -> usize {
+        self.with_sites(|_, sites| {
+            let all = sites.shelves.all.values().flat_map(HashMap::values);
+            all.filter(|c| !c.base.is_none()).count()
+        })
     }
 }
 
@@ -239,7 +250,9 @@ mod tests {
             let page = DocId(n as u64 + 1);
             assert!(fill(&mut s, &place(n), "a", page, 20), "{n}");
             // The first stays open.
-            s.tidy(|d| d == DocId(1) || d == page);
+            if page != DocId(1) {
+                s.gone(page);
+            }
         }
         let has = |n: usize| s.all.get(&place(n)).is_some_and(|b| b.contains_key("a"));
         assert!(has(0) && has(8) && has(7));
@@ -256,7 +269,7 @@ mod tests {
         }
         assert!(!fill(&mut s, &here, "d", page, 20), "all are open");
         s.remove(&here, "d");
-        s.tidy(|_| false);
+        s.gone(page);
         assert!(fill(&mut s, &here, "e", page, 20));
         assert!(!s.all[&here].contains_key("a"), "it was used least lately");
         assert!(s.all[&here].contains_key("c"));
@@ -272,7 +285,7 @@ mod tests {
         assert!(s.open(&here, "more", page).is_none());
         assert!(s.apply(&here, "more", page, put(1, 1)).is_none());
         assert!(s.open(&place(2), "more", page).is_some());
-        s.tidy(|_| false);
+        s.gone(page);
         assert!(s.open(&here, "more", page).is_some());
         assert!(!s.all[&here].contains_key("0"));
     }
@@ -291,7 +304,8 @@ mod tests {
         s.open(&here, "a", DocId(2));
         let others = s.apply(&here, "a", DocId(2), vec![Step::Gone]);
         assert_eq!(others, Some(vec![DocId(1)]));
-        s.tidy(|_| false);
+        s.gone(DocId(1));
+        s.gone(DocId(2));
         assert!(s.all.is_empty());
     }
 }

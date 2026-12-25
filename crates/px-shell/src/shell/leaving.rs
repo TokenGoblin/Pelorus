@@ -49,7 +49,7 @@ impl Shell {
         let Some(t) = self.tabs.get(tab) else {
             return Some(how);
         };
-        let (id, top) = (t.id, t.doc);
+        let id = t.id;
         if let Some(l) = self.leaving.as_ref().filter(|l| l.tab == id) {
             if l.question.is_some_and(|(_, s)| s.elapsed() < SETTLE) {
                 return None;
@@ -58,10 +58,7 @@ impl Shell {
             self.leaving = None;
             return Some(how);
         }
-        let alone = t.apart || self.programs.is_driven(id);
-        let minds = |d: &DocId| self.docs.get(d).is_some_and(|d| d.holds && d.touched);
-        let tree = top.filter(|_| !alone).map(|d| self.tree_of(d));
-        let asked: Vec<DocId> = tree.into_iter().flatten().filter(minds).collect();
+        let asked = self.who_may_mind(tab);
         if asked.is_empty() {
             return Some(how);
         }
@@ -76,6 +73,17 @@ impl Shell {
             question: None,
         });
         None
+    }
+
+    /// The pages in a tab that may have the reader asked before they go.
+    pub(super) fn who_may_mind(&self, tab: usize) -> Vec<DocId> {
+        let Some(t) = self.tabs.get(tab) else {
+            return Vec::new();
+        };
+        let alone = t.apart || self.programs.is_driven(t.id);
+        let minds = |d: &DocId| self.docs.get(d).is_some_and(|d| d.holds && d.touched);
+        let tree = t.doc.filter(|_| !alone).map(|d| self.tree_of(d));
+        tree.into_iter().flatten().filter(minds).collect()
     }
 
     /// Whether the reader is on the way out of the page of a tab, so that it is not to go

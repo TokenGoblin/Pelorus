@@ -7,6 +7,7 @@
 
 use std::ops::Range;
 
+use px_ipc::page::FindAt;
 use px_layout::fragment::FragmentId;
 use px_layout::geom::{Au, px};
 use px_layout::prose::PageText;
@@ -80,15 +81,21 @@ impl Selection {
         self.by = Some(By::Letter);
     }
 
-    /// Select this, as if letter by letter.
-    pub fn set(&mut self, range: Range<usize>) {
-        self.from = range.start..range.start;
-        self.to = range.end;
+    /// Select from one byte to another, either way, as if letter by letter.
+    pub fn set(&mut self, from: usize, to: usize) {
+        self.from = from..from;
+        self.to = to;
         self.by = Some(By::Letter);
     }
 
     pub fn clear(&mut self) {
         *self = Selection::default();
+    }
+
+    /// Whether there was a press that it can go on from.
+    #[must_use]
+    pub fn is_begun(&self) -> bool {
+        self.by.is_some()
     }
 
     /// From where to where it goes: the second is where the pointer is.
@@ -132,6 +139,8 @@ pub struct Finding {
     pub found: Vec<Range<usize>>,
     /// The one shown, an index into `found`.
     pub at: Option<usize>,
+    /// The one to show is in another page.
+    beside: bool,
     /// How long the text was that it was looked for in.
     page: Option<usize>,
 }
@@ -145,6 +154,25 @@ impl Finding {
         }
     }
 
+    /// For a page in a frame: none is shown until [`Self::go_to`].
+    #[must_use]
+    pub fn beside(what: String) -> Finding {
+        Finding {
+            beside: true,
+            ..Finding::new(what)
+        }
+    }
+
+    /// Show this one.
+    pub fn go_to(&mut self, at: FindAt) {
+        self.beside = at == FindAt::Nothing;
+        self.at = match at {
+            FindAt::Nothing => None,
+            FindAt::First => (!self.found.is_empty()).then_some(0),
+            FindAt::Last => self.found.len().checked_sub(1),
+        };
+    }
+
     /// Look in this text unless that is done. The first place at or after `from` is the
     /// one to show; past the last, the first of all. Returns whether it looked.
     pub fn look(&mut self, text: &PageText, from: usize) -> bool {
@@ -154,7 +182,7 @@ impl Finding {
         }
         self.page = page;
         self.found = text.find(&self.what, MOST);
-        self.at = if self.found.is_empty() {
+        self.at = if self.found.is_empty() || self.beside {
             None
         } else {
             let i = self.found.partition_point(|r| r.start < from);

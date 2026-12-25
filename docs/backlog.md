@@ -1543,8 +1543,6 @@ sites showed, none of it fixed here:
 - **Cookies are kept or not, all of them (ADR 054).** Off in Settings forgets everything;
   forgetting one site, or keeping only some, has no control yet. The file is not
   encrypted, which the switch says (Phase 19 has that ADR; change the words with it).
-  There is one window for each profile (ADR 110): a second one of the same would need one
-  process that owns all of them.
 - A cookie without a name (`Set-Cookie: value`) is refused, which RFC 6265bis keeps.
 - Cookies come back in the store's order, not the order they were set in, which decides
   the order of equal paths in a `Cookie` header.
@@ -1825,7 +1823,8 @@ What an address answers with is saved when the engine cannot show it or its site
   Windows' mark. `user.xdg.origin.url` holds the address, which is what the reader was
   doing and not only where the file is from, and setting any takes a system call that no
   crate allowed to touch files may make. A new file is not executable. Needs a decision.
-- A file cannot be opened, or its folder shown, from the panel: that starts a program.
+- On Linux the folder of a saved file is shown without the file being marked in it (ADR 119):
+  that is asked for over the bus of the desktop (`org.freedesktop.FileManager1`).
 - The list is of this window and is forgotten with it. One that is cut off cannot be
   taken up again (`Range`). Closing the window gives up on what is still arriving, without
   asking.
@@ -1841,8 +1840,8 @@ What an address answers with is saved when the engine cannot show it or its site
 Two lists and one panel (`px_store::places`, `px_shell::places`, `px_ui::places`; Ctrl+D,
 Ctrl+Shift+O, Ctrl+H; ADR 056). Not done:
 
-- Bookmarks have no folders, no order but the newest first, and cannot be renamed. Those
-  from another browser come without the folders that they were in (ADR 106).
+- Bookmarks have no order of the reader's own within a folder, and a folder cannot be renamed
+  at once (ADR 116).
 - The panel cannot be searched; typing in the address bar does that.
 - History goes by hours ago and not by the days of a calendar (ADR 107).
 - The two files are not encrypted, like the cookie store (see ADR 054). The words in the
@@ -1892,16 +1891,19 @@ that sites miss most first:
   script run, or that is a picture or plain text, cannot be looked into. An element that another page's scripts still hold when its own
   page is gone answers with a `TypeError`.
 - A `MessagePort` cannot be sent to a page in another process.
-- Going back does not go back in a frame, and `history.back()` there does nothing.
-- A file saved from a link in a frame is not saved. It could be when the reader pressed it.
-- The find bar looks in the page at the top only.
+- Going back goes back in a frame, but not to what was written in the page (`srcdoc`), to
+  the answer to a form, nor to another part of the same page there (ADR 118). `history.length`
+  does not count any of it, and a page that loads again has its frames as at first.
+- A link in a frame that turns out to lead to a file has a note in the frame with another link
+  that saves it, where other browsers save it at once.
 - Round corners of a frame, or around it, do not cut off what is in it.
 - `transform` and filters of a frame's own do not reach what is in it.
 - The edges between the frames of a `frameset` cannot be dragged, and a `frame` is an
   `HTMLIFrameElement` to scripts. `window.open` with the name of a frame beside the page opens
   a tab.
-- `<object>` and `<embed>` have no page in them, and `srcdoc` and frames do
-  nothing in a page that is a file. `data:` and `javascript:` addresses leave a frame empty.
+- What is in an `<object>` or an `<embed>` goes by its `type` and the end of its address, and
+  scripts cannot reach it (`contentDocument`). `srcdoc` and frames do nothing in a page that is
+  a file. `data:` and `javascript:` addresses leave a frame empty.
 - `loading=lazy` looks at how far a frame is from the page area only when a picture is made.
 - Everything of a frame is drawn, also what is not in sight, up to 16 384 pixels high.
 - `length` of the window of a page of another origin is always 0, and its frames cannot be
@@ -1916,8 +1918,9 @@ that sites miss most first:
 - The list is short and only as new as the browser. See the ADR for the larger ones.
 - `px_block::stats` and `isolation` are used by nothing. Blocked requests are counted for
   one page and forgotten with it.
-- Bounce tracking (a link that goes by way of a tracker) is followed like any redirect.
-  The tracker has its cookies only for itself, but it does see the visit.
+- A link that goes by way of a tracker is followed like any redirect unless it is on our
+  list and says where it leads (ADR 117). The tracker has its cookies only for itself, but
+  it does see the visit.
 
 ## What stylo's Servo half lacks (px-css `lacking`, `container`)
 
@@ -2059,7 +2062,6 @@ ones that sites miss most first:
 - A `style` attribute is not checked against the page's policy (`style-src-attr`).
 - `<link rel=preload>` and the style sheets for print are said to have loaded and are not
   fetched.
-- Nodes that scripts take out and forget are not freed until the page goes.
 - A form control that the parser ties to a form elsewhere (`<table><form>`) is tied by
   where it is. `labels` gives a new list each time.
 - The engine drops an error now and then: `'' + o`, where turning `o` into text never ends,
@@ -2276,6 +2278,17 @@ ones that sites miss most first:
   `getModifierState` knows only the four that are said with each key.
 - `key` is what a key types, and `code` where it is, on both systems. For what a program types by
   the MCP switch there is only the first.
+
+## What several windows do not do yet
+
+- **Found in:** daily driver, step 20 (ADR 121).
+- A tab cannot be moved to another window, by hand or from its menu. Its page is in a process of
+  the window that it is in.
+- A list that is open in one window (bookmarks, history) does not change when another window
+  changes it, until it is opened again. The settings do.
+- There is no "Quit". When the system ends and closes the windows one after the other, the tabs of
+  the last one are those of the last time.
+- Programs that use the browser see one window.
 
 ## What floats do not do yet
 

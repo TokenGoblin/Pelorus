@@ -15,6 +15,7 @@ use crate::input::{
     Button, Effect, Event, Key, KeyEvent, Modifiers, Outcome, PlatformEffect, PointerEvent,
     PointerKind,
 };
+use crate::marking::MarkPart;
 use crate::menu::MenuItem;
 use crate::picker::PickerPart;
 use crate::places::{PlacesPart, PlacesTab};
@@ -477,27 +478,62 @@ impl Teller<'_> {
         if !l.rows.is_empty() {
             self.put(panel, list, Kind::List, name(view.tab), l.panel);
         }
-        let mut ages = l.ages.iter().enumerate().peekable();
+        if let (Some(at), Some(form)) = (&l.form, p.form()) {
+            for (i, words, r, part) in [
+                (0, ui::BOOKMARK_NAME, at.name, MarkPart::Name),
+                (1, ui::BOOKMARK_FOLDER, at.folder, MarkPart::Folder),
+            ] {
+                let id = own(PLACES, 6 + i);
+                let is = form.focus() == part;
+                if let Some(edit) = form.field(part) {
+                    self.field(panel, id, words, edit.text(), r);
+                    if is {
+                        self.typed(edit.text(), edit.cursor(), edit.selection());
+                    }
+                }
+                self.focus_when(is, id);
+            }
+            for (i, words, r, part) in [
+                (0, ui::CANCEL, at.cancel, MarkPart::Cancel),
+                (1, ui::SAVE, at.save, MarkPart::Save),
+            ] {
+                let id = own(PLACES, 8 + i);
+                self.button(panel, id, words, r, true);
+                self.focus_when(form.focus() == part, id);
+            }
+            for (r, i) in &at.known {
+                let id = own(PLACES, 16 + index(*i));
+                self.button(panel, id, form.known(*i).unwrap_or_default(), *r, true);
+                self.focus_when(form.focus() == MarkPart::Known(*i), id);
+            }
+            return;
+        }
+        let mut heads = l.heads.iter().enumerate().peekable();
         for r in &l.rows {
             let Some(place) = view.list.get(r.index) else {
                 continue;
             };
             // Read out where it stands: before the first that it is about.
-            if let Some((i, (at, age))) = ages.next_if(|(_, (at, _))| at.y < r.row.y) {
+            if let Some((i, (at, head))) = heads.next_if(|(_, (at, _))| at.y < r.row.y) {
                 self.put(
                     list,
                     own(PLACES, 9 + index(i)),
                     Kind::Heading(3),
-                    age.words(),
+                    head.words(),
                     *at,
                 );
             }
-            let id = own(PLACES, 16 + index(r.index) * 2);
+            let id = own(PLACES, 32 + index(r.index) * 3);
             let t = self.put(list, id, Kind::Item, place.name(), r.row);
             t.about.clone_from(&place.url);
             t.is = Marks::PRESSED.with(Marks::STOP);
             self.focus_when(p.focus() == Some(PlacesPart::Go(r.index)), id);
-            let forget = own(PLACES, 17 + index(r.index) * 2);
+            if !r.change.is_empty() {
+                let change = own(PLACES, 33 + index(r.index) * 3);
+                self.button(id, change, ui::CHANGE_BOOKMARK, r.change, true);
+                self.focus_when(p.focus() == Some(PlacesPart::Change(r.index)), change);
+            }
+            let forget = own(PLACES, 34 + index(r.index) * 3);
             self.button(id, forget, ui::REMOVE, r.forget, true);
             self.focus_when(p.focus() == Some(PlacesPart::Forget(r.index)), forget);
         }
@@ -645,6 +681,8 @@ impl Teller<'_> {
                     DownloadAct::Remove => (2, ui::REMOVE),
                     DownloadAct::Keep => (3, ui::KEEP),
                     DownloadAct::Discard => (4, ui::DISCARD),
+                    DownloadAct::Open => (5, ui::OPEN_FILE),
+                    DownloadAct::Folder => (6, ui::SHOW_IN_FOLDER),
                 };
                 let one = own(DOWNLOADS, base + n);
                 self.button(id, one, name, *at, true);

@@ -62,6 +62,8 @@ struct Coming {
     load: Option<u64>,
     cancel: Cancel,
     doc: Option<DocId>,
+    /// The reader wanted it, so that going back leads to what was there before.
+    steps: bool,
 }
 
 /// What a page says of its frames that belongs to its next picture.
@@ -597,6 +599,7 @@ impl Shell {
                 load,
                 cancel,
                 doc: None,
+                steps: false,
             });
         }
     }
@@ -757,11 +760,17 @@ impl Shell {
         let Some(n) = self.nest(page, frame) else {
             return true;
         };
-        if n.coming.as_ref().is_some_and(|c| c.doc == Some(doc)) {
+        if let Some(coming) = n.coming.as_mut().filter(|c| c.doc == Some(doc)) {
+            let steps = std::mem::take(&mut coming.steps);
             let old = n.shown.replace(doc);
             if let Some(old) = old.filter(|o| *o != doc) {
+                let at = |d: DocId| self.docs.get(&d)?.at.clone();
+                let way = at(old).zip(at(doc)).filter(|(a, b)| steps && a != b);
                 self.drop_doc(old);
                 self.tell_keys();
+                if let Some((from, to)) = way {
+                    self.stepped((page, frame), from, to);
+                }
             }
         }
         true
@@ -850,10 +859,15 @@ impl Shell {
             if let Some(d) = self.docs.get_mut(&doc) {
                 d.at = Some(at.clone());
             }
+            self.stays_at((page, frame), at);
             self.place(doc, None, fragment);
             return;
         }
+        let steps = !trip.alone && !trip.replace && post.is_none();
         self.fetch_in((page, frame), by, trip);
+        if let Some(c) = self.nest(page, frame).and_then(|n| n.coming.as_mut()) {
+            c.steps = steps;
+        }
     }
 
     /// Fetch what is to be in a frame, for the page `by`.

@@ -305,12 +305,12 @@ impl Profile {
         Ok(())
     }
 
-    /// The tabs that were open the last time: none, unless the reader turned it on.
+    /// The tabs that were open the last time, by window: none, unless the reader turned it on.
     #[must_use]
-    pub fn tabs(&self) -> Tabs {
+    pub fn tabs(&self) -> Vec<Tabs> {
         let open = self.inner();
         if !open.settings.keep_tabs {
-            return Tabs::default();
+            return Vec::new();
         }
         // Those that cannot be read are no reason not to go on without them.
         read_text(&self.dir.join(TABS_NAME))
@@ -319,12 +319,12 @@ impl Profile {
     }
 
     /// Keep these in place of those that were, if any are to be.
-    pub fn save_tabs(&self, all: &Tabs) -> Result<(), ProfileError> {
+    pub fn save_tabs(&self, all: &[Tabs]) -> Result<(), ProfileError> {
         let open = self.inner();
         if !open.settings.keep_tabs {
             return Ok(());
         }
-        replace(&self.dir.join(TABS_NAME), &all.to_text()).map_err(ProfileError::Io)
+        replace(&self.dir.join(TABS_NAME), &Tabs::to_text(all)).map_err(ProfileError::Io)
     }
 
     /// Have pages do without what is there to follow the reader, or have everything.

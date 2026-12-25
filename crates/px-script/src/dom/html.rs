@@ -495,10 +495,8 @@ impl Page {
         }
         let takes = self.look(id, |n| match html_name(n) {
             Some("a" | "area") => n.attribute("href").is_some(),
-            Some("button" | "input" | "select" | "textarea" | "iframe" | "frame" | "summary") => {
-                true
-            }
-            _ => false,
+            Some("button" | "input" | "select" | "textarea" | "summary") => true,
+            _ => n.is_frame(),
         })?;
         Ok(if takes { 0 } else { -1 })
     }
@@ -687,7 +685,8 @@ pub(crate) fn focus(
         }
         let old = p.outside.focused();
         if to {
-            let frame = (p.is_html(id, "iframe") || p.is_html(id, "frame")).then_some(id);
+            let is_frame = p.arena.borrow().get(id).is_some_and(|n| n.is_frame());
+            let frame = is_frame.then_some(id);
             p.ask(super::Ask::Focus { frame });
             let all = p.takes_focus_for(id, old);
             let Some(new) = all.into_iter().find(|n| p.outside.focus(Some(*n))) else {

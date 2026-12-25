@@ -4,9 +4,11 @@
 //! What they hold is the browser's, which looks through its own lists and nothing else:
 //! what is typed goes nowhere until it is entered (invariant 4).
 
+use crate::edit::TextEdit;
 use crate::geom::{Point, Rect};
-use crate::input::{AppRequest, Effect, Key, KeyEvent};
+use crate::input::{AppRequest, Effect, Key, KeyEvent, PrimaryModifier};
 use crate::layout;
+use crate::marking::{MarkLayout, MarkPart, Marking};
 use crate::text::{self, TextShaper};
 
 const W: i32 = 420;
@@ -40,6 +42,8 @@ pub enum PlacesTab {
 pub struct Place {
     pub url: String,
     pub title: String,
+    /// The folder of a bookmark; empty for none.
+    pub folder: String,
 }
 
 impl Place {
@@ -90,6 +94,31 @@ impl Past {
     }
 }
 
+/// What the line above some of a list says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Head {
+    /// How long ago they were.
+    Past(Past),
+    /// The folder they are in.
+    Folder(String),
+}
+
+impl Head {
+    #[must_use]
+    pub fn words(&self) -> &str {
+        match self {
+            Head::Past(p) => p.words(),
+            Head::Folder(name) => name,
+        }
+    }
+}
+
+impl From<Past> for Head {
+    fn from(p: Past) -> Head {
+        Head::Past(p)
+    }
+}
+
 /// What the buttons under a list do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FootAct {
@@ -122,10 +151,10 @@ impl FootAct {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PlacesView {
     pub tab: PlacesTab,
-    /// The newest first.
+    /// The newest first, folder by folder.
     pub list: Vec<Place>,
-    /// Which of the list is the first that is so long ago, in the order of the list.
-    pub ages: Vec<(usize, Past)>,
+    /// Which of the list is the first under each line, in the order of the list.
+    pub heads: Vec<(usize, Head)>,
     /// Where it is kept, or why there is nothing in it.
     pub about: String,
     /// The buttons under it.
@@ -138,6 +167,10 @@ pub enum PlacesPart {
     Close,
     /// Go to the one with this number.
     Go(usize),
+    /// Call it something else, or put it in a folder.
+    Change(usize),
+    /// A part of the form for that.
+    Mark(MarkPart),
     /// Take it out of the list.
     Forget(usize),
     /// A button under the list.
@@ -154,6 +187,8 @@ pub struct PlaceLayout {
     pub row: Rect,
     pub title: Rect,
     pub address: Rect,
+    /// Empty where there is nothing to change.
+    pub change: Rect,
     pub forget: Rect,
 }
 
@@ -164,8 +199,10 @@ pub struct PlacesLayout {
     pub close: Rect,
     pub about: Vec<(Rect, String)>,
     pub rows: Vec<PlaceLayout>,
-    /// How long ago those under each line were.
-    pub ages: Vec<(Rect, Past)>,
+    /// The lines above some of them.
+    pub heads: Vec<(Rect, Head)>,
+    /// In place of the list.
+    pub form: Option<MarkLayout>,
     /// The buttons under the list.
     pub foot: Vec<(Rect, FootAct)>,
 }
@@ -180,6 +217,10 @@ pub struct Places {
     first: usize,
     focus: Option<PlacesPart>,
     hover: Option<PlacesPart>,
+    /// What is being changed.
+    form: Option<Marking>,
+    /// Which one was, so that the keyboard finds it again.
+    changed: Option<String>,
 }
 
 fn width(page: Rect) -> i32 {
@@ -231,9 +272,19 @@ impl Places {
         }
         self.open = true;
         self.view = view;
+        if self.form.is_some() && self.view.tab == PlacesTab::Bookmarks {
+            // What is being written stays.
+            return;
+        }
+        self.form = None;
+        if let Some(url) = self.changed.take()
+            && let Some(i) = self.view.list.iter().position(|p| p.url == url)
+        {
+            self.focus = Some(PlacesPart::Go(i));
+        }
         let last = self.view.list.len().saturating_sub(1);
         self.first = self.first.min(last);
-        if let Some(PlacesPart::Go(i) | PlacesPart::Forget(i)) = self.focus
+        if let Some(PlacesPart::Go(i) | PlacesPart::Change(i) | PlacesPart::Forget(i)) = self.focus
             && i > last
         {
             self.focus = Some(PlacesPart::Go(last));
@@ -259,6 +310,65 @@ impl Places {
         *self = Places::default();
     }
 
+    /// The form in which a bookmark is changed, while there is one.
+    #[must_use]
+    pub fn form(&self) -> Option<&Marking> {
+        self.form.as_ref()
+    }
+
+    pub fn form_mut(&mut self) -> Option<&mut Marking> {
+        self.form.as_mut()
+    }
+
+    /// The field that is typed in, and where it is.
+    #[must_use]
+    pub fn typing(&self, page: Rect) -> Option<(&TextEdit, Rect)> {
+        let form = self.form.as_ref()?;
+        let edit = form.edit()?;
+        let l = self.layout(page).form?;
+        let at = if form.focus() == MarkPart::Name {
+            l.name
+        } else {
+            l.folder
+        };
+        Some((edit, at))
+    }
+
+    /// Have the form for one of the list instead of it.
+    pub fn change(&mut self, i: usize, shaper: &dyn TextShaper) {
+        let Some(p) = self.view.list.get(i) else {
+            return;
+        };
+        if self.view.tab != PlacesTab::Bookmarks {
+            return;
+        }
+        let mut known: Vec<(String, i32)> = Vec::new();
+        for f in self.view.list.iter().map(|p| &p.folder) {
+            if !f.is_empty() && known.last().is_none_or(|(last, _)| last != f) {
+                let wide = shaper.shape(f, TEXT_SMALL).width / text::AU_PER_PX;
+                known.push((f.clone(), wide));
+            }
+        }
+        self.form = Some(Marking::new(&p.url, p.name(), &p.folder, known));
+        self.changed = Some(p.url.clone());
+        self.focus = Some(PlacesPart::Mark(MarkPart::Name));
+    }
+
+    /// Back to the list, with what was changed or without.
+    fn end_change(&mut self, save: bool) -> Vec<Effect> {
+        let Some(form) = self.form.take() else {
+            return Vec::new();
+        };
+        let is_it = |p: &Place| Some(&p.url) == self.changed.as_ref();
+        let i = self.view.list.iter().position(is_it);
+        self.focus = Some(PlacesPart::Go(i.unwrap_or(0)));
+        if !save {
+            self.changed = None;
+            return Vec::new();
+        }
+        vec![form.request()]
+    }
+
     #[must_use]
     pub fn layout(&self, page: Rect) -> PlacesLayout {
         let w = width(page);
@@ -266,6 +376,19 @@ impl Places {
         let top = page.y + MARGIN;
         let x = left + 2 * PAD;
         let mut y = top + HEAD;
+        let tab = |n: i32| Rect::new(left + PAD + n * 100, top + PAD, 96, 32);
+        let tabs = [(tab(0), PlacesTab::Bookmarks), (tab(1), PlacesTab::History)];
+        let close = Rect::new(left + w - 9 - BUTTON, top + 9, BUTTON, BUTTON);
+        if let Some(form) = &self.form {
+            let form = form.layout(x, y, (w - 4 * PAD).max(0));
+            return PlacesLayout {
+                panel: Rect::new(left, top, w, form.bottom + PAD - top),
+                tabs,
+                close,
+                form: Some(form),
+                ..PlacesLayout::default()
+            };
+        }
         let about = self
             .about
             .iter()
@@ -279,20 +402,21 @@ impl Places {
         let list = &self.view.list;
         let foot = if self.view.foot.is_empty() { 0 } else { FOOT };
         let last = page.bottom() - MARGIN - PAD - foot;
-        let mut ages: Vec<(Rect, Past)> = Vec::new();
+        let mut heads: Vec<(Rect, Head)> = Vec::new();
         let rows: Vec<PlaceLayout> = (self.first..list.len())
             .take(SEEN)
             .map_while(|index| {
                 // The first one in sight has its line too, or nobody would know.
-                let mut of = self.view.ages.iter().rev();
-                let age = of.find(|(from, _)| *from <= index).map(|(_, age)| *age);
-                let new = age.filter(|a| ages.last().is_none_or(|(_, b)| a != b));
+                let mut of = self.view.heads.iter().rev();
+                let head = of.find(|(from, _)| *from <= index).map(|(_, head)| head);
+                let new = head.filter(|a| heads.last().is_none_or(|(_, b)| *a != b));
                 let line = if new.is_some() { HEADING } else { 0 };
                 if index > self.first && y + line + ROW > last {
                     return None;
                 }
-                if let Some(age) = new {
-                    ages.push((Rect::new(x, y, (w - 4 * PAD).max(0), HEADING), age));
+                if let Some(head) = new {
+                    let line = Rect::new(x, y, (w - 4 * PAD).max(0), HEADING);
+                    heads.push((line, head.clone()));
                     y += HEADING;
                 }
                 let row = Rect::new(left + PAD, y, (w - 2 * PAD).max(0), ROW);
@@ -303,12 +427,25 @@ impl Places {
                     BUTTON,
                     BUTTON,
                 );
-                let wide = (forget.x - 8 - x).max(0);
+                let mut change = Rect::default();
+                if self.view.tab == PlacesTab::Bookmarks {
+                    change = Rect {
+                        x: forget.x - BUTTON,
+                        ..forget
+                    };
+                }
+                let end = if change.is_empty() {
+                    forget.x
+                } else {
+                    change.x
+                };
+                let wide = (end - 8 - x).max(0);
                 Some(PlaceLayout {
                     index,
                     row,
                     title: Rect::new(x, row.y + 4, wide, 20),
                     address: Rect::new(x, row.y + 23, wide, 18),
+                    change,
                     forget,
                 })
             })
@@ -322,14 +459,14 @@ impl Places {
         });
         let buttons = buttons.collect();
         y += foot;
-        let tab = |n: i32| Rect::new(left + PAD + n * 100, top + PAD, 96, 32);
         PlacesLayout {
             panel: Rect::new(left, top, w, y + PAD - top),
-            tabs: [(tab(0), PlacesTab::Bookmarks), (tab(1), PlacesTab::History)],
-            close: Rect::new(left + w - 9 - BUTTON, top + 9, BUTTON, BUTTON),
+            tabs,
+            close,
             about,
             rows,
-            ages,
+            heads,
+            form: None,
             foot: buttons,
         }
     }
@@ -353,10 +490,15 @@ impl Places {
         if let Some((_, tab)) = l.tabs.iter().find(|(r, _)| r.contains(p)) {
             return Some(PlacesPart::Tab(*tab));
         }
+        if let Some(part) = l.form.as_ref().and_then(|f| f.hit(p)) {
+            return Some(PlacesPart::Mark(part));
+        }
         let on = l.rows.iter().find(|r| r.row.contains(p));
         Some(on.map_or(PlacesPart::Panel, |r| {
             if r.forget.contains(p) {
                 PlacesPart::Forget(r.index)
+            } else if r.change.contains(p) {
+                PlacesPart::Change(r.index)
             } else {
                 PlacesPart::Go(r.index)
             }
@@ -392,6 +534,8 @@ impl Places {
                 Vec::new()
             }
             PlacesPart::Tab(tab) => {
+                self.form = None;
+                self.changed = None;
                 self.focus = Some(part);
                 vec![Effect::App(AppRequest::OpenPlaces(tab))]
             }
@@ -415,19 +559,72 @@ impl Places {
                 FootAct::Export => AppRequest::ExportBookmarks,
                 FootAct::Forget(past) => AppRequest::ForgetHistory(past),
             })],
-            PlacesPart::Panel => Vec::new(),
+            PlacesPart::Mark(MarkPart::Cancel) => self.end_change(false),
+            PlacesPart::Mark(MarkPart::Save) => self.end_change(true),
+            // These need to know how wide words are: see `Places::change`, and the pointer.
+            PlacesPart::Mark(part) => self.press_in_form(part, usize::MAX, false),
+            PlacesPart::Change(_) | PlacesPart::Panel => Vec::new(),
+        }
+    }
+
+    /// A press on a part of the form; `at` as in [`Marking::press`].
+    pub fn press_in_form(&mut self, part: MarkPart, at: usize, extend: bool) -> Vec<Effect> {
+        if matches!(part, MarkPart::Cancel | MarkPart::Save) {
+            return self.end_change(part == MarkPart::Save);
+        }
+        let Some(form) = &mut self.form else {
+            return Vec::new();
+        };
+        form.press(part, at, extend);
+        self.focus = Some(PlacesPart::Mark(form.focus()));
+        Vec::new()
+    }
+
+    fn key_in_form(&mut self, ev: KeyEvent, primary: PrimaryModifier) -> Vec<Effect> {
+        let Some(form) = &mut self.form else {
+            return Vec::new();
+        };
+        let typing = form.edit().is_some();
+        let act = matches!(ev.key, Key::Enter) || !typing && ev.key == Key::Char(' ');
+        match form.focus() {
+            _ if ev.key == Key::Escape => self.end_change(false),
+            MarkPart::Cancel if act => self.end_change(false),
+            MarkPart::Known(i) if act => self.press_in_form(MarkPart::Known(i), 0, false),
+            _ if act => self.end_change(true),
+            _ => {
+                let out = form.key(ev, primary);
+                self.focus = Some(PlacesPart::Mark(form.focus()));
+                out
+            }
         }
     }
 
     /// A key while the panel has the keyboard. Up and down go through the list, Tab from
-    /// one kind of thing to the next, and Delete takes a row out.
-    pub fn key(&mut self, ev: KeyEvent, page: Rect) -> Vec<Effect> {
+    /// one kind of thing to the next, F2 changes a row and Delete takes it out.
+    pub fn key(
+        &mut self,
+        ev: KeyEvent,
+        page: Rect,
+        primary: PrimaryModifier,
+        shaper: &dyn TextShaper,
+    ) -> Vec<Effect> {
+        if self.form.is_some() {
+            return self.key_in_form(ev, primary);
+        }
         let n = self.view.list.len();
         let at = match self.focus {
-            Some(PlacesPart::Go(i) | PlacesPart::Forget(i)) => Some(i),
+            Some(PlacesPart::Go(i) | PlacesPart::Change(i) | PlacesPart::Forget(i)) => Some(i),
             _ => None,
         };
         match ev.key {
+            Key::F(2) => {
+                at.into_iter().for_each(|i| self.change(i, shaper));
+                return Vec::new();
+            }
+            Key::Enter | Key::Char(' ') if matches!(self.focus, Some(PlacesPart::Change(_))) => {
+                at.into_iter().for_each(|i| self.change(i, shaper));
+                return Vec::new();
+            }
             Key::Escape => self.close(),
             Key::Enter | Key::Char(' ') => {
                 return self.focus.map(|p| self.press(p)).unwrap_or_default();
@@ -454,7 +651,11 @@ impl Places {
                 let mut stops = vec![PlacesPart::Tab(self.view.tab)];
                 if n > 0 {
                     let i = at.unwrap_or(self.first);
-                    stops.extend([PlacesPart::Go(i), PlacesPart::Forget(i)]);
+                    stops.push(PlacesPart::Go(i));
+                    if self.view.tab == PlacesTab::Bookmarks {
+                        stops.push(PlacesPart::Change(i));
+                    }
+                    stops.push(PlacesPart::Forget(i));
                 }
                 stops.extend(self.view.foot.iter().map(|act| PlacesPart::Foot(*act)));
                 stops.push(PlacesPart::Close);
@@ -471,7 +672,8 @@ impl Places {
 
     /// Bring the row that the keyboard is on into view.
     fn reveal(&mut self, page: Rect) {
-        let Some(PlacesPart::Go(i) | PlacesPart::Forget(i)) = self.focus else {
+        let Some(PlacesPart::Go(i) | PlacesPart::Change(i) | PlacesPart::Forget(i)) = self.focus
+        else {
             return;
         };
         self.first = self.first.min(i);
@@ -577,11 +779,16 @@ mod tests {
                 .map(|i| Place {
                     url: format!("https://{i}.example/"),
                     title: format!("Place {i}"),
+                    folder: String::new(),
                 })
                 .collect(),
-            ages: match tab {
+            heads: match tab {
                 PlacesTab::Bookmarks => Vec::new(),
-                PlacesTab::History => vec![(0, Past::Hour), (2, Past::Week), (12, Past::All)],
+                PlacesTab::History => vec![
+                    (0, Past::Hour.into()),
+                    (2, Past::Week.into()),
+                    (12, Past::All.into()),
+                ],
             },
             about: "Where these are kept.".into(),
             foot: match tab {
@@ -601,7 +808,7 @@ mod tests {
     }
 
     fn key(p: &mut Places, k: Key) -> Vec<Effect> {
-        p.key(KeyEvent::new(k), PAGE)
+        p.key(KeyEvent::new(k), PAGE, PrimaryModifier::Ctrl, &Mono)
     }
 
     #[test]
@@ -666,12 +873,12 @@ mod tests {
     fn a_line_says_how_long_ago_what_is_under_it_was() {
         let mut p = open(PlacesTab::History, 30);
         let l = p.layout(PAGE);
-        let said: Vec<Past> = l.ages.iter().map(|(_, a)| *a).collect();
-        assert_eq!(said, [Past::Hour, Past::Week]);
-        assert_eq!(l.ages[0].0.bottom(), l.rows[0].row.y);
-        assert_eq!(l.rows[1].row.bottom(), l.ages[1].0.y);
-        assert_eq!(l.ages[1].0.bottom(), l.rows[2].row.y);
-        assert_eq!(p.hit(l.ages[1].0.center(), PAGE), Some(PlacesPart::Panel));
+        let said: Vec<Head> = l.heads.iter().map(|(_, a)| a.clone()).collect();
+        assert_eq!(said, [Past::Hour, Past::Week].map(Head::Past));
+        assert_eq!(l.heads[0].0.bottom(), l.rows[0].row.y);
+        assert_eq!(l.rows[1].row.bottom(), l.heads[1].0.y);
+        assert_eq!(l.heads[1].0.bottom(), l.rows[2].row.y);
+        assert_eq!(p.hit(l.heads[1].0.center(), PAGE), Some(PlacesPart::Panel));
         assert!(l.panel.bottom() <= PAGE.bottom(), "{:?}", l.panel);
         // Also when the first of them is out of sight.
         for _ in 0..5 {
@@ -680,8 +887,8 @@ mod tests {
         p.wheel(true, PAGE);
         p.wheel(true, PAGE);
         let l = p.layout(PAGE);
-        assert_eq!((l.rows[0].index, l.ages.len()), (4, 1));
-        assert_eq!(l.ages[0].1, Past::Week);
+        assert_eq!((l.rows[0].index, l.heads.len()), (4, 1));
+        assert_eq!(l.heads[0].1, Head::Past(Past::Week));
         for (seconds, past) in [
             (0, Past::Hour),
             (3601, Past::Day),

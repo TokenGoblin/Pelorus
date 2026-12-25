@@ -326,6 +326,12 @@ impl Source {
         self.allows(SandboxAllow::Popups)
     }
 
+    /// Whether the reader may save files from it.
+    #[must_use]
+    pub fn may_save(&self) -> bool {
+        self.allows(SandboxAllow::Downloads)
+    }
+
     /// Whether the scripts of a page that this one opened may still reach it, and it that
     /// (HTML, "cross-origin opener policies"): neither has asked to be apart from others.
     #[must_use]

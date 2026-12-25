@@ -41,17 +41,19 @@ pub mod programs;
 mod programs;
 mod reading;
 mod saying;
+mod shared;
 mod shelves;
 mod windows;
+mod within;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use px_ipc::mcp::GuestId;
 use px_ipc::page::{Pages, Scrolled};
 use px_layout::geom::px;
-use px_net::browse::{Ask, Post};
+use px_net::browse::{Ask, Post, Source};
 use px_net::transport::Cancel;
 use px_paint::fonts::LayoutFonts;
 use px_paint::raster::Canvas;
@@ -72,11 +74,12 @@ pub use self::reading::Seeking;
 use self::closed::Closed;
 use self::leaving::{Leave, Leaving};
 use self::pages::{Doc, DocId, Errand};
+use self::shared::Word;
+pub use self::shared::{Link, Opening, Shared, Wake, What};
 use crate::arrive::Arrived;
 use crate::fonts::ChromeFont;
 use crate::loads::{How, Loads, Step};
 use crate::nav::{self, Location, NoAddress, Target};
-use crate::places::Library;
 use crate::saving::Saves;
 use crate::search;
 use crate::web::Net;
@@ -104,6 +107,7 @@ const TIDY: Duration = Duration::from_secs(2);
 /// How long a frame waits for a page to be drawn at the size it now has.
 const PATIENCE: Duration = Duration::from_millis(40);
 
+#[derive(Clone)]
 struct Entry {
     at: Target,
     scroll: Scrolled,
@@ -121,6 +125,8 @@ struct Entry {
     /// Its page went on from here by itself, so going back does not stop here: that
     /// would only lead to where the reader is.
     passed: bool,
+    /// Where the frames of its page are, of those that have been somewhere else.
+    frames: within::Frames,
 }
 
 struct TabState {
@@ -166,6 +172,8 @@ struct Trip {
     post: Option<Arc<Post>>,
     /// The page that asked for it.
     by: Option<DocId>,
+    /// The same where that is in another window.
+    from: Option<Arc<Source>>,
     /// The page did so by itself: the reader did nothing in it that can mean this.
     alone: bool,
     /// What is there is to be saved, under this name if it is not empty.
@@ -196,6 +204,7 @@ impl Trip {
             form: false,
             post: None,
             by: Some(page),
+            from: None,
             alone: false,
             save: None,
             saves: false,
@@ -285,13 +294,12 @@ pub struct Shell {
     tabs: Vec<TabState>,
     /// Where other programs pass on what they open.
     links: Option<px_broker::links::Links>,
+    listens: Option<Box<dyn Fn() -> Option<px_broker::links::Links>>>,
     /// The tabs as they are to be again next time.
     again: again::Again,
     /// Those that were closed, the last one last.
     closed: Vec<Closed>,
     active: usize,
-    next_id: u64,
-    next_doc: u64,
     /// The page whose words are in the panel, and how many there have been.
     saying: Option<DocId>,
     next_saying: u64,
@@ -309,8 +317,8 @@ pub struct Shell {
     patience: Duration,
     /// What only a window can do.
     errands: Vec<Errand>,
-    /// Opens a window that keeps nothing, and says whether it could.
-    another: Option<Box<dyn Fn(Theme) -> bool>>,
+    /// Opens another window.
+    opens: Option<shared::Opens>,
     /// The tab that was in front when that was last looked at.
     seen: Option<TabId>,
     /// The page the pointer went down in, until it is let go.
@@ -339,17 +347,13 @@ pub struct Shell {
     brought: Option<picking::Held>,
     files_from: Option<std::path::PathBuf>,
     seeking: Option<Seeking>,
-    /// How large the pages of a site are shown, where that is not their own size.
-    zooms: HashMap<String, u32>,
     /// The network handle (parsed lists, built on the first web load).
     net: Arc<Net>,
     loads: Loads,
     saves: Saves,
-    library: Library,
-    /// What the scripts of sites keep.
-    kept: keeping::Kept,
-    locks: locks::Locks,
-    shelves: shelves::Shelves,
+    /// What all windows have together, and the place of this one among them.
+    shared: Arc<Shared>,
+    seat: shared::Seat,
     /// Programs that use the browser.
     programs: programs::Programs,
     /// Programs that say what is in the window.
@@ -369,18 +373,28 @@ impl Shell {
         net: Net,
         pages: Box<dyn Pages>,
     ) -> Shell {
-        let net = Arc::new(net);
+        Shell::beside(&Shared::new(net), (size, config), theme, start, pages)
+    }
+
+    /// A window beside those that `shared` is of.
+    pub fn beside(
+        shared: &Arc<Shared>,
+        (size, config): (Size, PlatformConfig),
+        theme: Theme,
+        start: &[Target],
+        pages: Box<dyn Pages>,
+    ) -> Shell {
+        let net = Arc::clone(&shared.net);
         let mut s = Shell {
             chrome: Chrome::new(config, size),
             font: ChromeFont::new(),
             theme,
             tabs: Vec::new(),
             links: None,
+            listens: None,
             again: again::Again::default(),
             closed: Vec::new(),
             active: 0,
-            next_id: 1,
-            next_doc: 1,
             saying: None,
             next_saying: 0,
             leaving: None,
@@ -391,7 +405,7 @@ impl Shell {
             docs: BTreeMap::new(),
             patience: PATIENCE,
             errands: vec![Errand::Redraw],
-            another: None,
+            opens: None,
             seen: None,
             held: None,
             pressed_middle: None,
@@ -407,13 +421,10 @@ impl Shell {
             brought: None,
             files_from: None,
             seeking: None,
-            zooms: HashMap::new(),
             loads: Loads::new(Arc::clone(&net)),
             saves: Saves::default(),
-            library: Library::default(),
-            kept: keeping::Kept::default(),
-            locks: locks::Locks::default(),
-            shelves: shelves::Shelves::default(),
+            shared: Arc::clone(shared),
+            seat: shared.sit(),
             programs: programs::Programs::default(),
             hearing: hearing::Hearing::default(),
             heard: Instant::now(),
@@ -445,9 +456,12 @@ impl Shell {
         self.errands.push(Errand::Redraw);
     }
 
-    /// How a window is opened that keeps nothing.
-    pub fn open_private_windows(&mut self, open: impl Fn(Theme) -> bool + 'static) {
-        self.another = Some(Box::new(open));
+    /// How the system is asked to open a file that was saved, or to show it in its folder.
+    pub fn open_saved_files(
+        &mut self,
+        hand: impl Fn(&std::path::Path, px_broker::outside::Way) -> std::io::Result<()> + 'static,
+    ) {
+        self.saves.hand = Some(Box::new(hand));
     }
 
     /// Where nothing is open an address is what comes next: have it written without a click.
@@ -476,6 +490,7 @@ impl Shell {
 
     /// The window is about to go: keep what is to be kept.
     pub fn close(&mut self) {
+        let had_door = self.has_door();
         self.close_door();
         self.write_tabs(true);
         for i in 0..self.tabs.len() {
@@ -489,8 +504,9 @@ impl Shell {
             self.look_at_loads();
             std::thread::sleep(POLL);
         }
-        self.library.write(&self.net);
+        self.shared.library().write(&self.net);
         self.net.finish();
+        self.hand_on(had_door);
     }
 
     // -- inspection (tests and the binary's flags) --------------------------------
@@ -611,6 +627,7 @@ impl Shell {
     }
 
     fn sync(&mut self) {
+        self.settle(self.active);
         self.tabs_changed();
         let tabs: Vec<Tab> = self
             .tabs
@@ -653,9 +670,7 @@ impl Shell {
     }
 
     fn new_doc_id(&mut self) -> DocId {
-        let id = DocId(self.next_doc);
-        self.next_doc += 1;
-        id
+        DocId(self.shared.next_doc())
     }
 
     fn new_entry(&mut self, at: Target) -> Entry {
@@ -668,13 +683,13 @@ impl Shell {
             seen: false,
             mark: None,
             passed: false,
+            frames: within::Frames::default(),
         }
     }
 
     /// A tab with nothing in it, in this place among the others.
     fn new_tab(&mut self, at: usize) -> usize {
-        let id = TabId(self.next_id);
-        self.next_id += 1;
+        let id = TabId(self.shared.next_tab());
         let at = at.min(self.tabs.len());
         let tab = TabState {
             id,
@@ -788,6 +803,7 @@ impl Shell {
                 return;
             }
             let from = trip.by.and_then(|d| self.docs.get(&d)?.from.clone());
+            let from = from.or(trip.from);
             let ask = match &entry.at.loc {
                 Location::Web(url) => Some(Ask {
                     url: url.clone(),
@@ -846,6 +862,7 @@ impl Shell {
     }
 
     fn go_history(&mut self, back: bool) {
+        self.settle(self.active);
         let Some(t) = self.tabs.get(self.active) else {
             return;
         };
@@ -883,16 +900,22 @@ impl Shell {
             return;
         };
         let (doc, scroll) = (entry.doc, entry.scroll.clone());
+        let place = (entry.at.clone(), entry.mark);
         let kept = t.kept.contains(&doc);
         if to != here && t.doc == Some(doc) {
+            let was = t.history.get(here).map(|e| (e.at.clone(), e.mark));
             t.pos = to;
-            self.travel(tab);
-            self.place(doc, Some(scroll), None);
+            if was != Some(place) {
+                self.travel(tab);
+                self.place(doc, Some(scroll), None);
+            }
+            self.frames_go_back(tab);
         } else if to != here && kept {
             t.pos = to;
             self.swap_doc(tab, doc);
             self.travel(tab);
             self.place(doc, Some(scroll), None);
+            self.frames_go_back(tab);
         } else if entry.post.is_some() && (!entry.warned || to != here) {
             // Loading it is sending the form again, which only the reader can want.
             entry.warned = true;
@@ -936,6 +959,7 @@ impl Shell {
         news |= self.turn();
         news |= self.look_at_programs();
         news |= self.look_at_links();
+        news |= self.look_at_windows();
         let to_leave = self.wait_for_leave();
         self.show_saying();
         if news {
@@ -1079,12 +1103,10 @@ impl Shell {
         }
         match r {
             AppRequest::ReopenTab => self.reopen_tab(),
-            AppRequest::PrivateWindow => {
-                if !self.another.as_ref().is_some_and(|open| open(self.theme)) {
-                    self.words = Some(px_brand::ui::NO_PRIVATE_WINDOW.to_string());
-                }
-            }
+            AppRequest::NewWindow => self.open_window(What::Nothing),
+            AppRequest::PrivateWindow => self.open_window(What::Private),
             AppRequest::NewTab => self.open_tab(Location::new_tab().into()),
+            AppRequest::Tab { tab, act } => self.act_on_tab(tab, act),
             AppRequest::CloseTab(id) => {
                 if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
                     if self.let_leave(i, Leave::Tab).is_none() {
@@ -1103,8 +1125,8 @@ impl Shell {
                     for doc in t.kept.iter().copied().chain(t.doc) {
                         self.drop_doc(doc);
                     }
-                    self.keep_closed(i, t);
-                    self.kept.forget_tab(id);
+                    self.keep_closed(i, &t);
+                    self.with_sites(|_, sites| sites.kept.forget_tab(id));
                     self.programs.forget_tab(id);
                 }
                 if self.tabs.is_empty() {
@@ -1154,7 +1176,7 @@ impl Shell {
                 }
             }
             AppRequest::OpenMenu(_) => {
-                self.library.load(&self.net);
+                self.shared.library().load(&self.net);
                 let items = self.menu_items();
                 self.chrome.open_menu(items);
             }
@@ -1164,7 +1186,9 @@ impl Shell {
             AppRequest::FindClosed => self.find_closed(),
             AppRequest::Zoom(step) => self.change_zoom(step),
             AppRequest::Download { id, act } => {
-                self.saves.act(id, act);
+                if let Some(why) = self.saves.act(id, act) {
+                    self.words = Some(why.to_string());
+                }
                 self.tell_downloads();
             }
             AppRequest::OpenPlaces(tab) => self.show_places(tab),
@@ -1172,14 +1196,19 @@ impl Shell {
             AppRequest::Answer(yes) => self.answer_program(yes),
             AppRequest::Reply(reply) => self.answer_page(reply),
             AppRequest::ForgetPlace { tab, url } => {
-                self.library.forget(&self.net, tab, &url);
+                self.shared.library().forget(&self.net, tab, &url);
                 if tab == PlacesTab::History {
                     self.forget_closed(Some(&url));
                 }
                 self.show_places(tab);
             }
+            AppRequest::NameBookmark { url, title, folder } => {
+                self.shared.library().name(&self.net, &url, &title, &folder);
+                self.show_places(PlacesTab::Bookmarks);
+            }
             AppRequest::ForgetHistory(past) => {
-                for url in self.library.forget_history(&self.net, past) {
+                let gone = self.shared.library().forget_history(&self.net, past);
+                for url in gone {
                     self.forget_closed(Some(&url));
                 }
                 if past == Past::All {
@@ -1189,18 +1218,18 @@ impl Shell {
             }
             AppRequest::ImportBookmarks => self.choose_bookmarks(),
             AppRequest::UndoImport => {
-                self.library.take_out_again(&self.net);
+                self.shared.library().take_out_again(&self.net);
                 self.show_places(PlacesTab::Bookmarks);
             }
             AppRequest::ExportBookmarks => {
-                let page = self.library.page(&self.net).into_bytes();
+                let page = self.shared.library().page(&self.net).into_bytes();
                 self.save_file(px_brand::ui::BOOKMARKS_FILE, "text/html", page);
             }
             AppRequest::ToggleBookmark => {
                 if let Some(url) = self.page_address() {
                     let title = self.tabs.get(self.active).map(|t| self.title_of(t));
                     let title = title.unwrap_or_default();
-                    self.library.toggle(&self.net, &url, &title);
+                    self.shared.library().toggle(&self.net, &url, &title);
                     self.show_places(PlacesTab::Bookmarks);
                 }
             }
@@ -1217,7 +1246,7 @@ impl Shell {
                 }
             }
             AppRequest::Offer(typed) => {
-                let list = self.library.offers(&self.net, &typed);
+                let list = self.shared.library().offers(&self.net, &typed);
                 self.chrome.set_offers(list);
             }
             AppRequest::OpenSettings => self.show_settings(None),
@@ -1244,11 +1273,12 @@ impl Shell {
                         let done = self.net.set_keep_history(on);
                         let keeps = self.net.settings().is_ok_and(|s| s.keep_history);
                         if keeps == on {
-                            self.library.keeps_changed(&self.net, on);
+                            self.shared.library().keeps_changed(&self.net, on);
                         }
                         done
                     }
                 };
+                self.seat.tell_others(|| Word::Settings(setting));
                 self.show_settings(done.err().map(|why| (setting, why)));
             }
         }
@@ -1331,7 +1361,7 @@ impl Shell {
     }
 
     fn show_places(&mut self, tab: PlacesTab) {
-        let view = self.library.view(&self.net, tab);
+        let view = self.shared.library().view(&self.net, tab);
         self.chrome.set_places(view, &self.font);
     }
 
@@ -1749,6 +1779,46 @@ mod tests {
         s.apply(AppRequest::ForgetHistory(Past::All));
         again(&mut s, &mut w);
         assert_eq!(s.tabs.len(), 2);
+        std::fs::remove_file(&p).unwrap();
+    }
+
+    #[test]
+    fn the_menu_of_a_tab_does_what_it_says() {
+        use px_ui::shortcuts::TabAct::{CloseAfter, CloseOthers, Duplicate, Reload};
+        let p = tmp("tab-menu.html", PARTS);
+        let at = Location::File(p.clone());
+        let flex = Location::About("flex".into());
+        let mut s = shell(&[flex, at, Location::new_tab(), Location::new_tab()]);
+        let mut w = Mock::default();
+        let ids = |s: &Shell| s.tabs.iter().map(|t| t.id).collect::<Vec<_>>();
+        let do_it = |s: &mut Shell, w: &mut Mock, tab, act| {
+            s.apply(AppRequest::Tab { tab, act });
+            settle(s, w);
+        };
+        let first = ids(&s);
+        s.apply(AppRequest::ActivateTab(first[1]));
+        settle(&mut s, &mut w);
+        let v = s.view();
+        click(&mut s, &mut w, v.x + 10, v.y + 8);
+        let place = (s.address_text(), s.scroll());
+        do_it(&mut s, &mut w, first[1], Duplicate);
+        assert_eq!((s.tabs.len(), s.active), (5, 2));
+        assert_eq!((s.address_text(), s.scroll()), place);
+        assert_ne!(s.tabs[1].history[0].doc, s.tabs[2].history[0].doc);
+        s.apply(AppRequest::Back);
+        settle(&mut s, &mut w);
+        assert_eq!((s.scroll(), s.tabs[1].pos), (0, 1), "each goes its own way");
+        // One that is not in front, and stays there.
+        let was = s.tabs[1].doc;
+        do_it(&mut s, &mut w, first[1], Reload);
+        assert_eq!(s.active, 2);
+        assert_ne!(s.tabs[1].doc, was);
+        do_it(&mut s, &mut w, first[1], CloseAfter);
+        assert_eq!((ids(&s), s.active), (first[..2].to_vec(), 1));
+        do_it(&mut s, &mut w, first[0], CloseOthers);
+        assert_eq!((ids(&s), s.active), (first[..1].to_vec(), 0));
+        do_it(&mut s, &mut w, first[0], CloseAfter);
+        assert_eq!(s.tabs.len(), 1);
         std::fs::remove_file(&p).unwrap();
     }
 

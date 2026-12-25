@@ -17,12 +17,13 @@ use crate::input::{
     PlatformEffect, PointerEvent, PointerKind, PrimaryModifier, WheelEvent, WindowAction, ZoomStep,
 };
 use crate::layout::{self, ControlsPlacement, Layout, LayoutInput, Region};
+use crate::marking::MarkPart;
 use crate::menu::{Menu, MenuHit, MenuItem};
 use crate::picker::{Picker, PickerPart, PickerView};
 use crate::places::{Offers, Place, Places, PlacesPart, PlacesTab, PlacesView};
 use crate::saying::{Said, Saying, SayingPart};
 use crate::settings::{SettingPart, SettingRow, Settings};
-use crate::shortcuts::{self, Command, OwnText, keys_of};
+use crate::shortcuts::{self, Command, OwnText, TabAct, keys_of};
 use crate::tabs::{Tab, TabId, TabStrip};
 use crate::tell::Use;
 use crate::text::{AU_PER_PX, TextShaper};
@@ -465,6 +466,10 @@ impl Chrome {
 
     /// How large the page is. On the whole screen that is all of it also while the tabs and
     /// the toolbar are here for a moment: the page makes way for them and stays as it is.
+    pub fn window_size(&self) -> Size {
+        self.size
+    }
+
     pub fn page_size(&self) -> Size {
         if self.full {
             return self.size;
@@ -717,6 +722,7 @@ impl Chrome {
 
     pub fn event(&mut self, ev: Event, shaper: &dyn TextShaper) -> Outcome {
         let copied = matches!(ev, Event::Clipboard(_));
+        let wrote = self.marks();
         let mut out = match ev {
             Event::Resize(size) => {
                 self.size = size;
@@ -733,10 +739,13 @@ impl Chrome {
                 }
                 consumed(Vec::new())
             }
-            Event::Key(k) => self.key(k),
+            Event::Key(k) => self.key(k, shaper),
             // Not what was typed here.
             Event::KeyUp(_)
-                if self.address.is_editing() || self.find.is_focused() || self.saying.is_open() =>
+                if self.address.is_editing()
+                    || self.find.is_focused()
+                    || self.saying.is_open()
+                    || wrote =>
             {
                 consumed(Vec::new())
             }
@@ -762,6 +771,9 @@ impl Chrome {
                 } else if self.saying.is_open() {
                     self.saying.insert(&s);
                     consumed(Vec::new())
+                } else if let Some(form) = self.places.form_mut() {
+                    form.insert(&s);
+                    consumed(Vec::new())
                 } else {
                     Outcome::default()
                 }
@@ -775,6 +787,9 @@ impl Chrome {
                     consumed(Vec::new())
                 } else if self.saying.is_open() {
                     self.saying.set_preedit(p);
+                    consumed(Vec::new())
+                } else if let Some(form) = self.places.form_mut() {
+                    form.set_preedit(p);
                     consumed(Vec::new())
                 } else {
                     Outcome::default()
@@ -807,8 +822,14 @@ impl Chrome {
         };
         self.reveal_active();
         out.effects.extend(self.look_for_offers());
+        let writes = self.marks();
+        let elsewhere = self.address.is_editing() || self.find.is_focused();
+        if writes != wrote && (writes || !elsewhere && self.saying.edit().is_none()) {
+            let ime = PlatformEffect::SetImeAllowed(writes);
+            out.effects.push(Effect::Platform(ime));
+        }
         if out.consumed {
-            let writes = self.saying.focus() == Some(SayingPart::Field);
+            let writes = writes || self.saying.focus() == Some(SayingPart::Field);
             if self.address.is_editing() || self.find.is_focused() || writes {
                 out.effects
                     .push(Effect::Platform(PlatformEffect::SetImeCursorArea(
@@ -820,7 +841,12 @@ impl Chrome {
         out
     }
 
-    fn key(&mut self, k: KeyEvent) -> Outcome {
+    /// Is a bookmark's name or folder typed in?
+    fn marks(&self) -> bool {
+        self.places.form().is_some_and(|f| f.edit().is_some())
+    }
+
+    fn key(&mut self, k: KeyEvent, shaper: &dyn TextShaper) -> Outcome {
         self.goes_on = false;
         // F6 goes to a question first, and from there to the address field.
         if k.key == Key::F(6) && self.asking.is_open() && !self.asking.is_focused() {
@@ -872,7 +898,8 @@ impl Chrome {
         }
         if self.places.is_focused() {
             let page = self.page_rect();
-            return consumed(self.places.key(k, page));
+            let primary = self.config.primary;
+            return consumed(self.places.key(k, page, primary, shaper));
         }
         if self.downloads.is_focused() {
             let page = self.page_rect();
@@ -913,6 +940,18 @@ impl Chrome {
             match k.key {
                 Key::Escape => {
                     self.focus = None;
+                    return consumed(Vec::new());
+                }
+                Key::Enter | Key::Char(' ') | Key::Down if stop == Stop::ActiveTab => {
+                    let at = self.tabs.active_index();
+                    let place = at.and_then(|i| self.layout().tabs.get(i).map(|t| t.rect));
+                    if let (Some(i), Some(r)) = (at, place) {
+                        let under = Point {
+                            x: r.x,
+                            y: r.bottom(),
+                        };
+                        self.open_tab_menu(i, under);
+                    }
                     return consumed(Vec::new());
                 }
                 Key::Enter | Key::Char(' ') => return consumed(self.activate_stop(stop)),
@@ -964,6 +1003,7 @@ impl Chrome {
             }
             Command::NewTab => vec![Effect::App(AppRequest::NewTab)],
             Command::ReopenTab => vec![Effect::App(AppRequest::ReopenTab)],
+            Command::NewWindow => vec![Effect::App(AppRequest::NewWindow)],
             Command::PrivateWindow => vec![Effect::App(AppRequest::PrivateWindow)],
             Command::CloseTab => self.tabs.close_active(),
             Command::NextTab => self.tabs.select_relative(1),
@@ -1000,6 +1040,7 @@ impl Chrome {
             Command::Bookmark => vec![Effect::App(AppRequest::ToggleBookmark)],
             Command::Here(what) => vec![Effect::App(AppRequest::Here(what))],
             Command::Own(what) => self.do_own(what),
+            Command::Tab(tab, act) => vec![Effect::App(AppRequest::Tab { tab, act })],
             Command::Trackers => vec![Effect::App(AppRequest::ToggleTrackers)],
             Command::Bookmarks => self.toggle_places(PlacesTab::Bookmarks),
             Command::History => self.toggle_places(PlacesTab::History),
@@ -1023,7 +1064,8 @@ impl Chrome {
         } else if self.find.is_focused() {
             Some(self.find.edit())
         } else {
-            self.saying.edit()
+            let form = self.places.form().and_then(|f| f.edit());
+            self.saying.edit().or(form)
         };
         let chosen = edit.is_some_and(|e| e.selection().is_some());
         let primary = self.config.primary;
@@ -1042,6 +1084,43 @@ impl Chrome {
             items.push(row(ui::PASTE_AND_GO, OwnText::PasteAndGo, true));
         }
         items.push(row(ui::SELECT_ALL, OwnText::SelectAll, true));
+        self.open_menu_at(items, p);
+    }
+
+    /// The menu of a tab, at a point of the window (ADR 120).
+    fn open_tab_menu(&mut self, i: usize, p: Point) {
+        use px_brand::ui;
+        let all = self.tabs.tabs();
+        let Some(id) = all.get(i).map(|t| t.id) else {
+            return;
+        };
+        let (several, last) = (all.len() > 1, i + 1 == all.len());
+        let active = self.tabs.active_index() == Some(i);
+        let primary = self.config.primary;
+        // The keys do it to the tab in front.
+        let row = |label: &str, like: Option<Command>, act: TabAct, enabled: bool| MenuItem::Row {
+            label: label.to_string(),
+            keys: like
+                .filter(|_| active)
+                .map_or(String::new(), |c| keys_of(c, primary)),
+            command: Command::Tab(id, act),
+            enabled,
+        };
+        let items = vec![
+            row(ui::RELOAD, Some(Command::Reload), TabAct::Reload, true),
+            row(ui::DUPLICATE_TAB, None, TabAct::Duplicate, true),
+            MenuItem::Gap,
+            row(ui::CLOSE_TAB, Some(Command::CloseTab), TabAct::Close, true),
+            row(ui::CLOSE_OTHER_TABS, None, TabAct::CloseOthers, several),
+            row(ui::CLOSE_TABS_AFTER, None, TabAct::CloseAfter, !last),
+            MenuItem::Gap,
+            MenuItem::Row {
+                label: ui::REOPEN_TAB.to_string(),
+                keys: keys_of(Command::ReopenTab, primary),
+                command: Command::ReopenTab,
+                enabled: true,
+            },
+        ];
         self.open_menu_at(items, p);
     }
 
@@ -1068,6 +1147,8 @@ impl Chrome {
             self.find.key(key, primary)
         } else if self.saying.is_open() {
             self.saying.key(key, primary)
+        } else if let Some(form) = self.places.form_mut() {
+            form.key(key, primary)
         } else {
             Vec::new()
         }
@@ -1144,6 +1225,13 @@ impl Chrome {
                 let shape = match on_find {
                     Some(FindPart::Field) => CursorShape::Text,
                     _ if on_saying == Some(SayingPart::Field) => CursorShape::Text,
+                    _ if matches!(
+                        on_places,
+                        Some(PlacesPart::Mark(MarkPart::Name | MarkPart::Folder))
+                    ) =>
+                    {
+                        CursorShape::Text
+                    }
                     Some(FindPart::Previous | FindPart::Next | FindPart::Close) => {
                         CursorShape::Pointer
                     }
@@ -1256,8 +1344,23 @@ impl Chrome {
                     let mut e = self.address.blur();
                     self.downloads.blur();
                     self.focus = None;
-                    if button == Button::Primary {
-                        e.extend(self.places.press(part));
+                    let field = match part {
+                        PlacesPart::Mark(p @ (MarkPart::Name | MarkPart::Folder)) => Some(p),
+                        _ => None,
+                    };
+                    let menu = button == Button::Secondary && field.is_some();
+                    let was = self.places.focus() == Some(part);
+                    match (part, field) {
+                        (_, Some(field)) if button == Button::Primary || menu && !was => {
+                            let at = self.mark_index_at(field, ev.pos.x, shaper);
+                            e.extend(self.places.press_in_form(field, at, ev.mods.shift));
+                        }
+                        _ if button != Button::Primary => {}
+                        (PlacesPart::Change(i), _) => self.places.change(i, shaper),
+                        _ => e.extend(self.places.press(part)),
+                    }
+                    if menu {
+                        self.open_own_menu(ev.pos);
                     }
                     return Some(consumed(e));
                 }
@@ -1318,6 +1421,19 @@ impl Chrome {
         let rel = x - self.saying.layout(self.page_rect()).field.x - 10;
         let at = shaped.boundary_at(edit.text(), rel.saturating_mul(AU_PER_PX * self.scale));
         self.saying.place_in(at)
+    }
+
+    /// Byte index in a field of the form for a bookmark nearest to window x.
+    fn mark_index_at(&self, field: MarkPart, x: i32, shaper: &dyn TextShaper) -> usize {
+        let Some(edit) = self.places.form().and_then(|f| f.field(field)) else {
+            return 0;
+        };
+        let Some(l) = self.places.layout(self.page_rect()).form else {
+            return 0;
+        };
+        let shaped = shaper.shape(edit.text(), layout::TEXT_CHROME * self.scale);
+        let rel = x - l.name.x - 10;
+        shaped.boundary_at(edit.text(), rel.saturating_mul(AU_PER_PX * self.scale))
     }
 
     /// Byte index in the find bar's text nearest to window x.
@@ -1424,6 +1540,9 @@ impl Chrome {
                         }
                         self.open_own_menu(ev.pos);
                     }
+                    Region::Tab(i) | Region::Close(i) if button == Button::Secondary => {
+                        self.open_tab_menu(i, ev.pos);
+                    }
                     Region::Tab(_) | Region::Close(_) | Region::NewTab => {
                         self.capture = Capture::Strip;
                         e.extend(self.tabs.pointer(&ev, &layout));
@@ -1505,6 +1624,13 @@ impl Chrome {
             let (visible, caret) = edit.visible_text();
             let shaped = shaper.shape(&visible, layout::TEXT_CHROME * self.scale);
             let f = self.saying.layout(layout.page).field;
+            let x = f.x + 10 + shaped.x_at(caret) / (AU_PER_PX * self.scale);
+            return Rect::new(x.min(f.right()), f.y + 7, 1, f.h - 14);
+        }
+        let form = self.places.typing(layout.page);
+        if let Some((edit, f)) = form.filter(|_| !self.address.is_editing()) {
+            let (visible, caret) = edit.visible_text();
+            let shaped = shaper.shape(&visible, layout::TEXT_CHROME * self.scale);
             let x = f.x + 10 + shaped.x_at(caret) / (AU_PER_PX * self.scale);
             return Rect::new(x.min(f.right()), f.y + 7, 1, f.h - 14);
         }
@@ -1598,6 +1724,73 @@ mod tests {
         // While editing, keys never leak to the page.
         let o = c.event(Event::Key(KeyEvent::new(Key::Char('q'))), &m);
         assert!(o.consumed);
+    }
+
+    #[test]
+    fn a_bookmark_is_named_and_put_in_a_folder() {
+        let (mut c, m) = (chrome(), Mono);
+        let place = |url: &str, title: &str, folder: &str| Place {
+            url: url.into(),
+            title: title.into(),
+            folder: folder.into(),
+        };
+        let view = PlacesView {
+            tab: PlacesTab::Bookmarks,
+            list: vec![
+                place("https://a.example/", "", ""),
+                place("https://b.example/", "Bread", "Kitchen"),
+            ],
+            ..PlacesView::default()
+        };
+        c.set_places(view.clone(), &m);
+        let press = |c: &mut Chrome, r: Rect| {
+            let p = r.center();
+            let down = PointerKind::Down(Button::Primary);
+            let e = c.event(Event::Pointer(PointerEvent::new(p.x, p.y, down)), &m);
+            let up = PointerKind::Up(Button::Primary);
+            c.event(Event::Pointer(PointerEvent::new(p.x, p.y, up)), &m);
+            e.effects
+        };
+        let key = |c: &mut Chrome, k| c.event(Event::Key(KeyEvent::new(k)), &m).effects;
+        let named = |title: &str, folder: &str| {
+            vec![AppRequest::NameBookmark {
+                url: "https://a.example/".into(),
+                title: title.into(),
+                folder: folder.into(),
+            }]
+        };
+        let ime = |on| Effect::Platform(PlatformEffect::SetImeAllowed(on));
+        let page = c.page_rect();
+        let row = c.places().layout(page).rows[0].change;
+        assert!(press(&mut c, row).contains(&ime(true)));
+        assert!(c.has_keyboard_focus());
+        // What it goes by is there to be typed over, and is no name if it is left.
+        c.event(Event::Text("Apples".into()), &m);
+        let form = c.places().layout(page).form.unwrap();
+        assert!(
+            c.caret_rect(&m).x > form.name.x + 10 && form.name.contains(c.caret_rect(&m).center())
+        );
+        press(&mut c, form.known[0].0);
+        assert_eq!(c.places().typing(page).unwrap().0.text(), "Kitchen");
+        let e = press(&mut c, form.save);
+        assert!(e.contains(&ime(false)));
+        assert_eq!(apps(&e), named("Apples", "Kitchen"));
+        // The keyboard is where it was when the list is back.
+        c.set_places(view.clone(), &m);
+        assert_eq!(c.places().focus(), Some(PlacesPart::Go(0)));
+        key(&mut c, Key::F(2));
+        key(&mut c, Key::Tab);
+        c.event(Event::Text("kitchen".into()), &m);
+        assert_eq!(apps(&key(&mut c, Key::Enter)), named("", "Kitchen"));
+        // And nothing is changed on the way out.
+        c.set_places(view, &m);
+        key(&mut c, Key::Down);
+        key(&mut c, Key::F(2));
+        assert_eq!(c.places().typing(page).unwrap().0.text(), "Bread");
+        c.event(Event::Text("Cake".into()), &m);
+        assert_eq!(key(&mut c, Key::Escape).first(), Some(&ime(false)));
+        assert!(c.places().is_open() && c.places().form().is_none());
+        assert_eq!(c.places().focus(), Some(PlacesPart::Go(1)));
     }
 
     #[test]
@@ -1945,6 +2138,48 @@ mod tests {
         let p = c.layout().field.center();
         c.event(ptr(p.x, p.y, PointerKind::Down(Button::Primary)), &m);
         assert!(c.focus_stop().is_none());
+    }
+
+    #[test]
+    fn a_tab_has_a_menu_of_its_own() {
+        let (mut c, m) = (chrome(), Mono);
+        let rows = |c: &Chrome| -> Vec<(Command, bool, String)> {
+            let of = |i: &MenuItem| match i {
+                MenuItem::Row {
+                    command,
+                    enabled,
+                    keys,
+                    ..
+                } => Some((*command, *enabled, keys.clone())),
+                _ => None,
+            };
+            c.menu().unwrap().rows().filter_map(|r| of(r.0)).collect()
+        };
+        let all: Vec<TabId> = c.tabs().tabs().iter().map(|t| t.id).collect();
+        let (active, last) = (c.tabs().active_index().unwrap(), all.len() - 1);
+        assert!(active < last, "one behind the one in front");
+        let p = c.layout().tabs[last].rect.center();
+        c.event(ptr(p.x, p.y, PointerKind::Down(Button::Secondary)), &m);
+        assert_eq!(c.tabs().active_index(), Some(active), "it stays behind");
+        let seen = rows(&c);
+        let of = |act| Command::Tab(all[last], act);
+        assert_eq!(seen[0], (of(TabAct::Reload), true, String::new()));
+        assert_eq!(seen[4], (of(TabAct::CloseAfter), false, String::new()));
+        assert!(!seen[5].2.is_empty());
+        c.event(key(Key::Down), &m);
+        c.event(key(Key::Down), &m);
+        let o = c.event(key(Key::Enter), &m);
+        let (tab, act) = (all[last], TabAct::Duplicate);
+        assert_eq!(apps(&o.effects), vec![AppRequest::Tab { tab, act }]);
+        // The one in front, by the keyboard.
+        c.event(key(Key::F(6)), &m);
+        while c.focus_stop() != Some(Stop::ActiveTab) {
+            c.event(shift_tab(), &m);
+        }
+        c.event(key(Key::Down), &m);
+        let seen = rows(&c);
+        assert_eq!(seen[2].0, Command::Tab(all[active], TabAct::Close));
+        assert!(!seen[2].2.is_empty() && seen[3].1 && seen[4].1);
     }
 
     #[test]

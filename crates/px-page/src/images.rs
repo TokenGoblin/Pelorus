@@ -394,6 +394,9 @@ pub fn candidates(arena: &Arena, node: NodeId, window: (u32, u32)) -> Vec<String
         let poster = poster.filter(|s| !s.is_empty());
         return poster.map(str::to_string).into_iter().collect();
     }
+    if let Some((px_dom::Embeds::Picture, at)) = img.embeds() {
+        return vec![at.to_string()];
+    }
     // An `<input type=image>` has a `src` like any other picture.
     if !matches!(local_name(img), Some("img" | "input")) {
         return Vec::new();

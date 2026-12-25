@@ -313,6 +313,9 @@ pub enum AppRequest {
     NewTab,
     /// The tab that was closed last, again.
     ReopenTab,
+    /// Open a window beside this one.
+    NewWindow,
+    /// Open one that keeps nothing.
     PrivateWindow,
     CloseTab(TabId),
     ActivateTab(TabId),
@@ -349,6 +352,12 @@ pub enum AppRequest {
         tab: PlacesTab,
         url: String,
     },
+    /// Call a bookmark this, and put it in this folder; in none when it is empty.
+    NameBookmark {
+        url: String,
+        title: String,
+        folder: String,
+    },
     /// Forget what is no longer ago than this.
     ForgetHistory(crate::places::Past),
     /// Let the reader pick a file with bookmarks in it.
@@ -357,6 +366,11 @@ pub enum AppRequest {
     UndoImport,
     /// Put the bookmarks in a file in the downloads folder.
     ExportBookmarks,
+    /// Something with a tab that may not be the one in front.
+    Tab {
+        tab: crate::tabs::TabId,
+        act: crate::shortcuts::TabAct,
+    },
     /// Bookmark the page, or take its bookmark away.
     ToggleBookmark,
     /// Put the page on paper, in a file.

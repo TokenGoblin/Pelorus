@@ -377,13 +377,13 @@ impl Shell {
                     Some(doc) => self.give_files(doc, all),
                     None => {
                         let file = all.first().map(|f| f.bytes.as_slice());
-                        self.library.bring(&self.net, file);
+                        self.shared.library().bring(&self.net, file);
                         self.show_places(PlacesTab::Bookmarks);
                     }
                 }
             }
             Done::Read(Err(_)) if doc.is_none() => {
-                self.library.bring(&self.net, None);
+                self.shared.library().bring(&self.net, None);
                 self.no_files();
             }
             Done::Read(Err(e)) => {

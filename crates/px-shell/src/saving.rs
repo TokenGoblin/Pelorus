@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use px_brand::ui as say;
+use px_broker::outside::Way;
 use px_ipc::page::Shown;
 use px_net::browse::LoadError;
 use px_net::disposition::{Disposition, can_run, file_name};
@@ -240,10 +241,15 @@ struct Save {
     state: State,
 }
 
+/// Has the system open a file, or show it in its folder.
+pub(crate) type Hand = Box<dyn Fn(&Path, Way) -> io::Result<()>>;
+
 /// The files of one window, the newest last.
 #[derive(Default)]
 pub(crate) struct Saves {
     list: Vec<Save>,
+    /// Nothing leads out of the window without it.
+    pub(crate) hand: Option<Hand>,
 }
 
 impl Saves {
@@ -276,11 +282,11 @@ impl Saves {
         };
     }
 
-    pub(crate) fn act(&mut self, id: u64, act: DownloadAct) {
-        let Some(i) = self.list.iter().position(|s| s.id == id) else {
-            return;
-        };
+    /// Do what the reader wants with a file. What it answers is for them, if anything is.
+    pub(crate) fn act(&mut self, id: u64, act: DownloadAct) -> Option<&'static str> {
+        let i = self.list.iter().position(|s| s.id == id)?;
         match act {
+            DownloadAct::Open | DownloadAct::Folder => return self.hand_over(i, act),
             DownloadAct::Stop => {
                 if let Some(s) = self.list.get(i) {
                     s.cancel.cancel();
@@ -290,14 +296,33 @@ impl Saves {
                 self.list.remove(i);
             }
             DownloadAct::Keep => {
-                let Some(s) = self.list.get_mut(i) else {
-                    return;
-                };
+                let s = self.list.get_mut(i)?;
                 s.state = match std::mem::replace(&mut s.state, State::Running) {
                     State::Asking(part, _) => keep(part),
                     other => other,
                 };
             }
+        }
+        None
+    }
+
+    fn hand_over(&mut self, i: usize, act: DownloadAct) -> Option<&'static str> {
+        let (hand, s) = (self.hand.as_ref()?, self.list.get_mut(i)?);
+        let State::Saved(path) = &s.state else {
+            return None;
+        };
+        let way = match act {
+            DownloadAct::Open if can_run(&name_of(path)) => return None,
+            DownloadAct::Open => Way::Open,
+            _ => Way::Folder,
+        };
+        match hand(path, way) {
+            Ok(()) => None,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                s.state = State::Failed(say::FILE_GONE);
+                None
+            }
+            Err(_) => Some(say::NOT_OPENED),
         }
     }
 
@@ -314,7 +339,8 @@ impl Saves {
     }
 
     pub(crate) fn rows(&self) -> Vec<DownloadRow> {
-        self.list.iter().rev().map(Save::row).collect()
+        let hands = self.hand.is_some();
+        self.list.iter().rev().map(|s| s.row(hands)).collect()
     }
 }
 
@@ -325,8 +351,14 @@ fn keep(part: Part) -> State {
     }
 }
 
+fn name_of(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default();
+    name.to_string_lossy().into_owned()
+}
+
 impl Save {
-    fn row(&self) -> DownloadRow {
+    fn row(&self, hands: bool) -> DownloadRow {
+        let mut outside = None;
         let part_of = |path: Option<&std::ffi::OsStr>| {
             path.map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default()
@@ -344,6 +376,8 @@ impl Save {
             State::Asking(_, doubt) => (DownloadState::Asking, (*doubt).to_string()),
             State::Saved(path) => {
                 name = part_of(path.file_name());
+                // What can do harm is not one press away from doing it.
+                outside = hands.then(|| !can_run(&name));
                 let folder = part_of(path.parent().and_then(Path::file_name));
                 (DownloadState::Saved, say::saved_in(&folder))
             }
@@ -354,6 +388,7 @@ impl Save {
             name,
             words,
             state,
+            outside,
         }
     }
 }
