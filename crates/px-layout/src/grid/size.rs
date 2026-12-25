@@ -112,6 +112,9 @@ pub(crate) enum Avail {
     Definite(Au),
     MinContent,
     MaxContent,
+    /// As much as what is in them wants, which nobody asked for yet: the rows of a container
+    /// whose height is `auto`.
+    Indefinite,
 }
 
 /// The container's `min-*` and `max-*` in this axis, as inner sizes.
@@ -394,7 +397,7 @@ pub(crate) fn size_tracks(
     stretch: bool,
     fuel: &mut Fuel,
 ) {
-    let constrained = !matches!(avail, Avail::Definite(_));
+    let constrained = matches!(avail, Avail::MinContent | Avail::MaxContent);
 
     // 11.4 Initialize track sizes.
     for t in tracks.iter_mut() {
@@ -734,7 +737,7 @@ fn share_of(space: i64, part: i64, total: i64) -> i64 {
 fn maximize(tracks: &mut [Track], gaps: &[Au], avail: Avail, limits: Limits, fuel: &mut Fuel) {
     match avail {
         Avail::MinContent => {}
-        Avail::MaxContent => {
+        Avail::MaxContent | Avail::Indefinite => {
             let before: Vec<Au> = tracks.iter().map(|t| t.base).collect();
             for t in tracks.iter_mut() {
                 t.base = t.limit.unwrap_or(t.base).max(t.base);
@@ -858,7 +861,7 @@ fn expand_flexible(
             let frac = definite(tracks, a);
             apply(tracks, frac);
         }
-        Avail::MaxContent => {
+        Avail::MaxContent | Avail::Indefinite => {
             let mut frac = Frac::ZERO;
             for t in tracks.iter() {
                 if let MaxFn::Flex(f) = t.max {

@@ -44,6 +44,7 @@ use crate::float::{FloatContext, PlacedFloat};
 use crate::fragment::{Fragment, FragmentId, FragmentKind, FragmentTree};
 use crate::geom::{LogicalEdges, LogicalSize, au};
 use crate::grid;
+use crate::lean::Lean;
 use crate::multicol::{Columns, Part, Sort};
 use crate::quick::Map;
 use crate::relay::{Had, Natural, Relay, Stated, Who};
@@ -779,6 +780,8 @@ struct AbsolutePlacement {
     rests: [Rest; 2],
     /// `right` counts where a width is said with `left` and `right`.
     from_right: bool,
+    /// Where it goes between two insets, along each axis.
+    leans: [Option<Lean>; 2],
     /// The part of the grid that is its containing block, if it names one, and whether it is
     /// itself a child of that.
     area: Option<(grid::AsideArea, bool)>,
@@ -1273,7 +1276,10 @@ fn lay_out(
                             // which is also where its inline position comes from.
                             _ if absolute => {
                                 let intrinsic = intrinsic_inline_size(dom, arena, node);
-                                absolute_inline_size(&style, containing, &resolved, intrinsic)
+                                let justify = style.clone_justify_self().0;
+                                let fills = Lean::of(justify, (false, false)).is_none();
+                                let given = (&*style, fills);
+                                absolute_inline_size(given, containing, &resolved, intrinsic)
                             }
                             // `width: min-content | max-content | fit-content | stretch`
                             // (css-sizing-3 section 3.1) -- common in modern
@@ -1435,7 +1441,9 @@ fn lay_out(
                         height_auto: matches!(
                             style.clone_height(),
                             style::values::computed::Size::Auto
-                        ),
+                        ) && Lean::of(style.clone_align_self().0, (false, false))
+                            .is_none(),
+                        leans: [None; 2],
                         late: None,
                         rests: [Rest::default(); 2],
                         from_right: false,
@@ -1462,6 +1470,11 @@ fn lay_out(
                     let from_right = both && from_right();
                     if let Some(p) = tables.absolute[fragment.index()].as_mut() {
                         p.from_right = from_right;
+                        let read = (from_right, grid::is_rtl(&style));
+                        p.leans = [
+                            Lean::of(style.clone_justify_self().0, read),
+                            Lean::of(style.clone_align_self().0, (false, false)),
+                        ];
                     }
                     tables.relative[fragment.index()] =
                         (own || inherited != (Au(0), Au(0))).then(|| RelativeOffsets {
@@ -3281,7 +3294,13 @@ fn place_absolute(tree: &mut FragmentTree, tables: &Tables, viewport_block: Opti
             );
         }
 
+        let [across, down] = placement.leans;
         let target_inline = match (placement.inline_start, placement.inline_end) {
+            (Some(left), Some(right)) if let Some(lean) = across => {
+                let long = size.inline + margin.inline_sum();
+                let left_over = padding_inline - left - right - long;
+                origin_inline + left + margin.inline_start + lean.before(left_over)
+            }
             (Some(left), right) if right.is_none() || !placement.from_right => {
                 origin_inline + left + margin.inline_start
             }
@@ -3296,6 +3315,11 @@ fn place_absolute(tree: &mut FragmentTree, tables: &Tables, viewport_block: Opti
             }
         };
         let target_block = match (top, bottom) {
+            (Some(top), Some(bottom)) if let Some(lean) = down => {
+                let long = size.block + margin.block_sum();
+                let left_over = padding_block - top - bottom - long;
+                origin_block + top + margin.block_start + lean.before(left_over)
+            }
             (Some(top), _) => origin_block + top + margin.block_start,
             (None, Some(bottom)) => {
                 origin_block + padding_block - bottom - margin.block_end - size.block
@@ -4149,8 +4173,10 @@ fn is_positioned(style: &ComputedValues) -> bool {
 /// - `left` and `right` both stated, `width` auto — the equation gives the width,
 ///   which is how a `left: 0; right: 0` box stretches.
 /// - otherwise — shrink-to-fit, §10.3.7's second rule, the same rule a float uses.
+///
+/// `fills` says whether it is to take the room between `left` and `right`.
 fn absolute_inline_size(
-    style: &ComputedValues,
+    (style, fills): (&ComputedValues, bool),
     containing: Au,
     edges: &Edges,
     intrinsic: Intrinsic,
@@ -4170,7 +4196,7 @@ fn absolute_inline_size(
     let keyword = intrinsic_width_keyword(style);
     let available =
         (containing - left.unwrap_or(Au(0)) - right.unwrap_or(Au(0)) - surround).max(Au(0));
-    if left.is_some() && right.is_some() && keyword.is_none() {
+    if left.is_some() && right.is_some() && keyword.is_none() && fills {
         return available;
     }
 

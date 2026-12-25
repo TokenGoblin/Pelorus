@@ -98,3 +98,18 @@ fn rtl_a_table_goes_to_the_right_too() {
     assert_eq!(at(x, "#x { width: 300px; margin: 0 auto }"), (250, 300));
     assert_eq!(at(x, "#x { width: 900px }"), (-100, 900));
 }
+
+/// css-align-3, section 6: where a box begins is where what contains it is read from.
+#[test]
+fn rtl_a_box_out_of_the_flow_leans_to_the_right() {
+    let x = "<div class=c><div id=x class=l>a</div></div>";
+    let at = |css: &str| {
+        let base = ".c { position: relative; width: 400px; height: 50px } \
+                    #x { position: absolute; inset: 0 10px 0 20px; width: 100px; ";
+        at(x, &format!("{base} {css} }}")).0
+    };
+    assert_eq!(at("justify-self: start"), 800 - 10 - 100);
+    assert_eq!(at("justify-self: self-start"), 400 + 20);
+    assert_eq!(at("justify-self: end"), 400 + 20);
+    assert_eq!(at("justify-self: center"), 400 + 20 + (400 - 30 - 100) / 2);
+}

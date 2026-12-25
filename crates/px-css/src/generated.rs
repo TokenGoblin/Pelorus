@@ -389,6 +389,19 @@ fn first_letter_end(text: &str) -> Option<usize> {
     Some(end)
 }
 
+/// Whether this is a box to tick, which pages make a switch of with `::before`.
+fn is_tick(node: &px_dom::Node) -> bool {
+    node.is_html("input")
+        && node.attrs().is_some_and(|attrs| {
+            attrs.iter().any(|a| {
+                &*a.name.local == "type"
+                    && ["checkbox", "radio"]
+                        .iter()
+                        .any(|t| a.value.eq_ignore_ascii_case(t))
+            })
+        })
+}
+
 /// Elements that cannot hold generated content: void, replaced, or without a
 /// rendered box of their own.
 fn takes_pseudos(local: &str) -> bool {
@@ -531,7 +544,9 @@ impl<'e, 'd> Planner<'e, 'd> {
             return;
         }
         let mut has_before = false;
-        if host_ok && let Some(ps) = before {
+        if (host_ok || is_tick(node))
+            && let Some(ps) = before
+        {
             has_before = self.pseudo(id, Kind::Before, &style, &ps);
         }
         if list_item && html {
@@ -556,7 +571,7 @@ impl<'e, 'd> Planner<'e, 'd> {
             && let Some(node) = self.arena().get(id)
             && let Some(name) = node.element_name()
             && name.ns == html5ever::ns!(html)
-            && takes_pseudos(&name.local)
+            && (takes_pseudos(&name.local) || is_tick(node))
             && let Some(ps) = after
             && !matches!(self.plan.last(), Some(g) if g.host == id && g.kind == Kind::Instead)
         {

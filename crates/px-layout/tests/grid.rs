@@ -1452,3 +1452,27 @@ fn layout_grid_an_automatic_minimum_ends_where_the_track_must() {
     let (own, kids) = grid(&lay(&wrap(inside), css));
     assert_eq!((own.3, kids[0].2), (px(10), px(10)));
 }
+
+/// Sections 11.5 and 11.7.1: a row of `0fr` in a container as tall as what is in it is as
+/// tall as its item has to be, which is not at all if that scrolls: how a page folds
+/// something up. At `1fr` it is as tall as the item.
+#[test]
+fn layout_grid_a_row_folds_up() {
+    let tall = |rows: &str, more: &str| {
+        let css = format!("#g {{ grid-template-rows: {rows} }} #a {{ overflow: hidden; {more} }}");
+        let html = "<div id=g><div id=a>text</div></div>";
+        grid(&lay(html, &css)).0.3
+    };
+    assert_eq!(tall("0fr", ""), px(0));
+    assert_eq!(tall("1fr", ""), px(20));
+    // Half open.
+    assert_eq!(tall("0.5fr", ""), px(10));
+    assert_eq!(tall("0fr", "padding-top: 3px"), px(3));
+    assert_eq!(tall("0fr", "overflow: visible"), px(20));
+    assert_eq!(tall("0fr", "overflow: visible; min-height: 0"), px(0));
+    assert_eq!(tall("auto", ""), px(20));
+    // To the side too.
+    let css = "#g { grid-template-columns: 0fr 1fr } #a { overflow: hidden; padding: 0 3px }";
+    let html = "<div id=g><div id=a>text</div><div></div></div>";
+    assert_eq!(grid(&lay(html, css)).1[0].2, px(6));
+}

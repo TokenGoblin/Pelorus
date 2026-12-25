@@ -55,8 +55,7 @@ pub(crate) struct ColumnShare {
 pub(crate) struct RowShare {
     pub(crate) at: (usize, usize),
     pub(crate) outer: Au,
-    pub(crate) margins: Au,
-    /// Those and its border and padding: it is never less.
+    /// Its margins, border and padding: it is never less.
     pub(crate) least: Au,
     pub(crate) explicit_min: Option<Au>,
     /// Whether `outer` is what it says of itself.

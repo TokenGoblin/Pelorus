@@ -370,3 +370,18 @@ fn a_check_box_stretches_like_anything_else() {
     assert_eq!(got[0], (0, 0, 13, 40));
     assert_eq!((got[1].2, got[1].3), (20, 13));
 }
+
+/// A switch: the page draws a box to tick itself, and its knob with `::before`.
+#[test]
+fn a_box_to_tick_that_the_page_draws_has_things_in_it() {
+    let html = "<style>input { margin: 0; appearance: none } #a { width: 32px; height: 18px }\
+        #b::after { content: 'on' } #c { appearance: auto }</style>\
+        <p><input type=checkbox id=a><input type=RADIO id=b><input type=checkbox id=c>\
+        <input type=checkbox id=d></p>";
+    let got = boxes(html, &["a", "b", "c", "d"]);
+    let size = |i: usize| (got[i].2, got[i].3);
+    assert_eq!(size(0), (32, 18));
+    assert!(size(1).0 > 10 && size(1).1 > 10, "{got:?}");
+    assert_eq!(size(2), (13, 13));
+    assert_eq!(size(3), (0, 0));
+}

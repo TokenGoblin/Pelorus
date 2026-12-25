@@ -163,3 +163,38 @@ fn layout_relative_inline_ancestor_shifts_the_blocks_inside_it() {
     assert_eq!(b[2], (12, 3, 50, 20));
     assert_eq!(b[3], (0, 20, 50, 20));
 }
+
+/// css-align-3, section 6: a box out of the flow goes where it says between two insets, and
+/// is as large as what is in it, or fills the room there if it says nothing.
+#[test]
+fn layout_absolute_a_box_leans_where_it_says() {
+    let at = |css: &str| {
+        let base = "#c { position: relative; width: 400px; height: 200px } \
+                    #a { position: absolute; inset: 10px 20px 30px 40px } \
+                    #i { width: 100px; height: 60px }";
+        let html = "<div id=c><div id=a><div id=i></div></div></div>";
+        boxes(html, &format!("{base} #a {{ {css} }}"))[3]
+    };
+    // The room is 340px by 160px, from (40, 10).
+    assert_eq!(at(""), (40, 10, 340, 160));
+    assert_eq!(at("place-self: stretch"), (40, 10, 340, 160));
+    assert_eq!(at("place-self: center"), (40 + 120, 10 + 50, 100, 60));
+    assert_eq!(at("place-self: end start"), (40, 10 + 100, 100, 60));
+    assert_eq!(at("justify-self: end"), (40 + 240, 10, 100, 160));
+    assert_eq!(
+        at("align-self: center; height: 20px"),
+        (40, 10 + 70, 340, 20)
+    );
+    assert_eq!(
+        at("justify-self: right; margin-right: 5px"),
+        (40 + 235, 10, 100, 160)
+    );
+    // `auto` margins come first.
+    assert_eq!(
+        at("place-self: center; margin-left: auto"),
+        (40 + 240, 60, 100, 60)
+    );
+    // One that is too large begins with the room, unless it is not to mind.
+    assert_eq!(at("place-self: center; width: 500px").0, 40);
+    assert_eq!(at("place-self: unsafe center; width: 500px").0, 40 - 80);
+}

@@ -196,6 +196,15 @@ pub fn layout_page(
         }
     }
     let ratio_only = &ratio_only;
+    let mut controls = controls;
+    controls.retain(|node, own| {
+        let bare = |d: style::data::ElementDataRef<'_>| {
+            let style = d.styles.get_primary()?;
+            Some(style.clone_appearance() == style::values::computed::Appearance::None)
+        };
+        *own != crate::control::Natural::Tick
+            || root.data().borrow(*node).and_then(bare) != Some(true)
+    });
     let natures = crate::block::Natures {
         pictures: table.clone(),
         shapes: ratio_only.clone(),

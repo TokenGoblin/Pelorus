@@ -45,6 +45,9 @@ pub enum Natural {
     },
     /// So many px.
     Fixed { w: i32, h: i32 },
+    /// A box to tick. One whose look the page takes away is a box like any other, with what
+    /// the page puts in it with `::before` and `::after`.
+    Tick,
 }
 
 /// The px at the end of a menu that its arrow has to itself.
@@ -68,7 +71,7 @@ pub fn naturals(forms: &Forms) -> BTreeMap<NodeId, Natural> {
                     rows: 1,
                 },
                 Kind::Area { cols, rows } => Natural::Field { cols, rows },
-                Kind::Checkbox | Kind::Radio => Natural::Fixed { w: 13, h: 13 },
+                Kind::Checkbox | Kind::Radio => Natural::Tick,
                 Kind::Range => Natural::Fixed { w: 129, h: 16 },
                 Kind::Bar(_) => Natural::Fixed { w: 160, h: 16 },
                 Kind::Menu => one(
@@ -180,6 +183,7 @@ fn natural_size(natural: &Natural, style: &ComputedValues) -> (Au, Au) {
                 t.line_height * i32::try_from(*rows).unwrap_or(1),
             )
         }
+        Natural::Tick => (Zoom::of(style).px(13), Zoom::of(style).px(13)),
         Natural::Fixed { w, h } => {
             let zoom = Zoom::of(style);
             (zoom.px(*w), zoom.px(*h))
@@ -224,7 +228,7 @@ pub(crate) fn baseline(node: NodeId, style: &ComputedValues, height: Au) -> Opti
     let rows = match natural(node)? {
         Natural::Field { rows, .. } | Natural::Texts { rows, .. } => rows,
         Natural::Fixed { .. } if style.clone_appearance() == Appearance::None => return None,
-        Natural::Fixed { .. } => return Some(height),
+        Natural::Fixed { .. } | Natural::Tick => return Some(height),
     };
     let t = text_style(style, rows > 1);
     let above = if rows > 1 {
