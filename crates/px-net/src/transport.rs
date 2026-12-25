@@ -508,7 +508,9 @@ impl Connections {
             line: self.wire.open(name, many)?,
         };
         // The handshake, here rather than with the first request.
-        match conn.tell(Tell::Begin, &spec.cancel, &mut |_| Err(strange()))? {
+        let patience = spec.hurry.unwrap_or(PATIENCE);
+        let nothing = &mut |_| Err(strange());
+        match conn.tell_for(patience, Tell::Begin, &spec.cancel, nothing)? {
             Turn::Ready => Ok(Opened::One(conn)),
             Turn::Many if many => {
                 let Conn { socket, line } = conn;
@@ -553,7 +555,8 @@ fn dial(host: &str, port: u16, spec: &RequestSpec) -> Result<TcpStream, FetchErr
             near = true;
             continue;
         }
-        match TcpStream::connect_timeout(&address, CONNECT_PATIENCE) {
+        let patience = spec.hurry.unwrap_or(CONNECT_PATIENCE);
+        match TcpStream::connect_timeout(&address, patience) {
             Ok(stream) => return Ok(stream),
             Err(e) => last = Some(e),
         }

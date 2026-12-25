@@ -715,6 +715,7 @@ impl Shell {
                     acted: !trip.alone,
                     named: trip.save.clone(),
                     saves: trip.saves,
+                    as_it_is: typed,
                     ..Ask::default()
                 }),
                 _ => None,
@@ -829,6 +830,7 @@ impl Shell {
                     Some(Ask {
                         post: entry.post.clone(),
                         anew: to == here,
+                        as_it_is: true,
                         ..Ask::for_url(url)
                     })
                 }

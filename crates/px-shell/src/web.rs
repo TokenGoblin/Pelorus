@@ -272,6 +272,11 @@ impl Net {
         self.settings().map_or(true, |s| s.block_trackers)
     }
 
+    /// Whether an `http` address is asked for over `https` whatever happens.
+    pub(crate) fn is_always_safe(&self, url: &str) -> bool {
+        self.sessions().any(|s| s.is_always_safe(url))
+    }
+
     /// Whether the site at `url` may have everything until the window closes.
     pub fn is_spared(&self, url: &str) -> bool {
         self.sessions().any(|s| s.is_spared(url))

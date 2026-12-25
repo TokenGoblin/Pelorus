@@ -30,6 +30,7 @@ pub mod pool;
 pub mod psl;
 pub mod redirect;
 pub mod resolver;
+mod safer;
 pub mod save;
 pub mod secure;
 mod shared;

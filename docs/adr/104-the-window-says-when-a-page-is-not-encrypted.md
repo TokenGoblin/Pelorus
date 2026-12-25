@@ -25,6 +25,8 @@ By ADR 055 a page is not shown as something that it is not.
 - When a form of an `https` page goes to such an address, the window asks first, whoever sent the
   form, and says to which host. "Don't send" is where Escape leads and doing nothing sends nothing.
   What was entered stays. It is the panel that ADR 090 asks with, in the window's words.
+- It is not asked of a host that is on the list of those that are never spoken to in the open: its
+  form goes out encrypted, whatever the page says.
 - It is asked each time. There is no switch for it and nothing is remembered.
 - A form of a page that is itself not encrypted is not asked about: that has been said all along.
 

@@ -42,6 +42,7 @@ use crate::hsts::PreloadList;
 use crate::live::Live;
 use crate::partition::PartitionKey;
 use crate::psl::PublicSuffixList;
+use crate::safer;
 use crate::save::Taker;
 pub use crate::secure::RedirectMode;
 use crate::secure::{
@@ -417,6 +418,9 @@ pub struct Ask {
     /// The reader wants it as it is now: the server is asked, however good what is here
     /// already may be.
     pub anew: bool,
+    /// The reader wrote the address out, or was there before: an `http` one is asked for as
+    /// it is, and not over `https` first (ADR 105).
+    pub as_it_is: bool,
 }
 
 impl Ask {
@@ -565,6 +569,14 @@ impl WebSession {
         }
     }
 
+    /// Whether an `http` address is asked for over `https` whatever happens, as its host is
+    /// known to want.
+    #[must_use]
+    pub fn is_always_safe(&self, url: &str) -> bool {
+        let host = WUrl::parse(url).and_then(|u| Some(u.host()?.serialize()));
+        host.is_some_and(|h| self.preload.requires_https(&h))
+    }
+
     /// What the session remembers.
     #[must_use]
     pub fn state(&self) -> &State {
@@ -703,7 +715,38 @@ impl Loader<'_> {
     /// `Origin` as its policy has them, the cookies `SameSite` lets through from there,
     /// and, for a form, its `form-action`. An ask with no page behind it is
     /// [`Loader::navigate`].
+    ///
+    /// A page that is asked for at an `http` address is asked for over `https` first (see
+    /// [`crate::safer`]).
     pub fn navigate_to(&mut self, ask: &Ask) -> Result<Document, LoadError> {
+        let (state, psl) = self.fetcher.known();
+        let Some((url, host)) = safer::instead(ask, state, psl) else {
+            return self.go_to(ask);
+        };
+        let begun = ask.taker.clone().map(|t| Arc::new(safer::Seen::new(t)));
+        let first = Ask {
+            url,
+            taker: begun.clone().map(|b| b as Arc<dyn Taker>),
+            ..ask.clone()
+        };
+        self.fetcher.hurry = Some(safer::PATIENCE);
+        let came = self.go_to(&first);
+        self.fetcher.hurry = None;
+        if begun.is_some_and(|b| b.has_begun()) {
+            return came;
+        }
+        match &came {
+            Err(LoadError::Network(why)) if safer::is_not_there(why) => {
+                self.fetcher.known().0.note_plain(&host);
+            }
+            // It is there, and has something else at this address, or nothing.
+            Ok(doc) if doc.status >= 400 => {}
+            _ => return came,
+        }
+        self.go_to(ask)
+    }
+
+    fn go_to(&mut self, ask: &Ask) -> Result<Document, LoadError> {
         let url = ask.url.as_str();
         let of = ask.from.as_ref().map_or(url, |f| f.url.as_str());
         let mut ctx = FetchContext::top_level_document(of, Destination::Navigation)

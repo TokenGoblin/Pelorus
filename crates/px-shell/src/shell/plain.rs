@@ -28,7 +28,9 @@ impl Shell {
             _ => false,
         });
         let host = match &trip.at.loc {
-            Location::Web(url) if safe && is_plain(url) => super::frames::origin_of(url),
+            Location::Web(url) if safe && is_plain(url) && !self.net.is_always_safe(url) => {
+                super::frames::origin_of(url)
+            }
             _ => None,
         };
         let Some(host) = host else {
