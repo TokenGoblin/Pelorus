@@ -104,6 +104,7 @@ pub mod symbol;
 pub mod value;
 pub mod vm;
 
+mod few;
 mod host_defined;
 mod sys;
 

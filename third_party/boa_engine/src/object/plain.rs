@@ -21,7 +21,7 @@ const USUAL: SlotAttributes = SlotAttributes::WRITABLE
 
 impl JsObject {
     /// Whether its keys and what it has are what its properties say.
-    fn reads_plainly(&self) -> bool {
+    pub(crate) fn reads_plainly(&self) -> bool {
         let own = self.vtable();
         fn_addr_eq(own.__own_property_keys__, ORDINARY.__own_property_keys__)
             && fn_addr_eq(own.__get_own_property__, ORDINARY.__get_own_property__)

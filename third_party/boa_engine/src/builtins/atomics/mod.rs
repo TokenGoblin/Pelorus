@@ -494,7 +494,7 @@ impl Atomics {
                 .intrinsics()
                 .templates()
                 .wait_async()
-                .create(OrdinaryObject, vec![is_async.into(), value])
+                .create(OrdinaryObject, [is_async.into(), value])
                 .into())
         } else {
             let result = unsafe {

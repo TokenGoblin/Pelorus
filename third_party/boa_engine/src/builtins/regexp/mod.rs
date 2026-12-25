@@ -450,13 +450,13 @@ impl RegExp {
                 .regexp_without_proto()
                 .clone();
             template.set_prototype(prototype);
-            template.create(regexp, vec![0.into()])
+            template.create(regexp, [JsValue::new(0)])
         } else {
             context
                 .intrinsics()
                 .templates()
                 .regexp()
-                .create(regexp, vec![0.into()])
+                .create(regexp, [JsValue::new(0)])
         };
 
         // 23. Return obj.
