@@ -451,7 +451,7 @@ pub fn parse_message(buf: &[u8]) -> Result<Option<(Message, usize)>, String> {
 // -- events ----------------------------------------------------------------------------
 
 /// The pointer/key event layout shared by KeyPress, ButtonPress, Motion, Leave.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InputEv {
     pub detail: u8,
     pub time: u32,

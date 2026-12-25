@@ -67,13 +67,13 @@ pub struct Shared {
     /// The bus of the session.
     session: Mutex<Option<Say>>,
     /// Makes the window look at what is to be done.
-    wake: Box<dyn Fn() + Send + Sync>,
+    wake: Arc<dyn Fn() + Send + Sync>,
     over: AtomicBool,
 }
 
 impl Shared {
     #[must_use]
-    pub fn new(name: &str, wake: Box<dyn Fn() + Send + Sync>) -> Arc<Shared> {
+    pub fn new(name: &str, wake: Arc<dyn Fn() + Send + Sync>) -> Arc<Shared> {
         let only = Thing {
             id: WINDOW,
             kind: Kind::Window,
@@ -323,7 +323,7 @@ fn attend(shared: &Arc<Shared>, stream: std::os::unix::net::UnixStream) {
 #[must_use]
 pub fn answer_to(bytes: &[u8], told: Told) -> Option<Message> {
     let call = wire::message(bytes).filter(|m| m.kind == wire::Kind::Call)?;
-    let shared = Shared::new("Some", Box::new(|| {}));
+    let shared = Shared::new("Some", Arc::new(|| {}));
     shared.tell(told);
     Some(Speaker::new(shared, ":1.1".into()).answer(&call))
 }

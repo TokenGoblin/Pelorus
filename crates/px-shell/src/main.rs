@@ -84,11 +84,12 @@ fn open(opts: &WindowOptions) -> Result<px_display::x11::X11Window, String> {
     let (stream, auth) = px_display::x11::discover::open().map_err(|e| e.to_string())?;
     let window = px_display::x11::X11Window::connect(stream, &auth, opts);
     let mut window = window.map_err(|e| e.to_string())?;
-    // A desktop without a bus has nobody on it who reads windows.
-    if let Some(session) = px_display::bus::discover::session()
+    // A desktop without a bus has nobody on it who reads windows, nor an input method.
+    let session = px_display::bus::discover::session;
+    if let (Some(read), Some(keys)) = (session(), session())
         && let Ok(waking) = px_display::x11::discover::open()
     {
-        window.may_be_read(px_brand::PRODUCT_NAME, session, waking);
+        window.join(px_brand::PRODUCT_NAME, [read, keys], waking);
     }
     Ok(window)
 }

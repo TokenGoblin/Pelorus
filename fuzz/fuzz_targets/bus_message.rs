@@ -1,11 +1,11 @@
 #![no_main]
 
-//! What another program on the reader's bus sends to the window on Linux (ADR 101). Whatever it
-//! is, it is read or refused, and what is answered is a message whose values are those that it
+//! What another program on the reader's bus sends to the window on Linux (ADR 101, 102). Whatever
+//! it is, it is read or refused, and what is answered is a message whose values are those that it
 //! says it has.
 
 use libfuzzer_sys::fuzz_target;
-use px_display::bus::{atspi, wire};
+use px_display::bus::{atspi, ibus, wire};
 use px_ui::geom::Rect;
 use px_ui::tell::{Amount, Id, Kind, Marks, PAGE, Thing, Told, Tri, WINDOW};
 
@@ -55,6 +55,7 @@ fuzz_target!(|data: &[u8]| {
     let _ = wire::length(data);
     if let Some(m) = wire::message(data) {
         let _ = m.read().skip(&m.signature);
+        let _ = ibus::came(&m);
     }
     if let Some(answer) = atspi::answer_to(data, told()) {
         let mut all = answer.read();

@@ -2288,7 +2288,9 @@ ones that sites miss most first:
 ## What the keyboard does not do yet
 
 - **Found in:** daily driver, step 18, with a German and a Russian keyboard in the window on Linux.
-- On Linux the Compose key does nothing, and of three layouts or more only the first two are known:
+- IBus and Fcitx have not been tried, only one that a test makes. An input method is not told what
+  is around the caret, and a page hears nothing of a key that one has taken (`Process` elsewhere).
+- On Linux the Compose key does nothing without an input method, and of three layouts or more only the first two are known:
   the table that a server gives to programs without XKB has no more.
 - A page hears nothing of Shift, Control, Alt or the Windows key by themselves, nor of an accent
   that waits for its letter (`key` is `Dead` elsewhere), nor of Insert, Pause and the menu key.

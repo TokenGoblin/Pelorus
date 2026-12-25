@@ -1,6 +1,7 @@
-//! What programs on Linux hear that read windows to somebody, and what comes of their using
-//! one (ADR 101): a real X server and real buses, and a desktop that is made here. Skipped,
-//! loudly, where there is no Xvfb or no `dbus-daemon`.
+//! What goes over D-Bus: what programs on Linux hear that read windows to somebody, and what
+//! comes of their using one (ADR 101), and keys that an input method makes something of
+//! (ADR 102). A real X server and real buses, and a desktop that is made here. Skipped, loudly,
+//! where there is no Xvfb or no `dbus-daemon`.
 //!
 //! The bus takes every message apart and drops whoever sends one that is not as it says it is,
 //! so that what gets here has been read by somebody else's code as well.
@@ -106,7 +107,10 @@ mod h {
 
     impl One {
         /// `answer` says what is answered to calls.
-        fn on(address: &str, answer: impl Fn(&Message) -> Option<Message> + Send + 'static) -> One {
+        fn on(
+            address: &str,
+            answer: impl Fn(&Say, &Message) -> Option<Message> + Send + 'static,
+        ) -> One {
             let (mut line, say, _) = Line::open(discover::open(address).unwrap()).unwrap();
             let (put, answers) = channel();
             let (put_heard, heard) = channel();
@@ -116,7 +120,7 @@ mod h {
                     match m.kind {
                         wire::Kind::Return | wire::Kind::Error => drop(put.send(m)),
                         wire::Kind::Call => {
-                            if let Some(a) = answer(&m) {
+                            if let Some(a) = answer(&speaks, &m) {
                                 speaks.say(a);
                             }
                             drop(put_heard.send(m));
@@ -194,7 +198,7 @@ mod h {
             };
             let is_on = Arc::new(AtomicBool::new(false));
             let (on, address) = (Arc::clone(&is_on), reading.1.clone());
-            let launcher = One::on(&session.1, move |m| {
+            let launcher = One::on(&session.1, move |_, m| {
                 Some(match m.member.as_str() {
                     "Get" => {
                         let mut r = m.read();
@@ -208,7 +212,7 @@ mod h {
                 })
             });
             launcher.is("org.a11y.Bus");
-            let registry = One::on(&reading.1, |m| {
+            let registry = One::on(&reading.1, |_, m| {
                 Some(match m.member.as_str() {
                     "Embed" => m.answer().with("(so)", |w| {
                         w.group(|w| {
@@ -236,8 +240,89 @@ mod h {
             let opts = WindowOptions::new("Some", 400, 300);
             let mut w = X11Window::connect(stream(), &Auth::default(), &opts).unwrap();
             let session = discover::open(&self.session).unwrap();
-            w.may_be_read("Some", session, (stream(), Auth::default()));
+            let sessions = [session, discover::open(&self.session).unwrap()];
+            w.join("Some", sessions, (stream(), Auth::default()));
             w
+        }
+
+        /// An input method: it composes what is typed in letters, makes one of it at a space, and
+        /// says nothing at all of a `z`.
+        pub fn method(&self) -> One {
+            let composed = std::sync::Mutex::new(String::new());
+            let one = One::on(&self.session, move |say, m| {
+                let text = |w: &mut Writer, words: &str| {
+                    w.variant("(sa{sv}sv)", |w| {
+                        w.group(|w| {
+                            w.str("IBusText");
+                            w.array(8, |_| {});
+                            w.str(words);
+                            w.variant("s", |w| w.str(""));
+                        });
+                    });
+                };
+                let tell = |member: &str| {
+                    Message::signal("/context/1", "org.freedesktop.IBus.InputContext", member)
+                };
+                Some(match m.member.as_str() {
+                    "CreateInputContext" => m.answer().with("o", |w| w.str("/context/1")),
+                    "ProcessKeyEvent" => {
+                        let mut r = m.read();
+                        let (sym, _, state) = (r.u32()?, r.u32()?, r.u32()?);
+                        let c = char::from_u32(sym).filter(|_| state >> 30 == 0);
+                        let mut all = composed.lock().unwrap();
+                        let took = match c {
+                            Some('z') => return None,
+                            Some(c @ 'a'..='y') => {
+                                all.push(c);
+                                let shown = all.clone();
+                                say.say(tell("UpdatePreeditText").with("vub", |w| {
+                                    text(w, &shown);
+                                    w.u32(1);
+                                    w.bool(true);
+                                }));
+                                true
+                            }
+                            Some(' ') if !all.is_empty() => {
+                                all.clear();
+                                say.say(tell("HidePreeditText"));
+                                say.say(tell("CommitText").with("v", |w| text(w, "\u{4f60}")));
+                                true
+                            }
+                            _ => false,
+                        };
+                        m.answer().with("b", |w| w.bool(took))
+                    }
+                    _ => m.answer(),
+                })
+            });
+            one.is("org.freedesktop.portal.IBus");
+            one
+        }
+
+        /// Have keys pressed and let go in a window, by their number, as another program does.
+        pub fn types(&self, w: &X11Window, keys: &[u8]) {
+            use px_display::x11::{conn::Conn, proto};
+            let stream = UnixStream::connect(&self.screen).unwrap();
+            let mut c = Conn::connect(stream, &Auth::default()).unwrap();
+            for (n, key) in keys.iter().enumerate() {
+                for code in [proto::EV_KEY_PRESS, proto::EV_KEY_RELEASE] {
+                    let mut e = [0u8; 32];
+                    (e[0], e[1]) = (code, *key);
+                    e[4] = u8::try_from(n * 2).unwrap() + (code - proto::EV_KEY_PRESS);
+                    c.send(proto::send_event(w.window_id(), 0, &e)).unwrap();
+                }
+            }
+            c.sync().unwrap();
+        }
+
+        pub fn focuses(&self, w: &X11Window) {
+            use px_display::x11::{conn::Conn, proto};
+            let stream = UnixStream::connect(&self.screen).unwrap();
+            let mut c = Conn::connect(stream, &Auth::default()).unwrap();
+            let mut e = [0u8; 32];
+            e[0] = proto::EV_FOCUS_IN;
+            c.send(proto::send_event(w.window_id(), 0, &e)).unwrap();
+            c.sync().unwrap();
         }
 
         pub fn turn(&self, on: bool) {
@@ -339,9 +424,9 @@ mod h {
             "org.a11y.Bus",
             "GetAddress",
         );
-        let asks = One::on(&desk.session, |_| None);
+        let asks = One::on(&desk.session, |_, _| None);
         let address = asks.ask(call).read().str().unwrap().to_owned();
-        One::on(&address, |_| None)
+        One::on(&address, |_, _| None)
     }
 }
 
@@ -592,4 +677,90 @@ fn a_program_that_reads_windows_reads_this_one_and_uses_it() {
     desk.turn(true);
     let app = desk.embedded();
     assert!(outline(&one, &app, h::ROOT).contains("heading Good shoes"));
+}
+
+#[test]
+fn an_input_method_has_the_keys_first_and_nothing_is_lost_without_it() {
+    use px_display::Display;
+    use px_ui::input::Preedit;
+
+    let Some(desk) = h::Desk::new() else { return };
+    let mut w = desk.window();
+    // Everything that is typed and composed, until nothing comes for a while.
+    let typed = |w: &mut px_display::x11::X11Window, for_ms: u64| {
+        let mut out = String::new();
+        loop {
+            let events = w.wait_events(Some(Duration::from_millis(for_ms))).unwrap();
+            if events.is_empty() {
+                return out;
+            }
+            for e in events {
+                match e {
+                    DisplayEvent::Ui(Event::Text(t)) => out += &t,
+                    DisplayEvent::Ui(Event::Preedit(Some(Preedit { text }))) => {
+                        out += &format!("[{text}]");
+                    }
+                    DisplayEvent::Ui(Event::Preedit(None)) => out += "[]",
+                    _ => {}
+                }
+            }
+        }
+    };
+    let (n, i, space, two, z) = (57, 31, 65, 11, 52);
+
+    // There is none.
+    desk.focuses(&w);
+    w.set_ime_allowed(true);
+    desk.types(&w, &[n, i]);
+    assert_eq!(typed(&mut w, 200), "ni");
+
+    let method = desk.method();
+    let heard = |name: &str| loop {
+        let m = method
+            .heard
+            .recv_timeout(Duration::from_secs(20))
+            .expect(name);
+        if m.member == name {
+            break m;
+        }
+    };
+    heard("CreateInputContext");
+    assert_eq!(heard("SetCapabilities").read().u32(), Some(9));
+    heard("FocusIn");
+    heard("SetCursorLocation");
+    desk.types(&w, &[n, i, space, two]);
+    assert_eq!(typed(&mut w, 300), "[n][ni][]\u{4f60}2");
+    w.set_ime_cursor_area(Rect::new(40, 60, 1, 20));
+    let m = heard("SetCursorLocation");
+    let mut r = m.read();
+    let mut at = || r.i32().unwrap();
+    assert_eq!([at(), at(), at(), at()], [40, 60, 1, 20]);
+
+    // One that says nothing holds nobody up for long, and what was typed is there in order.
+    desk.types(&w, &[two, z, two]);
+    assert_eq!(typed(&mut w, 1200), "2z2");
+    desk.types(&w, &[n]);
+    assert_eq!(typed(&mut w, 200), "n");
+
+    // Where nobody is to see what is typed it is not asked.
+    w.set_ime_allowed(false);
+    heard("FocusOut");
+    desk.types(&w, &[n, two]);
+    assert_eq!(typed(&mut w, 200), "n2");
+    assert!(
+        method
+            .heard
+            .try_iter()
+            .all(|m| m.member != "ProcessKeyEvent")
+    );
+
+    // And it goes in the middle of something.
+    w.set_ime_allowed(true);
+    heard("FocusIn");
+    desk.types(&w, &[n]);
+    assert_eq!(typed(&mut w, 200), "[n]");
+    method.say.end();
+    assert_eq!(typed(&mut w, 300), "[]");
+    desk.types(&w, &[n]);
+    assert_eq!(typed(&mut w, 200), "n");
 }

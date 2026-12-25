@@ -58,7 +58,7 @@ switch.
 
 ## Consequences
 
-- The next user of the client is input methods (IBus and Fcitx), which speak D-Bus as well.
+- The next user of the client is input methods, which speak D-Bus as well (ADR 102).
 - Every window opens a connection to the session's bus and a second one to the display server.
 - Tables have no grid (`Table`), so that programs which go through one by the cell can't. Where a
   letter is is not told, only where all of a text is. A program can't move the caret.
@@ -68,7 +68,7 @@ switch.
 
 ## Verification
 
-`crates/px-display/tests/atspi.rs`: a real window, real buses (`dbus-daemon`, which takes every message
+`crates/px-display/tests/bus.rs`: a real window, real buses (`dbus-daemon`, which takes every message
 apart and drops whoever sends a wrong one) and a desktop that is made in the test: nothing is said
 before anybody reads windows, then all of the window is read, headings are found, things are used
 and changes heard of, and it goes and comes back. Unit tests in `wire.rs`, `discover.rs`, `text.rs`.

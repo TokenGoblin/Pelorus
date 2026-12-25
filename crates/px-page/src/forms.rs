@@ -321,6 +321,13 @@ impl Filling {
         self.field().is_some_and(Control::is_writable)
     }
 
+    /// Whether nobody is to see what is typed.
+    #[must_use]
+    pub fn is_secret(&self) -> bool {
+        let is = |c: &Control| c.kind == Kind::Text(TextKind::Password);
+        self.field().is_some_and(is)
+    }
+
     // -- focus --------------------------------------------------------------------
 
     /// Give `node` the keyboard, or take it from whatever has it.

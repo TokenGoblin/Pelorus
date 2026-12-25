@@ -40,12 +40,15 @@ impl Say {
 
     /// Say it without ever waiting. A bus that has not taken thousands of messages has stopped,
     /// and we leave it.
-    pub fn say_now(&self, message: Message) {
-        let Some((_, bytes)) = self.ready(message) else {
-            return;
-        };
-        if let Err(TrySendError::Full(_)) = self.out.try_send(bytes) {
-            self.end();
+    pub fn say_now(&self, message: Message) -> Option<u32> {
+        let (serial, bytes) = self.ready(message)?;
+        match self.out.try_send(bytes) {
+            Ok(()) => Some(serial),
+            Err(TrySendError::Full(_)) => {
+                self.end();
+                None
+            }
+            Err(TrySendError::Disconnected(_)) => None,
         }
     }
 

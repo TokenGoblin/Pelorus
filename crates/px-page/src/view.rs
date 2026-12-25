@@ -1673,7 +1673,9 @@ impl View {
             self.out.push(FromPage::Cursor { page, cursor });
         }
         let caret = self.fill(|f, at| {
-            let caret = f.is_typing().then(|| f.caret_rect(at)).flatten()?;
+            // An input method is not to hear what nobody is to see.
+            let is_open = f.is_typing() && !f.is_secret();
+            let caret = is_open.then(|| f.caret_rect(at)).flatten()?;
             Some((px_of(caret.x), px_of(caret.y), px_of(caret.height)))
         });
         let caret = caret.flatten().or_else(|| self.caret_on_screen());

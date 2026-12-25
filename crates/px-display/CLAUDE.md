@@ -31,9 +31,10 @@ Full specification: `docs/build-spec.md`. Root working agreement:
 - `src/win32/uia.rs` says to Windows what is in the window (ADR 100). It is called on the
   system's threads: it touches `Shared` and nothing else of the window, holds no lock over a
   call, and does nothing itself (`WM_USED`). What can be tried without Windows is in `tree.rs`.
-- `src/bus/` says it to Linux (ADR 101), by a D-Bus client of our own, without `unsafe`. The window
-  never waits for a bus: `Shared` is all that it touches, and that only puts into a queue. What
+- `src/bus/` says it to Linux (ADR 101), and asks input methods there (ADR 102), by a D-Bus client
+  of our own, without `unsafe`. The window
+  never waits for a bus: `Shared` and `Method` are all that it touches, and that only puts into a queue. What
   comes from a bus is read as if anybody had sent it (fuzz target `bus_message`).
-- Tests: `tests/atspi.rs` needs a `dbus-daemon` besides, and skips as loudly. `tests/xvfb.rs` starts a real Xvfb per test and skips (loudly) without
+- Tests: `tests/bus.rs` needs a `dbus-daemon` besides, and skips as loudly. `tests/xvfb.rs` starts a real Xvfb per test and skips (loudly) without
   one. `px-chrome-demo` (`--features demo`) shows the chrome in a window.
 - Every window is a squircle (ui-direction.md): `WindowOptions` carries a `WindowShape` by default; `ShapeMode` says how it was realised and nothing falls back to a rectangle silently. See docs/research/phase-18-squircle-windows.md.
