@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::os::unix::net::UnixStream;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use px_paint::raster::Canvas;
@@ -10,12 +11,14 @@ use px_ui::input::{
     WindowAction,
 };
 use px_ui::platform::{PlatformError, PlatformWindow};
+use px_ui::tell::Told;
 
 use super::conn::{Conn, RawEvent, Wait};
 use super::discover::Auth;
 use super::drop;
 use super::keys::{self, KeyMap};
 use super::proto::{self, Reader};
+use crate::bus::atspi::Shared;
 use crate::{Display, DisplayError, DisplayEvent, Mask, WindowKind, WindowOptions, WindowShape};
 
 /// Logical pixels one wheel detent scrolls.
@@ -27,7 +30,7 @@ const MAX_CLIPBOARD: u32 = 1 << 20;
 /// The most of the desktop's resources that is read, in words of four bytes.
 const MAX_RESOURCES: u32 = 1 << 16;
 
-const ATOM_NAMES: [&str; 24] = [
+const ATOM_NAMES: [&str; 25] = [
     "WM_PROTOCOLS",
     "WM_DELETE_WINDOW",
     "_NET_WM_NAME",
@@ -53,6 +56,7 @@ const ATOM_NAMES: [&str; 24] = [
     "_NET_WM_STATE_FULLSCREEN",
     "_NET_WM_MOVERESIZE",
     "_NET_WM_ICON",
+    "_PX_USED",
 ];
 
 /// How the window outline is realised on this display. Chosen once, at creation.
@@ -106,6 +110,7 @@ struct Atoms {
     full_screen: u32,
     move_resize: u32,
     icon: u32,
+    used: u32,
     dnd: drop::Names,
 }
 
@@ -145,6 +150,8 @@ pub struct X11Window {
     clip: Option<String>,
     tried_string: bool,
     failed: Option<DisplayError>,
+    /// What programs that read the window to somebody are told (ADR 101).
+    told: Option<Arc<Shared>>,
     /// A key that was let go, until it is known whether it only repeats.
     released: Option<proto::InputEv>,
 }
@@ -360,8 +367,50 @@ impl X11Window {
             tried_string: false,
             failed: None,
             released: None,
+            told: None,
             held: drop::Held::default(),
         })
+    }
+
+    /// Let programs that read windows to somebody, or use them for somebody, know of this one,
+    /// once there are any: they are asked for on the `session`'s bus. `waking` is another
+    /// connection to the display, by which their thread makes this one look up. Without
+    /// either the window is as it is, and is not read.
+    pub fn may_be_read(&mut self, name: &str, session: UnixStream, waking: (UnixStream, Auth)) {
+        let Ok(conn) = Conn::connect(waking.0, &waking.1) else {
+            return;
+        };
+        let (conn, wid, used) = (Mutex::new(conn), self.wid, self.atoms.used);
+        let wake = move || {
+            let mut conn = conn.lock().unwrap_or_else(PoisonError::into_inner);
+            // What the server says to all is not for this one.
+            let _ = conn.fill(Wait::Poll).and_then(|_| conn.drain_buffered());
+            conn.events.clear();
+            conn.errors.clear();
+            let event = proto::client_message_event(wid, used, [0; 5]);
+            let _ = conn.send(proto::send_event(wid, 0, &event));
+        };
+        let shared = Shared::new(name, Box::new(wake));
+        shared.begin(session);
+        self.told = Some(shared);
+    }
+
+    /// Say where on the screen the window is, to those who have asked what is in it.
+    fn say_where(&mut self) -> Result<(), DisplayError> {
+        let Some(told) = self.told.clone().filter(|t| t.is_asked()) else {
+            return Ok(());
+        };
+        let (x, y) = self.corner()?;
+        told.is_at((i32::from(x), i32::from(y)));
+        Ok(())
+    }
+
+    /// Where the window is on the screen. Asked for each time, since it is moved by others.
+    fn corner(&mut self) -> Result<(i16, i16), DisplayError> {
+        let root = self.conn.setup.root;
+        let ask = proto::translate_coordinates(self.wid, root, 0, 0);
+        let both = self.conn.round_trip(ask)?.u32_at(12).unwrap_or(0);
+        Ok((both as i16, (both >> 16) as i16))
     }
 
     /// X errors the server reported for requests nobody waited on. Draining
@@ -513,6 +562,9 @@ impl X11Window {
                 let detail = r.u8_at(1).unwrap_or(0);
                 // Normal or WhileGrabbed, and not a pointer-only notification.
                 if matches!(mode, 0 | 3) && !matches!(detail, 4..=6) {
+                    if let Some(told) = &self.told {
+                        told.is_active(ev.code == proto::EV_FOCUS_IN);
+                    }
                     self.out.push_back(DisplayEvent::Ui(Event::WindowFocus(
                         ev.code == proto::EV_FOCUS_IN,
                     )));
@@ -528,6 +580,7 @@ impl X11Window {
                 self.out.push_back(DisplayEvent::Redraw(rect));
             }
             proto::EV_CONFIGURE => {
+                self.say_where()?;
                 let size = Size::new(
                     i32::from(r.u16_at(20).unwrap_or(0)),
                     i32::from(r.u16_at(22).unwrap_or(0)),
@@ -545,6 +598,17 @@ impl X11Window {
                 let (ty, w) = proto::client_message_words(raw);
                 if ty == self.atoms.wm_protocols && w.first() == Some(&self.atoms.delete) {
                     self.out.push_back(DisplayEvent::Close);
+                }
+                if ty == self.atoms.used
+                    && let Some(told) = self.told.clone()
+                {
+                    if told.is_newly_asked() {
+                        self.out.push_back(DisplayEvent::Ui(Event::Listened));
+                        self.say_where()?;
+                    }
+                    for (id, how) in told.take_used() {
+                        self.out.push_back(DisplayEvent::Ui(Event::Used(id, how)));
+                    }
                 }
                 self.dragged(ty, w)?;
             }
@@ -735,13 +799,7 @@ impl X11Window {
         let names = self.atoms.dnd;
         let mut corner = (0, 0);
         if names.is_position(ty) {
-            // Where the window is on the screen is asked for each time, since it is moved by
-            // others.
-            let root = self.conn.setup.root;
-            let ask = proto::translate_coordinates(self.wid, root, 0, 0);
-            let r = self.conn.round_trip(ask)?;
-            let both = r.u32_at(12).unwrap_or(0);
-            corner = (both as i16, (both >> 16) as i16);
+            corner = self.corner()?;
         }
         let scale = self.scale;
         let local = |x: i32, y: i32| {
@@ -967,6 +1025,7 @@ fn intern_all(conn: &mut Conn) -> Result<Atoms, DisplayError> {
         full_screen: g(21),
         move_resize: g(22),
         icon: g(23),
+        used: g(24),
         dnd: drop::Names::of(ids.get(ATOM_NAMES.len()..).unwrap_or_default()),
     };
     if ids.len() != ATOM_NAMES.len() + drop::ATOM_NAMES.len()
@@ -1250,6 +1309,12 @@ impl PlatformWindow for X11Window {
         self.note(r.map(|_| ()));
     }
 
+    fn tell(&mut self, all: Told) {
+        if let Some(told) = &self.told {
+            told.tell(all);
+        }
+    }
+
     fn is_maximised(&self) -> bool {
         self.maximised
     }
@@ -1320,6 +1385,9 @@ impl Display for X11Window {
 
 impl Drop for X11Window {
     fn drop(&mut self) {
+        if let Some(told) = &self.told {
+            told.end();
+        }
         let _ = self.conn.send(proto::destroy_window(self.wid));
     }
 }

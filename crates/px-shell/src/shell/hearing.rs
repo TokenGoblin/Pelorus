@@ -155,6 +155,10 @@ fn thing_of(doc: DocId, t: &heard::Thing, parent: Id, corner: (i32, i32), view: 
             least: a.least,
             most: a.most,
         }),
+        caret: t.caret.zip(t.value.as_ref()).map(|(at, v)| {
+            let long = v.as_str().chars().count();
+            at.map(|n| usize::try_from(n).unwrap_or(long).min(long))
+        }),
         is: marks_of(t.is),
     }
 }
@@ -376,6 +380,7 @@ mod tests {
             open: None,
             chosen: None,
             amount: None,
+            caret: Some([u32::MAX, 0]),
             is: heard::Marks(u32::MAX),
         }
     }

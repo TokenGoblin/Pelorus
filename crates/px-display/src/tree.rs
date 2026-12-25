@@ -50,6 +50,8 @@ pub enum News {
     Open(Id, bool, bool),
     Chosen(Id, bool, bool),
     Amount(Id, Amount, Amount),
+    /// Something else is chosen in the field that is typed in, or the caret is elsewhere.
+    Caret(Id, [usize; 2]),
     /// What is worth saying unasked: something in this has changed.
     Live(Id),
 }
@@ -102,6 +104,36 @@ impl Tree {
     #[must_use]
     pub fn is_said(&self, id: Id) -> bool {
         self.nodes.get(&id).is_some_and(|n| n.is_said)
+    }
+
+    /// What is in it, in order, without what it says itself already.
+    #[must_use]
+    pub fn inner(&self, id: Id) -> Vec<Id> {
+        let all = self.nodes.get(&id).map(|n| n.inner.as_slice());
+        let mut all = all.unwrap_or_default().to_vec();
+        all.retain(|id| !self.is_said(*id));
+        all
+    }
+
+    /// It and all that is in it, as it is read, without what is said already.
+    #[must_use]
+    pub fn under(&self, id: Id) -> Vec<Id> {
+        let mut out = Vec::new();
+        let mut rest = vec![id];
+        while let Some(id) = rest.pop() {
+            if self.nodes.contains_key(&id) {
+                out.push(id);
+                rest.extend(self.inner(id).into_iter().rev());
+            }
+        }
+        out
+    }
+
+    /// All that are this.
+    #[must_use]
+    pub fn of_kind(&self, kind: Kind) -> Vec<Id> {
+        let all = self.nodes.values().filter(|n| n.thing.kind == kind);
+        all.map(|n| n.thing.id).collect()
     }
 
     #[must_use]
@@ -196,6 +228,11 @@ impl Tree {
                 && a != b
             {
                 out.push(News::Amount(id, a, b));
+            }
+            if was.caret != now.caret
+                && let Some(at) = now.caret
+            {
+                out.push(News::Caret(id, at));
             }
         }
         if out.len() > MOST_NEWS {

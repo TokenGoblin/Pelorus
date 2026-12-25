@@ -82,7 +82,15 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
 #[cfg(unix)]
 fn open(opts: &WindowOptions) -> Result<px_display::x11::X11Window, String> {
     let (stream, auth) = px_display::x11::discover::open().map_err(|e| e.to_string())?;
-    px_display::x11::X11Window::connect(stream, &auth, opts).map_err(|e| e.to_string())
+    let window = px_display::x11::X11Window::connect(stream, &auth, opts);
+    let mut window = window.map_err(|e| e.to_string())?;
+    // A desktop without a bus has nobody on it who reads windows.
+    if let Some(session) = px_display::bus::discover::session()
+        && let Ok(waking) = px_display::x11::discover::open()
+    {
+        window.may_be_read(px_brand::PRODUCT_NAME, session, waking);
+    }
+    Ok(window)
 }
 
 #[cfg(windows)]

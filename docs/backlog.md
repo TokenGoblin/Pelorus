@@ -2269,12 +2269,16 @@ ones that sites miss most first:
   have a copy of (ADR 070), and what would mend it is `unsafe` there. Few pages make a text
   that long in this way.
 
-## What a screen reader is not told yet (ADR 100)
+## What a screen reader is not told yet (ADR 100, ADR 101)
 
-- On Linux nothing: that is AT-SPI over D-Bus, and its own decision.
 - On Windows there is no text pattern, so nothing is read by the letter, the word or the line,
-  and the caret in a field is not told of. Tables have no grid pattern, lists no selection
-  pattern, and what is in a frame comes after the page and not at the frame.
+  and the caret in a field is not told of, though the window knows it now. Lists have no
+  selection pattern.
+- Tables are rows and cells, with no grid, on both. What is in a frame comes after the page and
+  not at the frame.
+- On Linux it is not told where each letter of a text is, no program can move the caret, and
+  `Cache` answers that there is nothing, so that everything is asked for by itself.
+- Orca has not been tried. The library that it goes by reads and uses a page.
 - The options of a `<select>` are told of and can be taken, and have no place, also while the menu
   is open.
 - A slider that a page made itself (`role=slider`) can be read and not set.

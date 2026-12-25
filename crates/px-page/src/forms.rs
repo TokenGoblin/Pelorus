@@ -245,6 +245,21 @@ impl Filling {
         Some(self.edit.selection().unwrap_or((caret, caret)))
     }
 
+    /// The field that is typed in, and what is chosen of what is in it: from where that began
+    /// to where the caret is, in characters.
+    #[must_use]
+    pub(crate) fn typed_at(&self) -> Option<(NodeId, [u32; 2])> {
+        let node = self.field()?.node;
+        let caret = self.edit.cursor();
+        let (from, to) = self.edit.selection().unwrap_or((caret, caret));
+        let from = if from == caret { to } else { from };
+        let count = |at: usize| {
+            let before = self.edit.text().get(..at).unwrap_or("");
+            u32::try_from(before.chars().count()).unwrap_or(u32::MAX)
+        };
+        Some((node, [count(from), count(caret)]))
+    }
+
     /// Choose text in that field.
     pub fn choose_text(&mut self, node: NodeId, from: usize, to: usize) {
         if self.field().is_some_and(|c| c.node == node) {

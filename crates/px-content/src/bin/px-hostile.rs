@@ -243,6 +243,7 @@ fn act<R: std::io::Read, W: std::io::Write>(
                     least: i64::MAX,
                     most: i64::MIN,
                 }),
+                caret: Some([9, u32::MAX]),
                 is: Marks(u32::MAX),
             };
             for _ in 0..99 {
