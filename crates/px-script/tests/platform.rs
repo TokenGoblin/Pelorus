@@ -206,6 +206,25 @@ fn a_page_is_told_no_and_the_same_as_everybody() {
     );
 }
 
+/// Shops ask to send news before they look whether that is there.
+#[test]
+fn a_page_may_put_nothing_on_the_screen_and_nobody_is_asked() {
+    let mut p = Page::new("");
+    p.run(
+        "var log = [Notification.permission, 'Notification' in window, Notification.maxActions]; \
+         Notification.requestPermission(v => log.push('told ' + v)).then(v => log.push(v)); \
+         const n = new Notification('News', {body: 'much', tag: 1, icon: 'a.png'}); \
+         log.push(n.title, n.body, n.tag, n instanceof EventTarget); \
+         n.onshow = () => log.push('shown'); n.onerror = e => log.push(e.type, e.target === n); n.close(); \
+         try { Notification('x') } catch (e) { log.push(e.name) }",
+    );
+    finish(&mut p);
+    assert_eq!(
+        p.run("log.join()"),
+        "denied,true,0,News,much,1,true,TypeError,denied,told denied,error,true"
+    );
+}
+
 #[test]
 fn a_page_puts_off_work() {
     let mut p = Page::new("");

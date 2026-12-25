@@ -2815,6 +2815,25 @@ impl ::std::default::Default for WorkerOptions {
     }
 }
 
+/// IDL dictionary `NotificationOptions`.
+/// Script-object conversion order: NotificationOptions.body, NotificationOptions.tag.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct NotificationOptions {
+    /// `body`
+    pub body: DOMString,
+    /// `tag`
+    pub tag: DOMString,
+}
+impl ::std::default::Default for NotificationOptions {
+    fn default() -> Self {
+        NotificationOptions {
+            body: ::std::string::String::from(""),
+            tag: ::std::string::String::from(""),
+        }
+    }
+}
+
 /// IDL dictionary `DragEventInit`.
 /// Script-object conversion order: EventInit.bubbles, EventInit.cancelable, EventInit.composed, UIEventInit.detail, UIEventInit.view, EventModifierInit.altKey, EventModifierInit.ctrlKey, EventModifierInit.metaKey, EventModifierInit.shiftKey, MouseEventInit.button, MouseEventInit.buttons, MouseEventInit.clientX, MouseEventInit.clientY, MouseEventInit.movementX, MouseEventInit.movementY, MouseEventInit.relatedTarget, MouseEventInit.screenX, MouseEventInit.screenY, DragEventInit.dataTransfer.
 #[allow(non_camel_case_types)]
@@ -11127,6 +11146,31 @@ pub trait PermissionStatusHost: EventTargetHost {
     fn state(&mut self, this: rt::Handle<PermissionStatus>) -> rt::HostResult<DOMString>;
     /// Getter for `name`.
     fn name(&mut self, this: rt::Handle<PermissionStatus>) -> rt::HostResult<DOMString>;
+}
+
+/// Interface `Notification`, exposed in Window.
+#[allow(non_camel_case_types)]
+pub enum Notification {}
+impl Notification {
+    pub const NAME: &'static str = "Notification";
+}
+impl rt::Upcast<EventTarget> for Notification {}
+
+/// What the host implements for `Notification`.
+#[allow(non_camel_case_types)]
+pub trait NotificationHost: EventTargetHost {
+    /// Getter for `permission`.
+    fn permission(&mut self) -> rt::HostResult<DOMString>;
+    /// Getter for `maxActions`.
+    fn max_actions(&mut self) -> rt::HostResult<u32>;
+    /// Getter for `title`.
+    fn title(&mut self, this: rt::Handle<Notification>) -> rt::HostResult<DOMString>;
+    /// Getter for `body`.
+    fn body(&mut self, this: rt::Handle<Notification>) -> rt::HostResult<DOMString>;
+    /// Getter for `tag`.
+    fn tag(&mut self, this: rt::Handle<Notification>) -> rt::HostResult<DOMString>;
+    /// Operation.
+    fn close(&mut self, this: rt::Handle<Notification>) -> rt::HostResult<()>;
 }
 
 /// Interface `StorageManager`, exposed in Window.

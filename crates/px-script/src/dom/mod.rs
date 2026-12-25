@@ -2494,6 +2494,23 @@ impl ScriptHost for Page {
         asks::query(ctx, page, &asked)
     }
 
+    fn notification_construct(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        title: String,
+        options: host::NotificationOptions,
+    ) -> JsResult<H<host::Notification>> {
+        Ok(asks::notify(ctx, page, title, options))
+    }
+
+    fn notification_requestpermission(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        tell: JsValue,
+    ) -> JsResult<JsValue> {
+        asks::may_notify(ctx, page, &tell)
+    }
+
     fn storagemanager_persisted(
         ctx: &mut Context,
         _: &Rc<RefCell<Self>>,

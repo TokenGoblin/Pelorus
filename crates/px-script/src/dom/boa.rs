@@ -2266,6 +2266,7 @@ pub static INTERFACES: &[Interface] = &[
     Interface { name: "MessagePort", chain: &["MessagePort", "EventTarget"] },
     Interface { name: "Node", chain: &["Node", "EventTarget"] },
     Interface { name: "NodeRange", chain: &["NodeRange", "AbstractRange"] },
+    Interface { name: "Notification", chain: &["Notification", "EventTarget"] },
     Interface { name: "OffscreenCanvas", chain: &["OffscreenCanvas", "EventTarget"] },
     Interface { name: "OffscreenCanvasRenderingContext2D", chain: &["OffscreenCanvasRenderingContext2D", "CanvasRenderingContext2D"] },
     Interface { name: "PageTransitionEvent", chain: &["PageTransitionEvent", "Event"] },
@@ -2438,7 +2439,7 @@ pub static UNSUPPORTED: &[&str] = &[
 
 /// Everything the glue needs from the embedder: all the host traits, what
 /// runs script, and the questions a handle cannot answer for itself.
-pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectHost + AnimationTimelineHost + BarPropHost + BlobHost + ByteLengthQueuingStrategyHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CanvasGradientHost + CanvasPatternHost + CanvasRenderingContext2DHost + CaretPositionHost + CountQueuingStrategyHost + CryptoHost + CryptoKeyHost + CustomElementRegistryHost + CustomStateSetHost + DOMImplementationHost + DOMMatrixReadOnlyHost + DOMParserHost + DOMPointReadOnlyHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringListHost + DOMStringMapHost + DOMTokenListHost + DataTransferHost + DataTransferItemHost + DataTransferItemListHost + ElementInternalsHost + EventHost + EventTargetHost + FileListHost + FontFaceHost + FormDataHost + FramedLocationHost + FramedWindowHost + HTMLCollectionHost + HeadersHost + HistoryHost + IDBCursorHost + IDBFactoryHost + IDBIndexHost + IDBKeyRangeHost + IDBObjectStoreHost + IdleDeadlineHost + ImageBitmapHost + ImageDataHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + LockHost + LockManagerHost + MediaErrorHost + MediaListHost + MessageChannelHost + MimeTypeHost + MimeTypeArrayHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + Path2DHost + PerformanceEntryHost + PerformanceNavigationHost + PerformanceObserverHost + PerformanceObserverEntryListHost + PerformanceTimingHost + PermissionsHost + PluginHost + PluginArrayHost + ReadableByteStreamControllerHost + ReadableStreamHost + ReadableStreamDefaultControllerHost + ReadableStreamDefaultReaderHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + SVGAnimatedLengthHost + SVGAnimatedNumberHost + SVGAnimatedRectHost + SVGAnimatedStringHost + SVGAnimatedTransformListHost + SVGLengthHost + SVGNumberHost + SVGPointListHost + SVGTransformHost + SVGTransformListHost + SchedulerHost + ScreenHost + SelectionHost + StorageHost + StorageManagerHost + StyleSheetHost + StyleSheetListHost + SubtleCryptoHost + TextDecoderHost + TextDecoderStreamHost + TextEncoderHost + TextEncoderStreamHost + TextMetricsHost + TimeRangesHost + TransformStreamHost + TransformStreamDefaultControllerHost + TreeWalkerHost + URLHost + URLSearchParamsHost + UserActivationHost + ValidityStateHost + WritableStreamHost + WritableStreamDefaultControllerHost + WritableStreamDefaultWriterHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + ConsoleHost + AbortSignalHost + AnimationHost + AnimationEventHost + AnimationPlaybackEventHost + BeforeUnloadEventHost + BroadcastChannelHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + ClipboardEventHost + CloseEventHost + CommandEventHost + CustomEventHost + DOMMatrixHost + DOMPointHost + DOMRectHost + DocumentTimelineHost + ErrorEventHost + EventSourceHost + FileHost + FileReaderHost + FontFaceSetHost + FormDataEventHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + IDBCursorWithValueHost + IDBDatabaseHost + IDBRequestHost + IDBTransactionHost + IDBVersionChangeEventHost + KeyframeEffectHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + OffscreenCanvasHost + OffscreenCanvasRenderingContext2DHost + PageTransitionEventHost + PerformanceHost + PerformanceMarkHost + PerformanceMeasureHost + PerformanceNavigationTimingHost + PermissionStatusHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + ScreenOrientationHost + StorageEventHost + SubmitEventHost + TextTrackHost + ToggleEventHost + TransitionEventHost + UIEventHost + VisualViewportHost + WebSocketHost + WindowHost + WorkerHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + IDBOpenDBRequestHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + StaticRangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + DragEventHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + SVGClipPathElementHost + SVGDescElementHost + SVGGradientElementHost + SVGGraphicsElementHost + SVGMarkerElementHost + SVGMaskElementHost + SVGMetadataElementHost + SVGPatternElementHost + SVGScriptElementHost + SVGStopElementHost + SVGStyleElementHost + SVGTitleElementHost + HTMLAudioElementHost + HTMLVideoElementHost + SVGAElementHost + SVGDefsElementHost + SVGForeignObjectElementHost + SVGGElementHost + SVGGeometryElementHost + SVGImageElementHost + SVGLinearGradientElementHost + SVGRadialGradientElementHost + SVGSVGElementHost + SVGSwitchElementHost + SVGSymbolElementHost + SVGTextContentElementHost + SVGUseElementHost + SVGCircleElementHost + SVGEllipseElementHost + SVGLineElementHost + SVGPathElementHost + SVGPolygonElementHost + SVGPolylineElementHost + SVGRectElementHost + SVGTextPathElementHost + SVGTextPositioningElementHost + SVGTSpanElementHost + SVGTextElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
+pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectHost + AnimationTimelineHost + BarPropHost + BlobHost + ByteLengthQueuingStrategyHost + CSSHost + CSSRuleHost + CSSRuleListHost + CSSStyleDeclarationHost + CanvasGradientHost + CanvasPatternHost + CanvasRenderingContext2DHost + CaretPositionHost + CountQueuingStrategyHost + CryptoHost + CryptoKeyHost + CustomElementRegistryHost + CustomStateSetHost + DOMImplementationHost + DOMMatrixReadOnlyHost + DOMParserHost + DOMPointReadOnlyHost + DOMRectListHost + DOMRectReadOnlyHost + DOMStringListHost + DOMStringMapHost + DOMTokenListHost + DataTransferHost + DataTransferItemHost + DataTransferItemListHost + ElementInternalsHost + EventHost + EventTargetHost + FileListHost + FontFaceHost + FormDataHost + FramedLocationHost + FramedWindowHost + HTMLCollectionHost + HeadersHost + HistoryHost + IDBCursorHost + IDBFactoryHost + IDBIndexHost + IDBKeyRangeHost + IDBObjectStoreHost + IdleDeadlineHost + ImageBitmapHost + ImageDataHost + IntersectionObserverHost + IntersectionObserverEntryHost + LocationHost + LockHost + LockManagerHost + MediaErrorHost + MediaListHost + MessageChannelHost + MimeTypeHost + MimeTypeArrayHost + MutationObserverHost + MutationRecordHost + NamedNodeMapHost + NavigatorHost + NodeIteratorHost + NodeListHost + Path2DHost + PerformanceEntryHost + PerformanceNavigationHost + PerformanceObserverHost + PerformanceObserverEntryListHost + PerformanceTimingHost + PermissionsHost + PluginHost + PluginArrayHost + ReadableByteStreamControllerHost + ReadableStreamHost + ReadableStreamDefaultControllerHost + ReadableStreamDefaultReaderHost + RequestHost + ResizeObserverHost + ResizeObserverEntryHost + ResizeObserverSizeHost + ResponseHost + SVGAnimatedLengthHost + SVGAnimatedNumberHost + SVGAnimatedRectHost + SVGAnimatedStringHost + SVGAnimatedTransformListHost + SVGLengthHost + SVGNumberHost + SVGPointListHost + SVGTransformHost + SVGTransformListHost + SchedulerHost + ScreenHost + SelectionHost + StorageHost + StorageManagerHost + StyleSheetHost + StyleSheetListHost + SubtleCryptoHost + TextDecoderHost + TextDecoderStreamHost + TextEncoderHost + TextEncoderStreamHost + TextMetricsHost + TimeRangesHost + TransformStreamHost + TransformStreamDefaultControllerHost + TreeWalkerHost + URLHost + URLSearchParamsHost + UserActivationHost + ValidityStateHost + WritableStreamHost + WritableStreamDefaultControllerHost + WritableStreamDefaultWriterHost + XMLSerializerHost + XPathEvaluatorHost + XPathExpressionHost + XPathResultHost + ConsoleHost + AbortSignalHost + AnimationHost + AnimationEventHost + AnimationPlaybackEventHost + BeforeUnloadEventHost + BroadcastChannelHost + CSSFontFaceRuleHost + CSSGroupingRuleHost + CSSImportRuleHost + CSSKeyframeRuleHost + CSSKeyframesRuleHost + CSSNamespaceRuleHost + CSSNestedDeclarationsHost + CSSStyleSheetHost + ClipboardEventHost + CloseEventHost + CommandEventHost + CustomEventHost + DOMMatrixHost + DOMPointHost + DOMRectHost + DocumentTimelineHost + ErrorEventHost + EventSourceHost + FileHost + FileReaderHost + FontFaceSetHost + FormDataEventHost + HTMLFormControlsCollectionHost + HTMLOptionsCollectionHost + HashChangeEventHost + IDBCursorWithValueHost + IDBDatabaseHost + IDBRequestHost + IDBTransactionHost + IDBVersionChangeEventHost + KeyframeEffectHost + MediaQueryListHost + MediaQueryListEventHost + MessageEventHost + MessagePortHost + NodeHost + NodeRangeHost + NotificationHost + OffscreenCanvasHost + OffscreenCanvasRenderingContext2DHost + PageTransitionEventHost + PerformanceHost + PerformanceMarkHost + PerformanceMeasureHost + PerformanceNavigationTimingHost + PermissionStatusHost + PopStateEventHost + ProgressEventHost + PromiseRejectionEventHost + RadioNodeListHost + ScreenOrientationHost + StorageEventHost + SubmitEventHost + TextTrackHost + ToggleEventHost + TransitionEventHost + UIEventHost + VisualViewportHost + WebSocketHost + WindowHost + WorkerHost + XMLHttpRequestEventTargetHost + AttrHost + CSSConditionRuleHost + CSSLayerBlockRuleHost + CSSStartingStyleRuleHost + CSSStyleRuleHost + CharacterDataHost + CompositionEventHost + DocumentHost + DocumentFragmentHost + DocumentTypeHost + ElementHost + FocusEventHost + IDBOpenDBRequestHost + InputEventHost + KeyboardEventHost + MouseEventHost + RangeHost + StaticRangeHost + XMLHttpRequestHost + XMLHttpRequestUploadHost + CSSContainerRuleHost + CSSMediaRuleHost + CSSSupportsRuleHost + CommentHost + DragEventHost + HTMLElementHost + MathMLElementHost + PointerEventHost + ProcessingInstructionHost + SVGElementHost + ShadowRootHost + TextHost + WheelEventHost + XMLDocumentHost + CDATASectionHost + HTMLAnchorElementHost + HTMLAreaElementHost + HTMLBRElementHost + HTMLBaseElementHost + HTMLBodyElementHost + HTMLButtonElementHost + HTMLCanvasElementHost + HTMLDListElementHost + HTMLDataElementHost + HTMLDataListElementHost + HTMLDetailsElementHost + HTMLDialogElementHost + HTMLDirectoryElementHost + HTMLDivElementHost + HTMLEmbedElementHost + HTMLFieldSetElementHost + HTMLFontElementHost + HTMLFormElementHost + HTMLHRElementHost + HTMLHeadElementHost + HTMLHeadingElementHost + HTMLHtmlElementHost + HTMLIFrameElementHost + HTMLImageElementHost + HTMLInputElementHost + HTMLLIElementHost + HTMLLabelElementHost + HTMLLegendElementHost + HTMLLinkElementHost + HTMLMapElementHost + HTMLMediaElementHost + HTMLMenuElementHost + HTMLMetaElementHost + HTMLMeterElementHost + HTMLModElementHost + HTMLOListElementHost + HTMLObjectElementHost + HTMLOptGroupElementHost + HTMLOptionElementHost + HTMLOutputElementHost + HTMLParagraphElementHost + HTMLParamElementHost + HTMLPictureElementHost + HTMLPreElementHost + HTMLProgressElementHost + HTMLQuoteElementHost + HTMLScriptElementHost + HTMLSelectElementHost + HTMLSlotElementHost + HTMLSourceElementHost + HTMLSpanElementHost + HTMLStyleElementHost + HTMLTableCaptionElementHost + HTMLTableCellElementHost + HTMLTableColElementHost + HTMLTableElementHost + HTMLTableRowElementHost + HTMLTableSectionElementHost + HTMLTemplateElementHost + HTMLTextAreaElementHost + HTMLTimeElementHost + HTMLTitleElementHost + HTMLUListElementHost + HTMLUnknownElementHost + SVGClipPathElementHost + SVGDescElementHost + SVGGradientElementHost + SVGGraphicsElementHost + SVGMarkerElementHost + SVGMaskElementHost + SVGMetadataElementHost + SVGPatternElementHost + SVGScriptElementHost + SVGStopElementHost + SVGStyleElementHost + SVGTitleElementHost + HTMLAudioElementHost + HTMLVideoElementHost + SVGAElementHost + SVGDefsElementHost + SVGForeignObjectElementHost + SVGGElementHost + SVGGeometryElementHost + SVGImageElementHost + SVGLinearGradientElementHost + SVGRadialGradientElementHost + SVGSVGElementHost + SVGSwitchElementHost + SVGSymbolElementHost + SVGTextContentElementHost + SVGUseElementHost + SVGCircleElementHost + SVGEllipseElementHost + SVGLineElementHost + SVGPathElementHost + SVGPolygonElementHost + SVGPolylineElementHost + SVGRectElementHost + SVGTextPathElementHost + SVGTextPositioningElementHost + SVGTSpanElementHost + SVGTextElementHost + AudioHost + ImageHost + OptionHost + Sized + 'static {
     /// The most derived interface of the object `index`/`generation`, when it
     /// is more specific than the static type of the place it was returned
     /// from (a `Node` that is an `Element`). It must name `static_interface`
@@ -2807,6 +2808,8 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     fn keyframeeffect_setkeyframes(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<KeyframeEffect>, keyframes: JsValue) -> JsResult<()>;
     fn messageevent_get_ports(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<MessageEvent>) -> JsResult<JsValue>;
     fn messageport_postmessage(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<MessagePort>, message: JsValue, options: JsValue) -> JsResult<()>;
+    fn notification_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, title: DOMString, options: NotificationOptions) -> JsResult<rt::Handle<Notification>>;
+    fn notification_requestpermission(ctx: &mut Context, host: &Rc<RefCell<Self>>, deprecated_callback: JsValue) -> JsResult<JsValue>;
     fn offscreencanvas_getcontext(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<OffscreenCanvas>, context_id: DOMString, options: JsValue) -> JsResult<JsValue>;
     fn offscreencanvas_transfertoimagebitmap(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<OffscreenCanvas>) -> JsResult<JsValue>;
     fn offscreencanvas_converttoblob(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<OffscreenCanvas>, options: JsValue) -> JsResult<JsValue>;
@@ -3929,6 +3932,16 @@ fn dict_workeroptions<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult
         name: m0,
         r#type: m1,
         credentials: m2,
+    })
+}
+#[allow(dead_code)]
+fn dict_notificationoptions<H: ScriptHost>(ctx: &mut Context, v: &JsValue) -> JsResult<NotificationOptions> {
+    must_be_dictionary(v)?;
+    let m0 = { let m = member(ctx, v, "body")?; if m.is_undefined() { ::std::string::String::from("") } else { conv_string((&m), ctx, false)? } };
+    let m1 = { let m = member(ctx, v, "tag")?; if m.is_undefined() { ::std::string::String::from("") } else { conv_string((&m), ctx, false)? } };
+    Ok(NotificationOptions {
+        body: m0,
+        tag: m1,
     })
 }
 #[allow(dead_code)]
@@ -16107,6 +16120,74 @@ fn noderange_get_endcontainer<H: ScriptHost>(this: &JsValue, args: &[JsValue], c
     let this = this_handle::<H, NodeRange>(ctx, this, NodeRange::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as NodeRangeHost>::end_container(h, this))?;
     let r = wrap::<H, _>(ctx, Node::NAME, r)?;
+    Ok(r)
+}
+fn notification_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    must_be_new(this)?;
+    if let Some(realm) = left_behind(ctx) { return there(ctx, realm, notification_construct::<H>, this, args); }
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => dict_notificationoptions::<H>(ctx, v)?, _ => ::std::default::Default::default() };
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::notification_construct(ctx, &host, a0, a1)?;
+    let r = wrap::<H, _>(ctx, Notification::NAME, r)?;
+    subclass(ctx, this, &r)?;
+    Ok(r)
+}
+fn notification_get_permission<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let _ = this;
+    let r = with_host::<H, _>(ctx, |h| <H as NotificationHost>::permission(h))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn notification_get_maxactions<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    let _ = this;
+    let r = with_host::<H, _>(ctx, |h| <H as NotificationHost>::max_actions(h))?;
+    let r = JsValue::from(r as f64);
+    Ok(r)
+}
+fn notification_get_title<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, notification_get_title::<H>, this, args); }
+    let this = this_handle::<H, Notification>(ctx, this, Notification::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as NotificationHost>::title(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn notification_get_body<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, notification_get_body::<H>, this, args); }
+    let this = this_handle::<H, Notification>(ctx, this, Notification::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as NotificationHost>::body(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn notification_get_tag<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, notification_get_tag::<H>, this, args); }
+    let this = this_handle::<H, Notification>(ctx, this, Notification::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as NotificationHost>::tag(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn notification_requestpermission<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = this;
+    let a0 = args.get(0).cloned().unwrap_or_default();
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::notification_requestpermission(ctx, &host, a0)?;
+    let r = r;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn notification_close<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, notification_close::<H>, this, args); }
+    let this = this_handle::<H, Notification>(ctx, this, Notification::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as NotificationHost>::close(h, this))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
     Ok(r)
 }
 fn offscreencanvas_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -28613,6 +28694,23 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_noderange, "startContainer", Some(native(noderange_get_startcontainer::<H>)), None)?;
     def_accessor(ctx, &o_noderange, "endContainer", Some(native(noderange_get_endcontainer::<H>)), None)?;
     ctx.register_global_property(js_string!("NodeRange"), o_noderange_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    // Notification
+    let o_notification = make_proto(ctx, "Notification", protos.get("EventTarget").cloned())?;
+    let o_notification_ctor = make_constructor(ctx, "Notification", notification_construct::<H>, 1, &o_notification, ctors.get("EventTarget").cloned())?;
+    protos.insert(Notification::NAME, o_notification.clone());
+    ctors.insert(Notification::NAME, o_notification_ctor.clone());
+    def_accessor(ctx, &o_notification_ctor, "permission", Some(native(notification_get_permission::<H>)), None)?;
+    def_accessor(ctx, &o_notification_ctor, "maxActions", Some(native(notification_get_maxactions::<H>)), None)?;
+    def_accessor(ctx, &o_notification, "title", Some(native(notification_get_title::<H>)), None)?;
+    def_accessor(ctx, &o_notification, "body", Some(native(notification_get_body::<H>)), None)?;
+    def_accessor(ctx, &o_notification, "tag", Some(native(notification_get_tag::<H>)), None)?;
+    def_handler::<H>(ctx, &o_notification, Notification::NAME, "onclick", "click")?;
+    def_handler::<H>(ctx, &o_notification, Notification::NAME, "onshow", "show")?;
+    def_handler::<H>(ctx, &o_notification, Notification::NAME, "onerror", "error")?;
+    def_handler::<H>(ctx, &o_notification, Notification::NAME, "onclose", "close")?;
+    def_method(ctx, &o_notification_ctor, "requestPermission", notification_requestpermission::<H>, 0)?;
+    def_method(ctx, &o_notification, "close", notification_close::<H>, 0)?;
+    ctx.register_global_property(js_string!("Notification"), o_notification_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // OffscreenCanvas
     let o_offscreencanvas = make_proto(ctx, "OffscreenCanvas", protos.get("EventTarget").cloned())?;
     let o_offscreencanvas_ctor = make_constructor(ctx, "OffscreenCanvas", offscreencanvas_construct::<H>, 2, &o_offscreencanvas, ctors.get("EventTarget").cloned())?;

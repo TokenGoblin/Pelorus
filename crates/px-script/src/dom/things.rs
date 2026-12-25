@@ -98,6 +98,8 @@ pub(crate) enum Thing {
     Socket(Box<super::socket::Socket>),
     /// A `BroadcastChannel`, by its name.
     Broadcast(String),
+    /// A `Notification`: its title, its text and its tag.
+    Notice([String; 3]),
     /// A `StaticRange`, and a `CaretPosition`: nodes, and offsets as script counts them.
     Still([(NodeId, u32); 2]),
     Caret(NodeId, u32),
@@ -170,6 +172,7 @@ impl Thing {
             Thing::Attr { .. } => "Attr",
             Thing::Flow(name) | Thing::Single(name) => name,
             Thing::Permission(_) => "PermissionStatus",
+            Thing::Notice(_) => "Notification",
             Thing::Blob(b) if b.file.is_some() => "File",
             Thing::Idb(p) => p.interface(),
             _ => return None,
@@ -184,6 +187,7 @@ impl Thing {
             Thing::Target
                 | Thing::Single(_)
                 | Thing::Permission(_)
+                | Thing::Notice(_)
                 | Thing::Controller { .. }
                 | Thing::Signal { .. }
                 | Thing::Observer(_)
