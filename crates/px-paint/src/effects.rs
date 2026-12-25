@@ -8,8 +8,11 @@
 
 use px_css::effects::{Colors, ONE};
 use px_layout::geom::Au;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::{Arc, Weak};
 
-use crate::display_list::{DisplayList, RoundedRect};
+use crate::display_list::{DisplayList, ImageData, RoundedRect};
 use crate::frame::Layer;
 use crate::raster::{
     Canvas, Clip, Drawing, PxRect, RasterError, extent, plot_instead, plot_layer, snap_rect,
@@ -143,17 +146,26 @@ pub(crate) fn draw(
         picture.shift_all(at);
         masks.push((picture, m));
     }
+    let mut all = outset(items, reach);
     if !masks.is_empty() {
-        let all = masks.iter().map(|(p, _)| extent(p));
-        let all = all.filter(|r| !r.is_empty()).reduce(crate::raster::union);
-        let Some(all) = all else { return Ok(()) };
-        seen = seen.intersect(all);
+        let masked = masks.iter().map(|(p, _)| extent(p));
+        let masked = masked.filter(|r| !r.is_empty());
+        let Some(masked) = masked.reduce(crate::raster::union) else {
+            return Ok(());
+        };
+        seen = seen.intersect(masked);
+        all = all.intersect(outset(masked, reach));
     }
     let area = outset(items, reach).intersect(outset(seen, reach));
     let shown = area.intersect(seen);
     if shown.is_empty() || effect.alpha == 0 {
         return Ok(());
     }
+    // All of it is drawn and kept, not only what is in sight, where that is not much more: a
+    // page that scrolls has the same a moment later.
+    let size = |r: PxRect| (r.x1 - r.x0).saturating_mul(r.y1 - r.y0);
+    let keep = on.keeps() && size(all) <= KEEP && size(all) / 4 <= size(shown);
+    let area = if keep { all } else { area };
     let mut own = crate::turned::resized(list, part, ONE, (Au(0), Au(0)), (Au(0), Au(0)));
     let (w, h) = (area.x1 - area.x0, area.y1 - area.y0);
     let (Ok(wide), Ok(high)) = (u32::try_from(w), u32::try_from(h)) else {
@@ -164,10 +176,77 @@ pub(crate) fn draw(
     }
     let to = (au(-area.x0), au(-area.y0));
     own.shift_all(to);
+    let place = ((wide, high), moved(at, to));
+    let known = keep.then(|| known(&own, effect, place, on.depth)).flatten();
+    let layer = match known {
+        Some(layer) => layer,
+        None => {
+            let masks = masks.into_iter().map(|(mut picture, m)| {
+                picture.shift_all(to);
+                (picture, m)
+            });
+            let layer = Rc::new(made(&own, effect, place, masks, on)?);
+            if keep {
+                remember(own, effect, place.1, on.depth, &layer);
+            }
+            layer
+        }
+    };
+    put(cv, clip, &layer, (area.x0, area.y0), shown, effect.blend);
+    Ok(())
+}
+
+/// Lay what is in `shown` of a picture at `from` on the canvas.
+fn put(cv: &mut Canvas, clip: &Clip, layer: &Layer, from: (i64, i64), shown: PxRect, how: Blend) {
+    for y in shown.y0..shown.y1 {
+        let (a, b) = clip.plain(y);
+        for x in shown.x0..shown.x1 {
+            let px = layer.at(x - from.0, y - from.1);
+            if px[3] == 0 {
+                continue;
+            }
+            // Most pixels are solid, and on something solid.
+            let solid = px[3] == 255 && a <= x && x < b;
+            let px = match how {
+                Blend::Normal if solid => {
+                    cv.set(x, y, px);
+                    continue;
+                }
+                Blend::Normal => px,
+                mode => {
+                    let under = cv.pixel(x as u32, y as u32).unwrap_or_default();
+                    if solid && under[3] == 255 && mode == Blend::Multiply {
+                        let times =
+                            |i: usize| ((u32::from(px[i]) * u32::from(under[i]) + 127) / 255) as u8;
+                        cv.set(x, y, [times(0), times(1), times(2), 255]);
+                        continue;
+                    }
+                    if mode == Blend::PlusLighter {
+                        // Not mixed with it but added to it (compositing-2, section 7.7).
+                        let sum = std::array::from_fn(|i| px[i].saturating_add(under[i]));
+                        plot_instead(cv, clip, x, y, sum);
+                        continue;
+                    }
+                    mixed(mode, px, under)
+                }
+            };
+            plot_layer(cv, clip, x, y, px);
+        }
+    }
+}
+
+/// Draw `own`, and do to it as `effect` says but for how it is laid on what is under it.
+fn made<'a>(
+    own: &DisplayList,
+    effect: &Effect,
+    ((wide, high), at): Place,
+    masks: impl Iterator<Item = (DisplayList, &'a MaskPart)>,
+    on: &mut Drawing<'_>,
+) -> Result<Layer, RasterError> {
     on.depth += 1;
     let layer = crate::frame::on_nothing((wide, high), |cv| {
         let whole = Clip::of(cv);
-        on.draw(cv, &own, whole)
+        on.draw(cv, own, whole)
     });
     on.depth -= 1;
     let mut layer = layer?;
@@ -176,12 +255,11 @@ pub(crate) fn draw(
     let mut solid = vec![u32::from(effect.alpha); layer.pixels.len() / 4];
     if let Some(outline) = &effect.outline {
         let corners = outline.corners.iter();
-        let corners: Vec<_> = corners.map(|c| moved(*c, moved(at, to))).collect();
+        let corners: Vec<_> = corners.map(|c| moved(*c, at)).collect();
         times(&mut solid, &covered(&corners, outline.even_odd, wide, high));
     }
     let mut mask: Option<Vec<u8>> = None;
-    for (mut picture, m) in masks {
-        picture.shift_all(to);
+    for (picture, m) in masks {
         let drawn = crate::frame::on_nothing((wide, high), |cv| {
             let whole = Clip::of(cv);
             on.draw(cv, &picture, whole)
@@ -210,30 +288,84 @@ pub(crate) fn draw(
             *p = p.map(|v| ((u32::from(v) * s + 127) / 255) as u8);
         }
     }
+    Ok(layer)
+}
 
-    for y in shown.y0..shown.y1 {
-        for x in shown.x0..shown.x1 {
-            let px = layer.at(x - area.x0, y - area.y0);
-            if px[3] == 0 {
-                continue;
-            }
-            let px = match effect.blend {
-                Blend::Normal => px,
-                mode => {
-                    let under = cv.pixel(x as u32, y as u32).unwrap_or_default();
-                    if mode == Blend::PlusLighter {
-                        // Not mixed with it but added to it (compositing-2, section 7.7).
-                        let sum = std::array::from_fn(|i| px[i].saturating_add(under[i]));
-                        plot_instead(cv, clip, x, y, sum);
-                        continue;
-                    }
-                    mixed(mode, px, under)
-                }
-            };
-            plot_layer(cv, clip, x, y, px);
+/// How large a picture is, and where in it the point is that an effect is from.
+type Place = ((u32, u32), (Au, Au));
+
+/// Most pixels of a picture that is kept, and bytes of all of them with what is in them.
+const KEEP: i64 = 1 << 20;
+const KEPT: usize = 48 << 20;
+
+/// A group as it was drawn. Whatever is the same in all of this looks the same.
+struct Known {
+    /// Without its pictures.
+    own: DisplayList,
+    /// They are the page's to keep. As long as these are held, no other is at their address.
+    pictures: Vec<Weak<ImageData>>,
+    effect: Effect,
+    at: (Au, Au),
+    depth: usize,
+    layer: Rc<Layer>,
+    bytes: usize,
+}
+
+thread_local! {
+    /// The one used last is at the end.
+    static GROUPS: RefCell<Vec<Known>> = const { RefCell::new(Vec::new()) };
+}
+
+fn known(own: &DisplayList, effect: &Effect, (size, at): Place, depth: usize) -> Option<Rc<Layer>> {
+    GROUPS.with(|g| {
+        let mut g = g.try_borrow_mut().ok()?;
+        let found = g.iter().rposition(|k| {
+            (k.layer.width, k.layer.height) == size
+                && (k.at, k.depth) == (at, depth)
+                && k.pictures.len() == own.images.len()
+                && k.pictures
+                    .iter()
+                    .zip(&own.images)
+                    .all(|(a, b)| std::ptr::eq(a.as_ptr(), Arc::as_ptr(b)))
+                && (&k.own.items, &k.own.glyphs) == (&own.items, &own.glyphs)
+                && (&k.own.gradients, &k.own.effects) == (&own.gradients, &own.effects)
+                && k.effect == *effect
+        });
+        let k = g.remove(found?);
+        let layer = Rc::clone(&k.layer);
+        g.push(k);
+        Some(layer)
+    })
+}
+
+fn remember(mut own: DisplayList, effect: &Effect, at: (Au, Au), depth: usize, layer: &Rc<Layer>) {
+    let pictures = own.images.drain(..).map(|i| Arc::downgrade(&i)).collect();
+    let bytes = layer.pixels.len();
+    GROUPS.with(|g| {
+        let Ok(mut g) = g.try_borrow_mut() else {
+            return;
+        };
+        let mut room = KEPT.saturating_sub(bytes);
+        // The oldest go, if there are too many.
+        let kept = g.iter().rev().take_while(|k| {
+            let fits = k.bytes <= room;
+            room = room.saturating_sub(k.bytes);
+            fits
+        });
+        let gone = g.len() - kept.count();
+        g.drain(..gone);
+        if bytes <= KEPT {
+            g.push(Known {
+                own,
+                pictures,
+                effect: effect.clone(),
+                at,
+                depth,
+                layer: Rc::clone(layer),
+                bytes,
+            });
         }
-    }
-    Ok(())
+    });
 }
 
 /// Do to what is on the canvas in `shape` as `filters` say.
@@ -590,6 +722,7 @@ fn vivid(c: [i32; 3], to: i32) -> [i32; 3] {
 mod tests {
     use super::*;
     use crate::display_list::{Color, Item, Rect};
+    use crate::raster::GlyphSource;
     use crate::raster::rasterize;
     use px_layout::geom::px;
 
@@ -632,6 +765,79 @@ mod tests {
 
     fn filtered(filters: Vec<Filter>) -> Effect {
         Effect { filters, ..whole() }
+    }
+
+    /// Fonts that are the same from one picture to the next, so that groups are kept.
+    struct Lasting;
+
+    impl GlyphSource for Lasting {
+        fn units_per_em(&self, _: crate::display_list::FontId) -> Option<u32> {
+            None
+        }
+        fn outline(
+            &self,
+            _: crate::display_list::FontId,
+            _: u32,
+        ) -> Option<Vec<crate::glyph::PathCmd>> {
+            None
+        }
+        fn is_lasting(&self) -> bool {
+            true
+        }
+    }
+
+    /// Wherever a page is scrolled to, a group that was kept looks as if it was drawn anew,
+    /// and one with something else in it is.
+    #[test]
+    fn a_group_is_kept_and_nobody_sees_it() {
+        let all = |y: i32, last: [u8; 4], fade: i32| {
+            let effect = Effect {
+                filters: vec![
+                    Filter::Blur(px(1)),
+                    Filter::Shadow(Shadow {
+                        x: px(3),
+                        y: px(2),
+                        blur: px(1),
+                        color: [0, 0, 90, 200],
+                    }),
+                    Filter::Fade(fade),
+                ],
+                outline: Some(Polygon {
+                    corners: vec![(px(0), px(-9)), (px(30), px(-3)), (px(9), px(30))],
+                    even_odd: false,
+                }),
+                blend: Blend::Multiply,
+                ..whole()
+            };
+            let mut list = DisplayList::new();
+            list.push(fill(0, 0, 24, 40, [200, 230, 250, 255]));
+            list.effects.push(std::sync::Arc::new(effect));
+            list.push(Item::PushEffect {
+                effect: 0,
+                at: (px(4), px(y)),
+            });
+            list.push(fill(5, y + 2, 12, 9, [250, 60, 9, 255]));
+            list.push(fill(9, y + 6, 14, 5, last));
+            list.push(Item::PopEffect);
+            list
+        };
+        let held = || GROUPS.with(|g| g.borrow().len());
+        for (color, fade, new) in [
+            ([0, 200, 0, 255], ONE, 1),
+            ([0, 200, 1, 255], ONE, 2),
+            ([0, 200, 0, 255], ONE / 2, 3),
+            ([0, 200, 0, 255], ONE, 3),
+        ] {
+            for y in [10, 11, 3, -4, 27, 10] {
+                let list = all(y, color, fade);
+                let kept = crate::raster::rasterize_with(&list, 32, 40, &Lasting).unwrap();
+                assert!(
+                    kept == crate::raster::rasterize(&list, 32, 40).unwrap(),
+                    "{y}"
+                );
+            }
+            assert_eq!(held(), new);
+        }
     }
 
     #[test]

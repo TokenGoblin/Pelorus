@@ -344,6 +344,14 @@ impl Canvas {
         }
     }
 
+    /// What is at `(x, y)` from here on.
+    pub(crate) fn set(&mut self, x: i64, y: i64, px: [u8; 4]) {
+        let i = (y as usize * self.width as usize + x as usize) * 4;
+        if let Some(own) = self.pixels.get_mut(i..i + 4) {
+            own.copy_from_slice(&px);
+        }
+    }
+
     fn put(&mut self, x: i64, y: i64, c: Color) {
         let i = (y as usize * self.width as usize + x as usize) * 4;
         if let Some(px) = self.pixels.get_mut(i..i + 4) {
@@ -390,7 +398,7 @@ impl Clip {
 
     /// The pixels `[a, b)` of row `y` of the rectangle that no rounded shape takes anything
     /// from.
-    fn plain(&self, y: i64) -> (i64, i64) {
+    pub(crate) fn plain(&self, y: i64) -> (i64, i64) {
         let all = (self.rect.x0, self.rect.x1);
         let (a, b) = self.rounds.iter().fold(all, |(a, b), s| {
             let (from, to) = s.solid_span(y);
@@ -1012,6 +1020,12 @@ pub(crate) struct Drawing<'a> {
 }
 
 impl Drawing<'_> {
+    /// Whether what is drawn now would be drawn the same in the next picture: the fonts stay
+    /// what they are, and there is room for the groups in it.
+    pub(crate) fn keeps(&self) -> bool {
+        self.source.is_lasting() && self.held <= OPACITY_BYTES / 2
+    }
+
     /// Draw `list`, which has been looked at already, through `clip`.
     pub(crate) fn draw(
         &mut self,
@@ -1156,11 +1170,18 @@ impl Drawing<'_> {
                         continue;
                     }
                     let x = vis.x0 * 60 + 30 - i64::from(rect.x.0);
+                    let wide = (vis.x1 - vis.x0) as usize;
+                    let fill = fill.many(wide as i64 * (vis.y1 - vis.y0));
+                    let mut row = vec![0; wide * 4];
                     for y in vis.y0..vis.y1 {
                         let ty = y * 60 + 30 - i64::from(rect.y.0);
-                        fill.row(x, ty, (vis.x1 - vis.x0) as usize, |i, c| {
-                            plot(cv, &clip, vis.x0 + i as i64, y, c, 255);
+                        let mut out = row.as_chunks_mut::<4>().0.iter_mut();
+                        fill.row(x, ty, wide, |_, c| {
+                            if let Some(out) = out.next() {
+                                *out = [c.r, c.g, c.b, c.a];
+                            }
                         });
+                        lay_row(cv, &clip, (vis.x0, y), &row, fill.solid);
                     }
                 }
                 Item::Shadow {

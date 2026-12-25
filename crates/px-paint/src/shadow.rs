@@ -52,7 +52,7 @@ pub(crate) fn blur_plane(plane: &mut [u32], w: usize, blur_au: i64) {
     };
     let mut scratch = Vec::new();
     blur::rows(plane, w, |row| blur::line(row, &mut scratch, &p));
-    blur::columns(plane, w, |column| blur::line(column, &mut scratch, &p));
+    blur::every_column(plane, w, &p);
 }
 
 /// The coverage (`0..=255`) of `shape` blurred by `blur_au`, for every pixel of
@@ -121,20 +121,9 @@ pub(crate) fn blurred(shape: &Curved, blur_au: i64, win: Window) -> Vec<u8> {
         out.copy_from_slice(line.get(m as usize..m as usize + w).unwrap_or_default());
     }
     // Then columns.
-    let mut out = vec![0u8; w * h];
-    let mut column = vec![0u32; ey];
-    for x in 0..w {
-        for (v, row) in column.iter_mut().zip(kept.chunks_exact(w)) {
-            *v = row.get(x).copied().unwrap_or(0);
-        }
-        blur::line(&mut column, &mut scratch, &p);
-        for (row, v) in out.chunks_exact_mut(w).zip(column.iter().skip(m as usize)) {
-            if let Some(o) = row.get_mut(x) {
-                *o = round(*v);
-            }
-        }
-    }
-    out
+    blur::every_column(&mut kept, w, &p);
+    let seen = kept.iter().skip(w * m as usize).take(w * h);
+    seen.map(|v| round(*v)).collect()
 }
 
 /// A blurred shape, of which only as much is worked out as differs from what is beside it.
