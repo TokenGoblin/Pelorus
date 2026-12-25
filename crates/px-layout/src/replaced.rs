@@ -45,6 +45,7 @@ use app_units::Au;
 use px_dom::{Arena, Node, NodeId};
 use style::properties::ComputedValues;
 
+use crate::block::{Edges, block_bounds, inline_bounds};
 use crate::geom::au;
 
 use crate::fragment::FragmentTree;
@@ -242,6 +243,18 @@ pub(crate) fn has_picture(node: NodeId) -> bool {
     intrinsic(node).is_some()
 }
 
+/// Whether `node`'s picture has a shape and no size of its own: it is as wide as there is
+/// room for.
+pub(crate) fn fills(node: NodeId) -> bool {
+    RATIO_ONLY.with(|r| r.borrow().contains(&node))
+}
+
+/// Whether `node` keeps to its own size where a grid says nothing (CSS Grid 1, section 6.2):
+/// a picture or a frame, and no control.
+pub(crate) fn keeps_its_size(node: NodeId) -> bool {
+    has_picture(node) || is_frame(node)
+}
+
 /// A replaced element whose `display` is inline-level: it sits on a line as one
 /// atomic inline, exactly like an `inline-block`.
 pub(crate) fn is_atomic_inline(node: NodeId, style: &ComputedValues) -> bool {
@@ -282,8 +295,12 @@ pub(crate) struct Inputs<'a> {
     pub unsized_container: bool,
     /// Its block size, where that is known.
     pub containing_block: Option<Au>,
+    /// The content box's inline size, where a grid or a flex container has said it.
+    pub given: Option<Au>,
     /// Border plus padding along each axis (inline, block).
     pub surround: (Au, Au),
+    /// The margins beside it.
+    pub margin: Au,
     /// `min-width`, `max-width` (content box).
     pub width_bounds: (Au, Option<Au>),
     /// `min-height`, `max-height` (content box).
@@ -308,6 +325,35 @@ fn stated_ratio(style: &ComputedValues) -> Option<(Ratio, bool)> {
     let fixed = |v: style::values::CSSFloat| ((v * 65_536.0) as i64).min(1 << 31);
     let (w, h) = (fixed(r.0.0), fixed(r.1.0));
     (w > 0 && h > 0).then_some(((w, h), ratio.auto))
+}
+
+/// How wide the content box of `node` is in `containing` where nothing but its own style and
+/// its picture say so.
+pub(crate) fn own_width(
+    node_id: NodeId,
+    style: &ComputedValues,
+    containing: Au,
+    edges: &Edges,
+) -> Option<Au> {
+    let surround = (
+        edges.border.inline_sum() + edges.padding.inline_sum(),
+        edges.border.block_sum() + edges.padding.block_sum(),
+    );
+    let wide = inline_bounds(style, containing, surround.0);
+    let tall = block_bounds(style, None, surround.1);
+    let (width, _) = used_size(&Inputs {
+        node_id,
+        style,
+        containing,
+        unsized_container: false,
+        containing_block: None,
+        given: None,
+        surround,
+        margin: edges.margin.inline_sum(),
+        width_bounds: (wide.min, wide.max),
+        height_bounds: (tall.min, tall.max),
+    })?;
+    Some(width)
 }
 
 /// The used content-box size of a replaced element with a picture.
@@ -345,6 +391,7 @@ pub(crate) fn used_size(i: &Inputs<'_>) -> Option<(Au, Au)> {
         }
         _ => None,
     };
+    w = i.given.or(w);
     let mut h: Option<Au> = match i.style.clone_height() {
         Size::LengthPercentage(ref lp) => {
             lp.0.maybe_to_used_value(i.containing_block)
@@ -385,7 +432,7 @@ pub(crate) fn used_size(i: &Inputs<'_>) -> Option<(Au, Au)> {
     let (wu, hu) = match (w, h) {
         (Some(w), Some(h)) => (clamp(w, i.width_bounds), clamp(h, i.height_bounds)),
         (Some(w), None) => {
-            let wu = clamp(w, i.width_bounds);
+            let wu = i.given.unwrap_or_else(|| clamp(w, i.width_bounds));
             (wu, clamp(by_ratio_h(wu), i.height_bounds))
         }
         (None, Some(h)) => {
@@ -393,17 +440,18 @@ pub(crate) fn used_size(i: &Inputs<'_>) -> Option<(Au, Au)> {
             (clamp(by_ratio_w(hu), i.width_bounds), hu)
         }
         (None, None) => {
-            let (w0, h0) =
-                if RATIO_ONLY.with(|r| r.borrow().contains(&i.node_id)) && i.containing > Au(0) {
-                    // Ratio and no size: fill the containing block (the min-content
-                    // pass has no containing block and takes the intrinsic size).
-                    let w = (i.containing - i.surround.0).max(Au(0));
-                    (w, by_ratio_h(w))
-                } else if stated.is_some() {
-                    (px_to_au(iw), by_ratio_h(px_to_au(iw)))
-                } else {
-                    (px_to_au(iw), px_to_au(ih))
-                };
+            let (w0, h0) = if fills(i.node_id) {
+                // A shape and no size: as wide as the containing block. A box that is
+                // as wide as what is in it gets nothing from it (CSS 2.1, 10.3.2, leaves
+                // that open; the other browsers agree on this).
+                let room = i.containing - i.margin;
+                let w = (room - i.surround.0).max(Au(0));
+                (w, by_ratio_h(w))
+            } else if stated.is_some() {
+                (px_to_au(iw), by_ratio_h(px_to_au(iw)))
+            } else {
+                (px_to_au(iw), px_to_au(ih))
+            };
             let wc = clamp(w0, i.width_bounds);
             let h1 = if wc == w0 { h0 } else { by_ratio_h(wc) };
             let hc = clamp(h1, i.height_bounds);

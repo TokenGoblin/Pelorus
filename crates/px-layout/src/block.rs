@@ -1016,31 +1016,53 @@ fn lay_out(
                     // A replaced element with a picture (an `<img>`): its size
                     // comes from the picture and its attributes, not from the
                     // containing block (§10.3.2, §10.6.2; crate::replaced).
-                    let replaced_size = arena.get(node).and_then(|_| {
-                        let wb = inline_bounds(
-                            &style,
-                            containing,
-                            resolved.border.inline_sum() + resolved.padding.inline_sum(),
-                        );
-                        let hb = block_bounds(
-                            &style,
-                            basis,
-                            resolved.border.block_sum() + resolved.padding.block_sum(),
-                        );
+                    let around = (
+                        resolved.border.inline_sum() + resolved.padding.inline_sum(),
+                        resolved.border.block_sum() + resolved.padding.block_sum(),
+                    );
+                    let margin = resolved.margin.inline_sum();
+                    let sized = |given: Option<Au>| {
+                        let wb = inline_bounds(&style, containing, around.0);
+                        let hb = block_bounds(&style, basis, around.1);
                         crate::replaced::used_size(&crate::replaced::Inputs {
                             node_id: node,
                             style: &style,
                             containing,
                             unsized_container: false,
                             containing_block: basis,
-                            surround: (
-                                resolved.border.inline_sum() + resolved.padding.inline_sum(),
-                                resolved.border.block_sum() + resolved.padding.block_sum(),
-                            ),
+                            given,
+                            surround: around,
+                            margin,
                             width_bounds: (wb.min, wb.max),
                             height_bounds: (hb.min, hb.max),
                         })
-                    });
+                    };
+                    let replaced_size = arena.get(node).and_then(|_| sized(None));
+                    // A box with a shape is as wide as its height makes it (crate::shape).
+                    let shaped = || {
+                        if replaced_size.is_some() || !crate::shape::has_one(&style) {
+                            return None;
+                        }
+                        let left = inline_inset(&style.clone_left(), containing);
+                        let right = inline_inset(&style.clone_right(), containing);
+                        if absolute && left.is_some() && right.is_some() {
+                            return None;
+                        }
+                        let own = crate::shape::own_width(&style, basis, &resolved);
+                        own.or_else(|| {
+                            // Between `top` and `bottom`.
+                            let auto =
+                                matches!(style.clone_height(), style::values::computed::Size::Auto);
+                            let top = block_inset_in(&style.clone_top(), basis)?;
+                            let bottom = block_inset_in(&style.clone_bottom(), basis)?;
+                            let room = basis? - top - bottom - resolved.margin.block_sum();
+                            let tall = block_bounds(&style, basis, around.1);
+                            let tall = tall.clamp((room - around.1).max(Au(0)));
+                            (absolute && auto)
+                                .then(|| crate::shape::width_for(&style, tall, &resolved))?
+                        })
+                    };
+                    let shaped = shaped();
                     // A button is as wide as what it says, whatever its `display`
                     // (HTML section 15.5.3).
                     let button = is_button(arena, node);
@@ -1057,6 +1079,7 @@ fn lay_out(
                     } else {
                         match side {
                             _ if replaced_size.is_some() => replaced_size.map_or(Au(0), |(w, _)| w),
+                            _ if shaped.is_some() => shaped.unwrap_or(Au(0)),
                             // §10.3.7. An absolutely positioned box is solved rather
                             // than filled: its width comes from the equation relating
                             // `left`, `width` and `right` to the containing block,
@@ -1104,6 +1127,11 @@ fn lay_out(
                         content_inline
                     } else {
                         let around = resolved.border.inline_sum() + resolved.padding.inline_sum();
+                        let content_inline = if replaced_size.is_none() {
+                            crate::shape::carried(&style, basis, &resolved).clamp(content_inline)
+                        } else {
+                            content_inline
+                        };
                         let c = inline_bounds(&style, containing, around)
                             .with_words(&style, (containing, &resolved), &mut || {
                                 intrinsic_inline_size_with(dom, arena, node, true)
@@ -1139,6 +1167,14 @@ fn lay_out(
                             g.content_inline
                         }
                         None => content_inline,
+                    };
+                    // One that a grid or a flex container made wider or narrower keeps its
+                    // shape.
+                    let replaced_size = match replaced_size {
+                        Some((w, _)) if w != content_inline && !sized_elsewhere => {
+                            sized(Some(content_inline))
+                        }
+                        same => same,
                     };
 
                     let fragment = tree.push(Fragment::new(
@@ -1307,17 +1343,24 @@ fn lay_out(
                     if let Some(s) = stated {
                         tables.specified_block_sizes[fragment.index()] = Some(s.height);
                         tables.percent_basis[fragment.index()] = s.definite.then_some(s.height);
-                    } else if !flex.is_item(node)
-                        && (!sized_elsewhere || forced.is_some_and(|f| f.honour_height))
-                    {
-                        let specified = resolve_block_size(&style, basis, inner)
-                            .or_else(|| aspect_ratio_block_size(&style, content_inline, &resolved));
+                    } else if flex.is_item(node) {
+                        // At least as tall as its shape makes it.
+                        let least = crate::shape::height_for(&style, content_inline, &resolved);
+                        if let Some(min) = least.filter(|_| replaced_size.is_none()) {
+                            tables.block_bounds[fragment.index()] = Bounds { min, max: None };
+                        }
+                    } else if !sized_elsewhere || forced.is_some_and(|f| f.honour_height) {
+                        let specified = resolve_block_size(&style, basis, inner).or_else(|| {
+                            crate::shape::height_for(&style, content_inline, &resolved)
+                        });
                         let bounds = block_bounds(&style, basis, inner);
                         tables.specified_block_sizes[fragment.index()] = specified;
                         tables.block_bounds[fragment.index()] = bounds;
                         tables.percent_basis[fragment.index()] = specified.map(|h| bounds.clamp(h));
                     }
-                    if let Some((_, h)) = replaced_size {
+                    if let Some((_, h)) = replaced_size
+                        && stated.is_none()
+                    {
                         // Already within min/max-height.
                         tables.specified_block_sizes[fragment.index()] = Some(h);
                         tables.block_bounds[fragment.index()] = Bounds::NONE;
@@ -4330,7 +4373,9 @@ impl IntrinsicWalk<'_, '_> {
                     containing: Au(0),
                     unsized_container,
                     containing_block: None,
+                    given: None,
                     surround: around,
+                    margin: Au(0),
                     width_bounds: (bounds.min, bounds.max),
                     height_bounds: (tall.min, tall.max),
                 })
@@ -4372,6 +4417,18 @@ impl IntrinsicWalk<'_, '_> {
             edges.border.inline_sum() + edges.padding.inline_sum(),
         )
         .filter(|_| !(self.ignore_root_width && node == self.root) && own_contents.is_none())
+        {
+            let same = Intrinsic {
+                min: width,
+                max: width,
+            };
+            self.contribute(within(&style, same).around(surround));
+            return None;
+        }
+
+        // Nor one that its height makes as wide as it is.
+        if own_contents.is_none()
+            && let Some(width) = crate::shape::own_width(&style, None, &edges)
         {
             let same = Intrinsic {
                 min: width,
@@ -4672,41 +4729,6 @@ fn intrinsic_width_keyword(style: &ComputedValues) -> Option<WidthKeyword> {
         Size::Stretch | Size::WebkitFillAvailable => Some(WidthKeyword::Fill),
         _ => None,
     }
-}
-
-/// The block size `aspect-ratio` gives a box whose `height` is `auto` and whose
-/// border-box inline size is `border_inline` (css-sizing-4 section 4), as a
-/// content-box size, or `None` without a preferred ratio. 16.16 fixed point, like
-/// the flex factors, so nothing here depends on float rounding order.
-fn aspect_ratio_block_size(
-    style: &ComputedValues,
-    content_inline: Au,
-    edges: &Edges,
-) -> Option<Au> {
-    use style::values::generics::position::PreferredRatio;
-    if !matches!(style.clone_height(), style::values::computed::Size::Auto) {
-        return None;
-    }
-    let ratio = style.clone_aspect_ratio();
-    let PreferredRatio::Ratio(r) = ratio.ratio else {
-        return None;
-    };
-    let fixed = |v: style::values::CSSFloat| (v * 65_536.0) as i64;
-    let (num, den) = (fixed(r.0.0), fixed(r.1.0));
-    if num <= 0 || den <= 0 {
-        return None;
-    }
-    let inline_bp = edges.border.inline_sum() + edges.padding.inline_sum();
-    let block_bp = edges.border.block_sum() + edges.padding.block_sum();
-    // The ratio relates the boxes named by `box-sizing`.
-    let (width, height_bp) = if is_border_box(style) {
-        (content_inline + inline_bp, block_bp)
-    } else {
-        (content_inline, Au(0))
-    };
-    let height = i64::from(width.0) * den / num;
-    let height = crate::geom::au(i32::try_from(height).unwrap_or(i32::MAX));
-    Some((height - height_bp).max(Au(0)))
 }
 
 /// `box-sizing: border-box`: `width`, `height` and their bounds name the border

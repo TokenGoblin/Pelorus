@@ -41,7 +41,7 @@ impl Closed {
         let is_page = |e: &Entry| e.at.loc != Location::welcome();
         history.iter().any(is_page).then_some(Closed {
             at,
-            pos: pos.min(history.len() - 1),
+            pos: pos.min(history.len().saturating_sub(1)),
             history,
         })
     }
