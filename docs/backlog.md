@@ -1638,8 +1638,8 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - Words are drawn (ADR 082) but not selected, found with Ctrl+F or underlined, and
   `textPath`, `rotate`, `textLength` and `baseline-shift` do nothing.
 - Not drawn: an `image` that the document doesn't hold itself (`data:`), one that is an SVG,
-  `foreignObject`, animation, `context-stroke` in a `marker`. What goes over the edge
-  of a nested `svg`, a `symbol` or a `marker` isn't cut off.
+  `foreignObject`, animation, `context-stroke` in a `marker`. The box of a nested `svg`, a
+  `symbol` or a `marker` that is turned cuts off by the box around it.
 - A filter with `feImage`, `feDiffuseLighting`, `feSpecularLighting` or `feConvolveMatrix` is
   left out as a whole, and `stitchTiles` does nothing. A step's own part of the region is a box
   of whole pixels, also where the drawing is turned.
@@ -1684,8 +1684,6 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 
 ## Borders and `text-overflow` (px-paint, px-layout)
 
-- Collapsed table borders are still filled rectangles, one per edge, whatever their style:
-  `border-collapse: collapse` with `dashed` draws a solid line, and so does `column-rule`.
 - `border-image`: an SVG is drawn in its own size and then enlarged.
 - `text-underline-position` is not read. A line under text stops for the letters it meets
   (px-paint `build/ink`), but for those as wide as they are high, as Chinese and Japanese ones
@@ -1716,8 +1714,6 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - What was typed is kept for the last five pages of a tab, whole pages at a time. Going
   back further than that asks the site again and the form is empty.
 - Nothing marks a password field on an `http` page by itself (its address is marked, ADR 104).
-- Percentages in the padding of a control are resolved against zero when its text is
-  placed.
 - A password cannot be shown, generated or remembered.
 
 ## Reading a page (px-layout `prose`, px-shell `marks` and `shell/reading`)

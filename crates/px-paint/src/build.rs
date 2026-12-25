@@ -733,13 +733,10 @@ fn emit_ops(
             }
             Op::Boxed(_) => {
                 if facts.style[id.index()].is_none()
-                    && let Some(fill) = fragment.fill
+                    && let Some((fill, line)) = fragment.fill
                 {
                     if fill[3] > 0 {
-                        list.push(Item::FillRect {
-                            rect,
-                            color: color(fill),
-                        });
+                        list.push(single_line(rect, color(fill), line_style(line)));
                     }
                 } else if let Some(style) = facts.style[id.index()]
                     && style.visible
@@ -756,6 +753,12 @@ fn emit_ops(
                         && let Some(n) = fragment.node
                     {
                         style = with_alpha(style, styles.inline_alpha(n));
+                    }
+                    let padding = tree.padding(id);
+                    if let Some(all) =
+                        padding.filter(|_| style.background_clip == BackgroundClip::ContentBox)
+                    {
+                        style.background_inset = all;
                     }
                     // The box of a group of fields begins half way up what it is called.
                     let line = border_widths(&style)[0];
@@ -787,7 +790,7 @@ fn emit_ops(
                     let list = &mut scene.list;
                     let (mut layers, content) = image_items(
                         list,
-                        fragment,
+                        (fragment, padding),
                         rect,
                         &style,
                         skip_bg,
@@ -907,7 +910,7 @@ fn frame_slot(
     if !styles.images.frames.contains(&node) {
         return None;
     }
-    let padding = px_css::image_style::replaced_style(styles.dom, node)?.padding;
+    let padding = styles.padding(tree, id)?;
     let [bt, br, bb, bl] = border_widths(style);
     let [pt, pr, pb, pl] = padding;
     Some(FrameSlot {
@@ -933,7 +936,7 @@ fn control_slot(
 ) -> Option<Slot> {
     let node = tree.get(id)?.node?;
     let kind = *styles.images.controls.get(&node)?;
-    let padding = px_css::image_style::replaced_style(styles.dom, node)?.padding;
+    let padding = styles.padding(tree, id)?;
     let slot = Slot::new(
         styles.dom,
         node,
@@ -1156,6 +1159,30 @@ fn line_style(s: LineStyle) -> BorderStyle {
         LineStyle::Inset => BorderStyle::Inset,
         LineStyle::Outset => BorderStyle::Outset,
     }
+}
+
+/// A line that is all there is of a box, along its longer side.
+fn single_line(rect: Rect, color: Color, style: BorderStyle) -> Item {
+    if style == BorderStyle::Solid {
+        return Item::FillRect { rect, color };
+    }
+    let none = BorderSide {
+        width: Au(0),
+        style: BorderStyle::None,
+        color,
+    };
+    let mut sides = [none; 4];
+    let (at, width) = if rect.width >= rect.height {
+        (0, rect.height)
+    } else {
+        (3, rect.width)
+    };
+    sides[at] = BorderSide {
+        width,
+        style,
+        color,
+    };
+    Item::Border { rect, sides }
 }
 
 fn emit_outline(
@@ -1550,7 +1577,7 @@ fn paint_box(
 /// go between the background colour and the border, the content after the border.
 fn image_items(
     list: &mut DisplayList,
-    fragment: &px_layout::fragment::Fragment,
+    (fragment, padding): (&px_layout::fragment::Fragment, Option<[Au; 4]>),
     rect: Rect,
     style: &PaintStyle,
     skip_background: bool,
@@ -1570,14 +1597,18 @@ fn image_items(
     let layers = if skip_background || !style.has_background_image {
         Vec::new()
     } else {
-        let l = px_css::image_style::background_layers(styles.dom, node);
+        let mut l = px_css::image_style::background_layers(styles.dom, node);
+        if let Some(padding) = padding {
+            l.iter_mut().for_each(|l| l.padding = padding);
+        }
         let pictures = (images, &styles.vectors);
         imgpaint::background_items_in(list, rect, shape, borders, &l, pictures, in_window)
     };
     let content = match images.elements.get(&node) {
         Some(img) if fragment.kind == FragmentKind::Block => {
             match px_css::image_style::replaced_style(styles.dom, node) {
-                Some(rs) => {
+                Some(mut rs) => {
+                    rs.padding = padding.unwrap_or(rs.padding);
                     let vector = images.vectors.get(&node).map(|v| (v, &styles.vectors));
                     let img = (img, images.natural(img));
                     imgpaint::content_items(list, rect, shape, borders, &rs, img, vector)
@@ -1613,6 +1644,13 @@ struct Styles<'a, 'd> {
 }
 
 impl<'a, 'd> Styles<'a, 'd> {
+    /// The padding of a box as it came out: top, right, bottom, left.
+    fn padding(&self, tree: &FragmentTree, id: FragmentId) -> Option<[Au; 4]> {
+        let node = tree.get(id)?.node?;
+        let own = || px_css::image_style::replaced_style(self.dom, node).map(|s| s.padding);
+        tree.padding(id).or_else(own)
+    }
+
     fn new(
         of: &'a dyn Fn(NodeId) -> Option<PaintStyle>,
         dom: px_css::view::Dom<'d>,

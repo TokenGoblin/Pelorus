@@ -423,6 +423,23 @@ pub struct CollapsedSide {
     pub color: Rgba,
 }
 
+impl CollapsedSide {
+    /// How the line is drawn (section 17.6.2): it belongs to the boxes on both its sides, so
+    /// what is set into the page all around is a ridge here, and what is raised is a groove.
+    #[must_use]
+    pub fn line(&self) -> LineStyle {
+        match self.style {
+            0 => LineStyle::None,
+            1 | 4 => LineStyle::Ridge,
+            2 | 3 => LineStyle::Groove,
+            5 => LineStyle::Dotted,
+            6 => LineStyle::Dashed,
+            8 => LineStyle::Double,
+            _ => LineStyle::Solid,
+        }
+    }
+}
+
 /// The four borders of `style` for the collapsing model, in order top, right,
 /// bottom, left. Unlike [`paint_style_of`] this is not zeroed for table boxes.
 #[must_use]

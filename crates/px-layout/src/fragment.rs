@@ -29,6 +29,7 @@
 use std::sync::Arc;
 
 use app_units::Au;
+use px_css::paint::LineStyle;
 
 use crate::geom::LogicalSize;
 use crate::whence::Whence;
@@ -113,9 +114,10 @@ pub struct Fragment {
     /// For a line fragment: the baseline, from its block start edge; for a form control
     /// or a flex container, its first one. Zero for every other. An inline-block's own baseline is found from this.
     pub baseline: Au,
-    /// A solid colour this fragment paints over its whole border box, for boxes
-    /// that have no element to take a background from (collapsed table borders).
-    pub fill: Option<[u8; 4]>,
+    /// The colour of the line that this fragment is, and how it is drawn, for boxes that have
+    /// no element to take a border from (collapsed table borders, `column-rule`). It goes
+    /// along the longer side.
+    pub fill: Option<([u8; 4], LineStyle)>,
     /// This fragment's children, as a range into the tree's flat storage.
     first_child: u32,
     child_count: u32,
@@ -306,6 +308,8 @@ pub struct FragmentTree {
     sideways: std::collections::BTreeMap<FragmentId, crate::sideways::Sideways>,
     /// How wide the columns of each grid are, and how tall its rows.
     tracks: std::collections::BTreeMap<FragmentId, Arc<[Vec<Au>; 2]>>,
+    /// The paddings that go by the box around, as they came out.
+    paddings: std::collections::BTreeMap<FragmentId, [Au; 4]>,
 }
 
 impl FragmentTree {
@@ -354,6 +358,17 @@ impl FragmentTree {
     #[must_use]
     pub fn tracks(&self, id: FragmentId) -> Option<&[Vec<Au>; 2]> {
         self.tracks.get(&id).map(|t| &**t)
+    }
+
+    /// The padding of a box as it came out: top, right, bottom, left. Only where its style
+    /// does not say it, because some of it goes by the box around.
+    #[must_use]
+    pub fn padding(&self, id: FragmentId) -> Option<[Au; 4]> {
+        self.paddings.get(&id).copied()
+    }
+
+    pub(crate) fn set_padding(&mut self, id: FragmentId, padding: [Au; 4]) {
+        self.paddings.insert(id, padding);
     }
 
     pub(crate) fn set_tracks(

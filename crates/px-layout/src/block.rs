@@ -2994,7 +2994,7 @@ fn lay_out(
                             .and_then(|f| f.node)
                             .and_then(|n| computed_style(dom, n))
                             .and_then(|s| px_css::lacking::column_rule(&s));
-                        if let Some((wide, color)) = line {
+                        if let Some((wide, color, line)) = line {
                             let from = own_edges
                                 .map_or(Au(0), |e| e.border.inline_start + e.padding.inline_start);
                             for g in gaps {
@@ -3002,7 +3002,7 @@ fn lay_out(
                                 let mut f = Fragment::new(FragmentKind::Block, size);
                                 f.inline_offset = from + g.x - wide / 2;
                                 f.block_offset = g.top;
-                                f.fill = Some(color);
+                                f.fill = Some((color, line));
                                 kids.push(tree.push(f));
                             }
                         }
@@ -3110,7 +3110,9 @@ fn lay_out(
     make_offsets_absolute(&mut tree);
     apply_relative(&mut tree, &tables);
     place_absolute(&mut tree, &tables, viewport_block_size);
-    px_css::view::with_dom(arena, root, |dom| apply_translations(&mut tree, dom))?;
+    px_css::view::with_dom(arena, root, |dom| {
+        apply_translations(&mut tree, &tables, dom);
+    })?;
     for part in parts {
         let whole = tree
             .in_layout_order()
@@ -3183,7 +3185,9 @@ fn lay_out(
 /// (css-transforms-1 section 20). Rotation, scale and skew are for paint
 /// ([`crate::turn`]). Pre-order, so a nested translation adds to its
 /// ancestor's.
-fn apply_translations(tree: &mut FragmentTree, dom: px_css::view::Dom<'_>) {
+///
+/// On the way the paddings are noted that a style does not say.
+fn apply_translations(tree: &mut FragmentTree, tables: &Tables, dom: px_css::view::Dom<'_>) {
     for (_, id) in tree.in_layout_order() {
         let Some(fragment) = tree.get(id) else {
             continue;
@@ -3200,6 +3204,13 @@ fn apply_translations(tree: &mut FragmentTree, dom: px_css::view::Dom<'_>) {
         let Some(style) = computed_style(dom, node) else {
             continue;
         };
+        if px_css::image_style::has_shares_of_padding(&style)
+            && let Some(e) = tables.edges.get(id.index())
+        {
+            let p = e.padding;
+            let all = [p.block_start, p.inline_end, p.block_end, p.inline_start];
+            tree.set_padding(id, all);
+        }
         let (inline, block) = px_css::paint::moved(&style, size.inline, size.block);
         if inline != Au(0) || block != Au(0) {
             shift_subtree(tree, id, inline, block);

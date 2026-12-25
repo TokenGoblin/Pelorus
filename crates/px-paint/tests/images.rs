@@ -430,6 +430,23 @@ fn an_img_honours_border_radius_and_padding() {
     assert_eq!(cv.pixel(2, 2), Some(WHITE));
 }
 
+/// Rows of logos have `padding: 5%`: of the box around, which only layout knows.
+#[test]
+fn an_img_keeps_a_padding_that_is_a_share() {
+    let solid = image(1, 1, &[RED]);
+    let (_, cv) = page(
+        "<div style='width: 40px'><img id=i></div>",
+        "img { display: block; box-sizing: border-box; padding: 10%; width: 20px; height: 20px }",
+        &[("i", solid)],
+        &[],
+        40,
+        40,
+    );
+    let red = |x, y| cv.pixel(x, y) == Some(RED);
+    assert!(!red(3, 10) && red(4, 10) && red(15, 10) && !red(16, 10));
+    assert!(!red(10, 3) && red(10, 4) && red(10, 15) && !red(10, 16));
+}
+
 #[test]
 fn background_image_sizes_positions_and_repeats() {
     let tile = quad();

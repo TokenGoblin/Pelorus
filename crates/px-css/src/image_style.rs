@@ -402,6 +402,21 @@ pub(crate) fn padding_of(style: &ComputedValues) -> [Au; 4] {
     ]
 }
 
+/// Whether the padding goes by the box around it, so that [`ReplacedStyle::padding`] is not
+/// all of it.
+#[must_use]
+pub fn has_shares_of_padding(style: &ComputedValues) -> bool {
+    let p = style.get_padding();
+    [
+        &p.padding_top,
+        &p.padding_right,
+        &p.padding_bottom,
+        &p.padding_left,
+    ]
+    .iter()
+    .any(|s| s.0.has_percentage())
+}
+
 /// How far something goes along a side of `border-image`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {

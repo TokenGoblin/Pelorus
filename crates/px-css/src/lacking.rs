@@ -19,6 +19,8 @@ use style::values::computed::Color;
 use style::values::specified::box_::DisplayInside;
 use style_traits::ToCss;
 
+use crate::paint::LineStyle;
+
 /// Before the name of a property that is ours: a character of the private use area.
 const MARK: &str = "--\u{F8FF}";
 
@@ -1387,9 +1389,9 @@ pub(crate) fn text_stroke(style: &ComputedValues) -> Option<(Au, style::color::A
     (wide > Au(0)).then(|| (wide, color(style, STROKE_COLOR).unwrap_or_else(own)))
 }
 
-/// `column-rule`: how wide it is, and its colour. Every style is drawn as a solid line.
+/// `column-rule`: how wide it is, its colour, and how the line is drawn.
 #[must_use]
-pub fn column_rule(style: &ComputedValues) -> Option<(Au, [u8; 4])> {
+pub fn column_rule(style: &ComputedValues) -> Option<(Au, [u8; 4], LineStyle)> {
     let line = value(style, RULE_STYLE)?;
     if line.eq_ignore_ascii_case("none") || line.eq_ignore_ascii_case("hidden") {
         return None;
@@ -1397,7 +1399,15 @@ pub fn column_rule(style: &ComputedValues) -> Option<(Au, [u8; 4])> {
     let wide = wide(style, RULE_WIDTH).unwrap_or(Au::from_px(3));
     let own = || style.get_inherited_text().clone_color();
     let color = crate::paint::rgba(color(style, RULE_COLOR).unwrap_or_else(own));
-    (wide > Au(0) && color[3] > 0).then_some((wide, color))
+    let line = match &*line.to_ascii_lowercase() {
+        "dotted" => LineStyle::Dotted,
+        "dashed" => LineStyle::Dashed,
+        "double" => LineStyle::Double,
+        "ridge" | "inset" => LineStyle::Ridge,
+        "groove" | "outset" => LineStyle::Groove,
+        _ => LineStyle::Solid,
+    };
+    (wide > Au(0) && color[3] > 0).then_some((wide, color, line))
 }
 
 /// `resize`: whether the reader may make the box wider and higher.
