@@ -202,6 +202,23 @@ impl Live {
         self.look.or(self.seen).unwrap_or(UNSEEN)
     }
 
+    /// Be as large as a frame is of the page around it, as far as that knows by now. The
+    /// window says so too, but a script may ask before it does.
+    pub fn fills(&mut self, around: &Live, frame: NodeId) {
+        let Some(room) = around.room_in(frame) else {
+            return;
+        };
+        let look = around.sight();
+        let edge = |css: f64| {
+            let most = f64::from(px_ipc::page::MAX_EDGE);
+            (css * f64::from(look.zoom) / 100.0)
+                .round()
+                .clamp(1.0, most) as u16
+        };
+        let size = (edge(room.0), edge(room.1));
+        self.seen = Some(Look { size, ..look });
+    }
+
     /// The page area that scripts are told of.
     pub fn sight_size(&self) -> P {
         let l = self.sight();

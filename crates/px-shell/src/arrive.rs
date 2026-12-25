@@ -32,6 +32,8 @@ pub struct Arrived {
     /// It is the answer to the form that was sent, so asking for it again is sending the
     /// form again.
     pub posted: bool,
+    /// Its server asks who the reader is, and whether it was told and did not take it.
+    pub asks: Option<bool>,
     /// It is written in the page around it (`srcdoc`), so it has no address.
     pub written: bool,
 }
@@ -55,6 +57,7 @@ impl Arrived {
             from: None,
             no_store: false,
             posted: false,
+            asks: None,
             written: false,
         }
     }
@@ -105,6 +108,7 @@ impl Arrived {
             from: Some(doc.source),
             no_store: doc.no_store,
             posted: doc.posted,
+            asks: doc.asks,
             ..Arrived::new(site_of(&doc.url), Base::None, doc.body)
         }
     }

@@ -890,7 +890,7 @@ impl Container {
                 } else if automatic {
                     m.auto_min
                 } else {
-                    Au(0)
+                    m.around
                 };
                 // Clamped to the stretch fit into fixed-only tracks (section 6.6).
                 if m.definite.is_none() && m.explicit_min.is_none() && automatic {
@@ -1089,7 +1089,6 @@ impl Container {
                     RowShare {
                         at: sub::inside(it.row, (at, 1)),
                         outer: floor0(more),
-                        margins: more,
                         least: more,
                         explicit_min: None,
                         definite: false,
@@ -1102,7 +1101,6 @@ impl Container {
                     RowShare {
                         at: sub::inside(it.row, s.at),
                         outer: floor0(s.outer + more),
-                        margins: s.margins + more,
                         least: s.least + more,
                         explicit_min: s.explicit_min.map(|m| floor0(m + more)),
                         ..*s
@@ -1130,7 +1128,6 @@ impl Container {
             out.push(RowShare {
                 at: it.row,
                 outer: floor0(definite.unwrap_or(natural) + margins),
-                margins,
                 least: margins + bp,
                 explicit_min: said(&it.style.min_height).map(|e| floor0(e + margins)),
                 definite: definite.is_some(),
@@ -1193,7 +1190,7 @@ impl Container {
                         .try_fold(Au(0), |sum, a| Some(sum + a?));
                     most.map_or(it.outer, |m| it.outer.min(m.max(it.least)))
                 } else {
-                    floor0(it.margins)
+                    floor0(it.least)
                 };
                 size::Item {
                     start: it.at.0,
@@ -1218,7 +1215,7 @@ impl Container {
                 },
             ),
             None => (
-                Avail::MaxContent,
+                Avail::Indefinite,
                 Limits {
                     min: self.min_block,
                     max: self.max_block,

@@ -23,7 +23,8 @@ sent anything else in its place.
 - A host that did not answer over `https` is not asked that way again until the browser closes, so
   the wait is had once. This is in memory only and no page can find it out.
 - **It never goes the other way.** An `https` address is not asked for over `http`, whatever fails.
-  Neither is a host on the list. Invariant 8 is about these, and it stands.
+  Neither is a host on the list. Invariant 8 is about these, and it stands. (A site that itself
+  leads to an `http` address is ADR 108.)
 - When the reader asks for an `https` address, or for a name alone, and the site turns the connection
   away or says nothing, the page that says so has a link to the `http` one, and says what that
   costs. It is not there for a certificate that is wrong: that is no old site, but somebody else,

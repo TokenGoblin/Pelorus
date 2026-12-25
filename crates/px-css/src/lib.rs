@@ -51,6 +51,7 @@ pub mod media;
 pub mod motion;
 pub mod paint;
 pub mod paper;
+pub mod reading;
 pub mod restyle;
 pub mod rules;
 pub mod script;

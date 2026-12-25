@@ -33,11 +33,12 @@
 //! (invariant 2).
 
 use std::io::{ErrorKind, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::dial;
 use crate::fetch::{FetchError, RequestSpec, Response, build_request};
 use crate::hsts::PreloadList;
 use crate::http1::{self, Framing, Http1Error, ResponseHead};
@@ -64,9 +65,6 @@ const LONGEST_TALK: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// How long a server may take to close it once the page has said that it is done.
 const GOODBYE: Duration = Duration::from_secs(5);
-
-/// How long one address of a host may take to answer.
-const CONNECT_PATIENCE: Duration = Duration::from_secs(10);
 
 /// How often a waiting read looks at whether it is still wanted.
 const LOOK_UP: Duration = Duration::from_millis(100);
@@ -489,11 +487,11 @@ impl Connections {
             Some(addr) => TcpStream::connect(addr).map_err(FetchError::Connect)?,
             None => match crate::testing_proxy::connect(origin.host(), origin.port()) {
                 Some(tunnel) => tunnel.map_err(FetchError::Connect)?,
-                None => dial(origin.host(), origin.port(), spec)?,
+                None => dial::dial(origin.host(), origin.port(), spec)?,
             },
         };
         #[cfg(not(feature = "testing"))]
-        let stream = dial(origin.host(), origin.port(), spec)?;
+        let stream = dial::dial(origin.host(), origin.port(), spec)?;
         stream
             .set_read_timeout(Some(LOOK_UP))
             .and_then(|()| stream.set_write_timeout(Some(PATIENCE)))
@@ -540,34 +538,6 @@ enum Over {
 
 /// How often a request goes out that no server has looked at.
 const MAX_TRIES: usize = 4;
-
-/// Connect to the first address of `host` that answers, of those that are not nearer than
-/// the request may go.
-fn dial(host: &str, port: u16, spec: &RequestSpec) -> Result<TcpStream, FetchError> {
-    let addresses = format!("{host}:{port}")
-        .to_socket_addrs()
-        .map_err(FetchError::Connect)?;
-    let mut last = None;
-    let mut near = false;
-    for address in addresses {
-        spec.cancel.check()?;
-        if Place::of(address.ip()) > spec.nearest {
-            near = true;
-            continue;
-        }
-        let patience = spec.hurry.unwrap_or(CONNECT_PATIENCE);
-        match TcpStream::connect_timeout(&address, patience) {
-            Ok(stream) => return Ok(stream),
-            Err(e) => last = Some(e),
-        }
-    }
-    if near && last.is_none() {
-        return Err(FetchError::TooNear);
-    }
-    Err(FetchError::Connect(last.unwrap_or_else(|| {
-        std::io::Error::new(ErrorKind::NotFound, "the name has no address")
-    })))
-}
 
 /// The other end of a line said something that makes no sense where it was said.
 fn strange() -> FetchError {

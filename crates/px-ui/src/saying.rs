@@ -38,6 +38,10 @@ pub enum Wanted {
     Word,
     /// Some text, and what is there already.
     Text(String),
+    /// The name that a server knows them by, and then the password (ADR 109). These are the
+    /// window's words as well.
+    Name,
+    Password,
     /// Whether they mean to leave it. These words are the window's, not the page's.
     Leave,
     /// Whether a form may go out unencrypted. These are the window's too.
@@ -48,7 +52,30 @@ impl Wanted {
     /// Whether the words are the window's, and not the page's.
     #[must_use]
     pub fn is_ours(&self) -> bool {
-        matches!(self, Self::Leave | Self::Plain)
+        matches!(
+            self,
+            Self::Leave | Self::Plain | Self::Name | Self::Password
+        )
+    }
+
+    /// Whether there is something to type.
+    fn is_typed(&self) -> bool {
+        matches!(self, Self::Text(_) | Self::Name | Self::Password)
+    }
+
+    /// What it is about, what says yes and what says no, in the window's words.
+    #[must_use]
+    pub fn words(&self) -> [&'static str; 3] {
+        use px_brand::ui;
+        match self {
+            Self::Nothing => [ui::PAGE_SAYS, ui::OK, ""],
+            Self::Word => [ui::PAGE_ASKS, ui::OK, ui::CANCEL],
+            Self::Text(_) => [ui::PAGE_WANTS_TEXT, ui::OK, ui::CANCEL],
+            Self::Name => [ui::WANTS_NAME, ui::NEXT, ui::CANCEL],
+            Self::Password => [ui::WANTS_PASSWORD, ui::SIGN_IN, ui::CANCEL],
+            Self::Leave => [ui::LEAVE_PAGE, ui::LEAVE, ui::STAY],
+            Self::Plain => [ui::SEND_PLAIN, ui::SEND, ui::DO_NOT_SEND],
+        }
     }
 }
 
@@ -159,8 +186,32 @@ impl Saying {
     /// The field, when it wants some text.
     #[must_use]
     pub fn edit(&self) -> Option<&TextEdit> {
-        let wants = |s: &&Shown| matches!(s.said.wanted, Wanted::Text(_));
+        let wants = |s: &&Shown| s.said.wanted.is_typed();
         self.shown.as_ref().filter(wants).map(|s| &s.edit)
+    }
+
+    /// The field as it may be seen: a password is as many dots.
+    #[must_use]
+    pub fn seen(&self) -> Option<TextEdit> {
+        let edit = self.edit()?;
+        Some(if self.is_secret() {
+            edit.dotted()
+        } else {
+            edit.clone()
+        })
+    }
+
+    fn is_secret(&self) -> bool {
+        self.said().is_some_and(|s| s.wanted == Wanted::Password)
+    }
+
+    /// The place in what was typed of the place `at` in what is seen of it.
+    #[must_use]
+    pub fn place_in(&self, at: usize) -> usize {
+        match self.edit() {
+            Some(edit) if self.is_secret() => edit.under_dots(at),
+            _ => at,
+        }
     }
 
     /// Say this, or nothing any more. What is there already stays as it is.
@@ -215,7 +266,7 @@ impl Saying {
             return Vec::new();
         };
         let mut out = Vec::new();
-        if matches!(s.said.wanted, Wanted::Text(_)) {
+        if s.said.wanted.is_typed() {
             out.push(SayingPart::Field);
         }
         if s.said.wanted != Wanted::Nothing {
@@ -239,7 +290,8 @@ impl Saying {
     fn go_to(&mut self, part: SayingPart) -> Vec<Effect> {
         let had = self.focus.replace(part) == Some(SayingPart::Field);
         let has = part == SayingPart::Field;
-        if had == has {
+        // An input method shows, and may remember, what is typed with it.
+        if had == has || self.is_secret() {
             Vec::new()
         } else {
             vec![ime(has)]
@@ -250,7 +302,7 @@ impl Saying {
         if let Some(s) = &mut self.shown {
             s.edit.set_preedit(None);
         }
-        if self.focus.take() == Some(SayingPart::Field) {
+        if self.focus.take() == Some(SayingPart::Field) && !self.is_secret() {
             vec![ime(false)]
         } else {
             Vec::new()
@@ -403,6 +455,7 @@ impl Saying {
     /// A key while it has the keyboard.
     pub fn key(&mut self, ev: KeyEvent, primary: PrimaryModifier) -> Vec<Effect> {
         let on_field = self.focus == Some(SayingPart::Field);
+        let secret = self.is_secret();
         let stops = self.stops();
         let at = stops.iter().position(|s| Some(*s) == self.focus);
         let step = |by: usize| {
@@ -418,7 +471,13 @@ impl Saying {
                 let Some(s) = &mut self.shown else {
                     return Vec::new();
                 };
+                let before = secret.then(|| s.edit.clone());
                 return match s.edit.key(ev, primary) {
+                    // A password is not to be had from here.
+                    Did::Copy(_) | Did::Cut(_) if secret => {
+                        s.edit = before.unwrap_or_default();
+                        Vec::new()
+                    }
                     Did::Nothing | Did::Moved | Did::Changed => Vec::new(),
                     Did::Copy(t) | Did::Cut(t) => {
                         vec![Effect::Platform(PlatformEffect::ClipboardWrite(t))]
@@ -511,6 +570,28 @@ mod tests {
         let out = s.key(KeyEvent::new(Key::Enter), PRIMARY);
         assert!(out.contains(&ime(false)));
         assert_eq!(reply(&out), Some(Reply::Yes("t wo".into())));
+    }
+
+    #[test]
+    fn a_password_is_dots_that_can_be_pressed_on_and_not_copied() {
+        let mut s = says(Wanted::Password, false, "");
+        assert_eq!(s.take_focus(), vec![], "no input method sees it");
+        s.insert("aé😀b");
+        assert_eq!(s.seen().map(|e| e.text().chars().count()), Some(4));
+        // A dot is three bytes whatever it stands for.
+        assert_eq!([0, 3, 6, 9, 12].map(|i| s.place_in(i)), [0, 1, 3, 7, 8]);
+        s.press(SayingPart::Field, 3, false);
+        s.press(SayingPart::Field, 7, true);
+        let dots = s.seen().and_then(|e| e.selection());
+        assert_eq!(dots, Some((6, 9)));
+        for k in ['c', 'x'] {
+            let mut ev = KeyEvent::new(Key::Char(k));
+            ev.mods.ctrl = true;
+            assert_eq!(s.key(ev, PRIMARY), vec![]);
+        }
+        s.settle();
+        let out = s.key(KeyEvent::new(Key::Enter), PRIMARY);
+        assert_eq!(reply(&out), Some(Reply::Yes("aé😀b".into())));
     }
 
     #[test]

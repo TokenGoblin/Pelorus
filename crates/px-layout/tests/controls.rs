@@ -358,3 +358,62 @@ fn a_field_that_says_it_is_a_flex_container_is_as_high_as_ever() {
     assert_eq!((high[0], high[2], high[3]), (high[1], high[1], high[4]));
     assert!(high[1] > 15, "{high:?}");
 }
+
+/// Nothing says how tall a check box is, so it is as tall as its line, and drawn in the
+/// middle of that beside a name of two lines.
+#[test]
+fn a_check_box_stretches_like_anything_else() {
+    let html = "<style>label { display: flex; width: 100px } #c, #r { margin: 0 }</style>\
+        <label><input type=checkbox id=c>one<br>two</label><p id=x>\
+        <input type=radio id=r style='width: 20px'></p>";
+    let got = boxes(html, &["c", "r"]);
+    assert_eq!(got[0], (0, 0, 13, 40));
+    assert_eq!((got[1].2, got[1].3), (20, 13));
+}
+
+/// A switch: the page draws a box to tick itself, and its knob with `::before`.
+#[test]
+fn a_box_to_tick_that_the_page_draws_has_things_in_it() {
+    let html = "<style>input { margin: 0; appearance: none } #a { width: 32px; height: 18px }\
+        #b::after { content: 'on' } #c { appearance: auto }</style>\
+        <p><input type=checkbox id=a><input type=RADIO id=b><input type=checkbox id=c>\
+        <input type=checkbox id=d></p>";
+    let got = boxes(html, &["a", "b", "c", "d"]);
+    let size = |i: usize| (got[i].2, got[i].3);
+    assert_eq!(size(0), (32, 18));
+    assert!(size(1).0 > 10 && size(1).1 > 10, "{got:?}");
+    assert_eq!(size(2), (13, 13));
+    assert_eq!(size(3), (0, 0));
+}
+
+/// HTML section 15.3.13: what a group of fields is called stands above what is in the group,
+/// also where that is a row of things to pick.
+#[test]
+fn a_legend_is_no_item_of_its_group() {
+    let html = |display: &str| {
+        format!(
+            "<style>fieldset {{ display: {display}; gap: 5px; margin: 0; padding: 10px; \
+             border: 2px solid; width: 300px; box-sizing: border-box }} \
+             legend {{ padding: 0; height: 20px; width: 50px }} \
+             i {{ display: block; width: 30px; height: 15px }}</style>\
+             <fieldset id=f><legend id=l>Size</legend><i id=a></i><i id=b></i></fieldset><p id=p>x"
+        )
+    };
+    for (display, beside) in [("flex", true), ("grid", false)] {
+        let got = boxes(&html(display), &["f", "l", "a", "b", "p"]);
+        // The legend is over the border, 18px of it under that.
+        assert_eq!(got[1], (12, 0, 50, 20), "{display}");
+        assert_eq!(got[2], (12, 30, 30, 15), "{display}");
+        let (at, tall) = if beside {
+            ((47, 30), 57)
+        } else {
+            ((12, 50), 77)
+        };
+        assert_eq!((got[3].0, got[3].1), at, "{display}");
+        assert_eq!(got[0], (0, 0, 300, tall), "{display}");
+        assert_eq!(got[4].1, tall, "{display}");
+    }
+    // Nor is it as wide as those are beside each other.
+    let html = html("flex").replace("width: 300px", "float: left");
+    assert_eq!(boxes(&html, &["f"])[0].2, 2 * 12 + 65);
+}

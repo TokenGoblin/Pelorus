@@ -241,7 +241,8 @@ mod h {
             let mut w = X11Window::connect(stream(), &Auth::default(), &opts).unwrap();
             let session = discover::open(&self.session).unwrap();
             let sessions = [session, discover::open(&self.session).unwrap()];
-            w.join("Some", sessions, (stream(), Auth::default()));
+            let wake = w.waker((stream(), Auth::default())).unwrap();
+            w.join("Some", sessions, wake);
             w
         }
 

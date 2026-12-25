@@ -162,6 +162,7 @@ pub(crate) fn blank(
         (name, crate::frames::is_still(&arena, frame))
     });
     inner.res.still = still;
+    inner.fills(live, frame);
     let within = Within {
         name: ShortText::truncated(name.unwrap_or_default()),
         depth,

@@ -32,7 +32,7 @@ use crate::layout::{self as lay, Layout};
 use crate::menu::{Menu, MenuItem};
 use crate::picker::PickerPart;
 use crate::places::{PlacesPart, PlacesTab};
-use crate::saying::{SayingPart, Wanted};
+use crate::saying::SayingPart;
 use crate::settings::{SettingPart, Settings, SettingsLayout};
 use crate::shape::{self, Circle, Path, SUB, Squircle, color, fill};
 use crate::tabs::Hover;
@@ -570,6 +570,9 @@ fn paint_places(p: &mut Painter, chrome: &Chrome) {
     for (at, line) in &l.about {
         p.text(line, small, at.x, *at, rgb(c.muted, 255));
     }
+    for (at, age) in &l.ages {
+        p.text(age.words(), small, at.x, *at, rgb(c.muted, 255));
+    }
     for r in &l.rows {
         let Some(place) = places.view().list.get(r.index) else {
             continue;
@@ -739,13 +742,7 @@ fn paint_saying(p: &mut Painter, chrome: &Chrome) {
     let l = saying.layout(chrome.page_rect());
     paint_panel(p, l.panel);
     let (size, text) = (lay::TEXT_CHROME, rgb(c.text, 255));
-    let (head, yes, no) = match said.wanted {
-        Wanted::Nothing => (ui::PAGE_SAYS, ui::OK, ""),
-        Wanted::Word => (ui::PAGE_ASKS, ui::OK, ui::CANCEL),
-        Wanted::Text(_) => (ui::PAGE_WANTS_TEXT, ui::OK, ui::CANCEL),
-        Wanted::Leave => (ui::LEAVE_PAGE, ui::LEAVE, ui::STAY),
-        Wanted::Plain => (ui::SEND_PLAIN, ui::SEND, ui::DO_NOT_SEND),
-    };
+    let [head, yes, no] = said.wanted.words();
     p.text(head, size, l.head.x, l.head, rgb(c.muted, 255));
     let site = text::fit(p.shaper, &said.site, lay::TEXT_ADDRESS * k, l.site.w * k);
     p.text(&site, lay::TEXT_ADDRESS, l.site.x, l.site, rgb(c.blue, 255));
@@ -759,7 +756,7 @@ fn paint_saying(p: &mut Painter, chrome: &Chrome) {
             p.text(&line, size, at.x, *at, text);
         }
     }
-    if let Some(edit) = saying.edit() {
+    if let Some(edit) = saying.seen() {
         let focused = saying.focus() == Some(SayingPart::Field);
         p.squircle(l.field, 9, rgb(c.surfaces.hairline, 80));
         let (wide, ring) = if focused {
@@ -769,7 +766,7 @@ fn paint_saying(p: &mut Painter, chrome: &Chrome) {
         };
         p.stroke(l.field, 9, wide, ring);
         let inner = Rect::new(l.field.x + 10, l.field.y, l.field.w - 20, l.field.h);
-        paint_edit(p, edit, inner, 8, focused, "");
+        paint_edit(p, &edit, inner, 8, focused, "");
     }
     for (r, part, words) in [
         (l.no, SayingPart::No, no),

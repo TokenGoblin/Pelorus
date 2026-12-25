@@ -20,6 +20,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use px_broker::links::{self, Links};
 use px_display::{WindowOptions, run};
 use px_shell::reader::Reader;
 use px_shell::remote::{Remote, SystemFaces};
@@ -28,6 +29,8 @@ use px_shell::{Shell, Target};
 use px_ui::input::Event;
 use px_ui::platform::PlatformWindow;
 use px_ui::theme::Theme;
+
+type Wake = Arc<dyn Fn() + Send + Sync>;
 
 struct Args {
     light: bool,
@@ -80,23 +83,25 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
 }
 
 #[cfg(unix)]
-fn open(opts: &WindowOptions) -> Result<px_display::x11::X11Window, String> {
+fn open(opts: &WindowOptions) -> Result<(px_display::x11::X11Window, Option<Wake>), String> {
     let (stream, auth) = px_display::x11::discover::open().map_err(|e| e.to_string())?;
     let window = px_display::x11::X11Window::connect(stream, &auth, opts);
     let mut window = window.map_err(|e| e.to_string())?;
     // A desktop without a bus has nobody on it who reads windows, nor an input method.
     let session = px_display::bus::discover::session;
-    if let (Some(read), Some(keys)) = (session(), session())
-        && let Ok(waking) = px_display::x11::discover::open()
-    {
-        window.join(px_brand::PRODUCT_NAME, [read, keys], waking);
+    let waking = px_display::x11::discover::open().ok();
+    let wake = waking.and_then(|w| window.waker(w));
+    if let (Some(read), Some(keys), Some(wake)) = (session(), session(), &wake) {
+        window.join(px_brand::PRODUCT_NAME, [read, keys], Arc::clone(wake));
     }
-    Ok(window)
+    Ok((window, wake))
 }
 
 #[cfg(windows)]
-fn open(opts: &WindowOptions) -> Result<px_display::win32::Win32Window, String> {
-    px_display::win32::Win32Window::create(opts).map_err(|e| e.to_string())
+fn open(opts: &WindowOptions) -> Result<(px_display::win32::Win32Window, Option<Wake>), String> {
+    let window = px_display::win32::Win32Window::create(opts).map_err(|e| e.to_string())?;
+    let wake = window.waker();
+    Ok((window, Some(wake)))
 }
 
 fn main() {
@@ -109,6 +114,18 @@ fn main() {
 }
 
 fn real_main(args: Args) -> Result<(), String> {
+    let root = args.profile.or_else(px_store::profile::default_root);
+    let root = root.filter(|_| !args.private);
+    // The window that has this profile is the one to open more in (ADR 110).
+    let place = root.as_deref().map(|r| links::place(px_brand::LINKS, r));
+    if let Some(place) = &place {
+        #[cfg(windows)]
+        px_display::win32::let_others_front();
+        let addresses: Vec<String> = args.pages.iter().map(Target::to_address).collect();
+        if links::pass_on(place, &addresses) {
+            return Ok(());
+        }
+    }
     // Real pages name families the bundled set does not have; draw them in the
     // bundled Noto Sans rather than the conformance fallback (Ahem squares).
     px_layout::text::set_web_fallback(true);
@@ -121,17 +138,16 @@ fn real_main(args: Args) -> Result<(), String> {
         Theme::Dark
     };
     let opts = WindowOptions::new(px_brand::PRODUCT_NAME, args.size.0, args.size.1);
-    let mut window = open(&opts)?;
+    let (mut window, wake) = open(&opts)?;
     let sizes = [16, 24, 32, 48, 64, 128];
     let icon = sizes.map(|side| px_paint::svg::drawn(px_brand::LOGO, side));
     window.set_icon(&icon.into_iter().flatten().collect::<Vec<_>>());
-    let root = args.profile.or_else(px_store::profile::default_root);
     let reader = Arc::new(Reader::new());
     let net = Net::over(Arc::clone(&reader) as Arc<_>);
     // By the time an address is typed it runs. One that cannot be started here is started
     // by the first load, which says what is wrong.
     let _ = std::thread::Builder::new().spawn(move || reader.start());
-    let net = match root.filter(|_| !args.private) {
+    let net = match root {
         Some(root) => net.with_profile(root),
         None => net,
     };
@@ -139,7 +155,14 @@ fn real_main(args: Args) -> Result<(), String> {
     let (size, config) = (window.size(), window.config());
     let pages = Box::new(Remote::new(Arc::new(SystemFaces)));
     let mut shell = Shell::new(size, config, theme, &args.pages, net, pages);
+    shell.bring_tabs_back(!args.pages.is_empty());
     shell.begin_programs();
+    // Without a place of its own the browser does without: each start is a window then.
+    if let (Some(place), Some(wake)) = (place, wake)
+        && let Ok(links) = Links::open(&place, wake)
+    {
+        shell.hear_links(links);
+    }
     let shell = RefCell::new(shell);
     let ended = run(
         &mut window,

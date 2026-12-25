@@ -1555,8 +1555,8 @@ sites showed, none of it fixed here:
 - **Cookies are kept or not, all of them (ADR 054).** Off in Settings forgets everything;
   forgetting one site, or keeping only some, has no control yet. The file is not
   encrypted, which the switch says (Phase 19 has that ADR; change the words with it).
-  A second window has no profile while the first is open: one process should own all the
-  windows.
+  There is one window for each profile (ADR 110): a second one of the same would need one
+  process that owns all of them.
 - **A cookie with an unreadable `Path`, `Max-Age` or `SameSite` is refused**, where RFC
   6265bis ignores the attribute. Deliberate (`px_net::cookie`); look here first when a
   site will not sign in.
@@ -1773,9 +1773,9 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - A tab in a field is always eight spaces wide.
 - What was typed is kept for the last five pages of a tab, whole pages at a time. Going
   back further than that asks the site again and the form is empty.
-- Nothing marks a password field on an `http` page by itself (its address is marked, ADR 104). A
-  form that goes to an `https` address which sends it on, body and all, to an `http` one (307 and
-  308) is not asked about, and neither is what a script sends in a page of its own.
+- A server that asks for a name and a password by itself is told them only in the plain way (ADR
+  109). `Digest`, which some cameras and old routers want alone, is not there.
+- Nothing marks a password field on an `http` page by itself (its address is marked, ADR 104).
 - Percentages in the padding of a control are resolved against zero when its text is
   placed.
 - A password cannot be shown, generated or remembered.
@@ -1859,7 +1859,7 @@ Ctrl+Shift+O, Ctrl+H; ADR 056). Not done:
 - Bookmarks have no folders, no order but the newest first, and cannot be renamed. Those
   from another browser come without the folders that they were in (ADR 106).
 - The panel cannot be searched; typing in the address bar does that.
-- History has no days in it, and the only ways to forget are one address or all of them.
+- History goes by hours ago and not by the days of a calendar (ADR 107).
 - The two files are not encrypted, like the cookie store (see ADR 054). The words in the
   panel and in Settings change when they are.
 - The address bar offers nothing before something is typed, and never searches. Which

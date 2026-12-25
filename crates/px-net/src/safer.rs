@@ -22,6 +22,9 @@ use crate::secure::State;
 /// How long a site that says nothing over `https` is waited for. Some only drop what comes.
 pub(crate) const PATIENCE: Duration = Duration::from_secs(3);
 
+/// How often a site may lead from `https` to `http` on the way to one page (ADR 108).
+pub(crate) const LED: usize = 4;
+
 /// Names that are nobody's on the internet (RFC 6761, 6762 and 8375, and `internal`): what is
 /// there is in the reader's own house if anywhere, and hardly has a certificate.
 const NOBODYS: [&str; 8] = [

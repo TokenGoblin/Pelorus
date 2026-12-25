@@ -669,6 +669,7 @@ impl Shell {
         match &d.stage {
             Stage::Before => {
                 let Some(doc) = doc else {
+                    self.wake(i);
                     if late {
                         self.end(&d, Outcome::No(No::Failed));
                         return None;

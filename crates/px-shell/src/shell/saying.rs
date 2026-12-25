@@ -142,7 +142,8 @@ impl Shell {
         self.saying = says.filter(|_| said.is_some());
         let said = said
             .or_else(|| self.leaving_said())
-            .or_else(|| self.unsent_said());
+            .or_else(|| self.unsent_said())
+            .or_else(|| self.door_said());
         if self.chrome.saying().said() != said.as_ref() {
             let effects = self.chrome.set_saying(said, &self.font);
             for e in effects {
@@ -156,7 +157,11 @@ impl Shell {
 
     /// The reader has answered what is there.
     pub(super) fn answer_page(&mut self, reply: Reply) {
-        if self.saying.is_none() && (self.answer_leaving(&reply) || self.answer_unsent(&reply)) {
+        if self.saying.is_none()
+            && (self.answer_leaving(&reply)
+                || self.answer_unsent(&reply)
+                || self.answer_door(&reply))
+        {
             return;
         }
         let Some(doc) = self.saying.take() else {

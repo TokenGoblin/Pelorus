@@ -1305,12 +1305,13 @@ impl Chrome {
 
     /// Byte index in the answer to a page nearest to window x.
     fn saying_index_at(&self, x: i32, shaper: &dyn TextShaper) -> usize {
-        let Some(edit) = self.saying.edit() else {
+        let Some(edit) = self.saying.seen() else {
             return 0;
         };
         let shaped = shaper.shape(edit.text(), layout::TEXT_CHROME * self.scale);
         let rel = x - self.saying.layout(self.page_rect()).field.x - 10;
-        shaped.boundary_at(edit.text(), rel.saturating_mul(AU_PER_PX * self.scale))
+        let at = shaped.boundary_at(edit.text(), rel.saturating_mul(AU_PER_PX * self.scale));
+        self.saying.place_in(at)
     }
 
     /// Byte index in the find bar's text nearest to window x.
@@ -1493,7 +1494,7 @@ impl Chrome {
             return Rect::new(x.min(f.right()), f.y + 10, 1, f.h - 20);
         }
         if self.saying.focus() == Some(SayingPart::Field)
-            && let Some(edit) = self.saying.edit()
+            && let Some(edit) = self.saying.seen()
         {
             let (visible, caret) = edit.visible_text();
             let shaped = shaper.shape(&visible, layout::TEXT_CHROME * self.scale);

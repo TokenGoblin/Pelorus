@@ -19,7 +19,9 @@
 //! it can be shown does the history change, so stopping leaves everything as it was. A
 //! tab waits for one page at a time and a new one replaces it.
 
+mod again;
 mod closed;
+mod doors;
 mod frames;
 mod going;
 mod hearing;
@@ -27,6 +29,7 @@ mod here;
 mod input;
 mod keeping;
 mod leaving;
+mod links;
 mod locks;
 mod pages;
 mod picking;
@@ -55,7 +58,7 @@ use px_paint::raster::Canvas;
 use px_ui::geom::{Point, Rect, Size};
 use px_ui::input::{AppRequest, CursorShape};
 use px_ui::paint;
-use px_ui::places::PlacesTab;
+use px_ui::places::{Past, PlacesTab};
 use px_ui::platform::PlatformWindow;
 use px_ui::settings::{Setting, SettingRow};
 use px_ui::tabs::{Tab, TabId};
@@ -131,6 +134,8 @@ struct TabState {
     /// A program opened it: it shares no cookies, storage or connections with the reader's
     /// own tabs, for as long as it is there.
     apart: bool,
+    /// What it is called until its page is here, if it is one of the last time.
+    name: String,
     /// The program, while it is connected.
     owner: Option<GuestId>,
     /// The tab with the link that this one was opened behind for.
@@ -272,6 +277,10 @@ pub struct Shell {
     font: ChromeFont,
     theme: Theme,
     tabs: Vec<TabState>,
+    /// Where other programs pass on what they open.
+    links: Option<px_broker::links::Links>,
+    /// The tabs as they are to be again next time.
+    again: again::Again,
     /// Those that were closed, the last one last.
     closed: Vec<Closed>,
     active: usize,
@@ -356,6 +365,8 @@ impl Shell {
             font: ChromeFont::new(),
             theme,
             tabs: Vec::new(),
+            links: None,
+            again: again::Again::default(),
             closed: Vec::new(),
             active: 0,
             next_id: 1,
@@ -416,6 +427,7 @@ impl Shell {
     /// The window is about to go: keep what is to be kept.
     pub fn close(&mut self) {
         self.close_door();
+        self.write_tabs(true);
         for i in 0..self.tabs.len() {
             self.give_up(i);
         }
@@ -534,6 +546,7 @@ impl Shell {
         let title = t.doc.and_then(|d| self.docs.get(&d)).map(|d| &d.title);
         match title {
             Some(title) if !title.is_empty() => title.clone(),
+            _ if t.doc.is_none() && !t.name.is_empty() => t.name.clone(),
             _ => t.loc().map(Location::fallback_title).unwrap_or_default(),
         }
     }
@@ -548,6 +561,7 @@ impl Shell {
     }
 
     fn sync(&mut self) {
+        self.tabs_changed();
         let tabs: Vec<Tab> = self
             .tabs
             .iter()
@@ -611,6 +625,7 @@ impl Shell {
             loading: None,
             focus: None,
             apart: false,
+            name: String::new(),
             owner: None,
             opener: None,
             opened: None,
@@ -853,11 +868,13 @@ impl Shell {
     /// Put what has finished loading in place, do what the pages ask, and say when to
     /// look again: `None` when nothing is on its way.
     pub fn poll(&mut self, window: &mut dyn PlatformWindow) -> Option<Duration> {
+        self.wake(self.active);
         let mut news = self.tell_downloads();
         news |= self.look_at_loads();
         news |= self.look_at_files();
         news |= self.turn();
         news |= self.look_at_programs();
+        news |= self.look_at_links();
         let to_leave = self.wait_for_leave();
         self.show_saying();
         if news {
@@ -892,7 +909,7 @@ impl Shell {
             let mut docs = self.tabs.iter().filter_map(|t| t.doc);
             docs.any(|d| self.may_say_more(d)).then_some(BEHIND)
         };
-        let waits = [wait, self.programs_wait(), to_leave];
+        let waits = [wait, self.programs_wait(), to_leave, self.write_tabs(false)];
         waits.into_iter().flatten().min()
     }
 
@@ -1096,9 +1113,13 @@ impl Shell {
                 }
                 self.show_places(tab);
             }
-            AppRequest::ForgetHistory => {
-                self.library.forget_history(&self.net);
-                self.forget_closed(None);
+            AppRequest::ForgetHistory(past) => {
+                for url in self.library.forget_history(&self.net, past) {
+                    self.forget_closed(Some(&url));
+                }
+                if past == Past::All {
+                    self.forget_closed(None);
+                }
                 self.show_places(PlacesTab::History);
             }
             AppRequest::ImportBookmarks => self.choose_bookmarks(),
@@ -1140,6 +1161,12 @@ impl Shell {
                     Setting::RememberSites => self.net.set_remember_sites(on),
                     Setting::BlockTrackers => self.net.set_block_trackers(on),
                     Setting::LetPrograms => self.let_programs(on),
+                    Setting::KeepTabs => {
+                        let done = self.net.set_keep_tabs(on);
+                        let keeps = self.net.settings().is_ok_and(|s| s.keep_tabs);
+                        self.keeps_tabs_changed(keeps);
+                        done
+                    }
                     Setting::KeepHistory => {
                         let done = self.net.set_keep_history(on);
                         let keeps = self.net.settings().is_ok_and(|s| s.keep_history);
@@ -1180,6 +1207,12 @@ impl Shell {
                 px_brand::ui::KEEP_HISTORY,
                 px_brand::ui::KEEP_HISTORY_ABOUT,
                 now.is_ok_and(|s| s.keep_history),
+            ),
+            row(
+                Setting::KeepTabs,
+                px_brand::ui::KEEP_TABS,
+                px_brand::ui::KEEP_TABS_ABOUT,
+                now.is_ok_and(|s| s.keep_tabs),
             ),
             row(
                 Setting::BlockTrackers,
@@ -1614,7 +1647,7 @@ mod tests {
 
         // What is forgotten in the history does not come back this way.
         s.apply(AppRequest::CloseTab(s.tabs[1].id));
-        s.apply(AppRequest::ForgetHistory);
+        s.apply(AppRequest::ForgetHistory(Past::All));
         again(&mut s, &mut w);
         assert_eq!(s.tabs.len(), 2);
         std::fs::remove_file(&p).unwrap();

@@ -344,3 +344,15 @@ fn scroll_a_float_starts_below_the_margin_before_it() {
     );
     assert_eq!(p.at("f"), (0, 40, 50, 50));
 }
+
+/// css-overflow-3 section 2.2: one can scroll to the end of the padding of a flex container,
+/// past the margins of what is in it.
+#[test]
+fn scroll_a_row_goes_to_the_end_of_its_margins() {
+    let css = "#box { display: flex; overflow: auto; width: 100px; height: 100px; padding: 7px }
+               #in { flex: none; width: 150px; height: 10px; margin: 0 20px 0 5px }";
+    let html = "<div id=box><div id=in></div></div>";
+    assert_eq!(page(html, css).limit("box").0, 7 + 5 + 150 + 20 + 7 - 114);
+    let css = format!("{css} #box {{ direction: rtl }}");
+    assert_eq!(page(html, &css).limit("box").0, 7 + 5 + 150 + 20 + 7 - 114);
+}

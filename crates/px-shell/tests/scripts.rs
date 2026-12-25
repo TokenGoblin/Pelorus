@@ -2174,7 +2174,7 @@ fn a_row_of_cards_stops_at_a_card() {
 /// on to the left, below 0, for a page's arrows too.
 #[test]
 fn a_row_read_from_the_right_is_scrolled_to_the_left() {
-    let mut w = open(
+    let w = open(
         &[(
             "/",
             "",
@@ -2195,6 +2195,29 @@ fn a_row_read_from_the_right_is_scrolled_to_the_left() {
     );
     // The window is 900 wide: the row is from 600 to 900, its second box from 610.
     assert_eq!(w.title(), "610 -100 710 0 -440 -130 -440 740");
+}
+
+/// A box to tick that a page makes a switch of: its knob is what a click lands on, and it is
+/// the box that the script hears of.
+#[test]
+fn the_knob_of_a_switch_ticks_it() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><title></title><style>body { margin: 0 }\
+             input { appearance: none; margin: 0; width: 40px; height: 20px; position: relative }\
+             input::before { content: ''; position: absolute; left: 0; width: 20px; height: 20px }\
+             input:checked::before { left: 20px }</style><input type=checkbox id=i><script>\
+             i.onchange = e => document.title = [e.target.id, i.checked,\
+             getComputedStyle(i, '::before').left].join()</script>",
+        )],
+        "/",
+    );
+    w.click(10, 10);
+    assert_eq!(w.title(), "i,true,20px");
+    w.click(30, 10);
+    assert_eq!(w.title(), "i,false,0px");
 }
 
 /// A field that a script made is part of a form like any other.

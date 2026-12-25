@@ -39,6 +39,7 @@
 pub mod grants;
 #[cfg(feature = "mcp")]
 pub mod guests;
+pub mod links;
 pub mod net;
 pub mod page;
 mod script;

@@ -29,7 +29,7 @@ use px_net::secure::Keep;
 use crate::cookies;
 use crate::error::StoreError;
 use crate::migrate::{MigrateError, migrate_default};
-use crate::places::{Bookmarks, History};
+use crate::places::{Bookmarks, History, Tabs};
 use crate::store::Store;
 
 /// The file whose lock says that a window has the profile.
@@ -40,6 +40,8 @@ const SETTINGS_NAME: &str = "settings";
 const BOOKMARKS_NAME: &str = "bookmarks";
 /// Where the reader has been, with [`Settings::keep_history`].
 const HISTORY_NAME: &str = "history";
+/// The tabs that were open, with [`Settings::keep_tabs`].
+const TABS_NAME: &str = "tabs";
 /// What programs that used the browser did, and what they did before that.
 const PROGRAMS_NAME: &str = "programs.log";
 const PROGRAMS_BEFORE: &str = "programs.old.log";
@@ -151,6 +153,9 @@ impl Profile {
             if !open.settings.keep_history {
                 delete_file(&dir.join(HISTORY_NAME)).map_err(ProfileError::Io)?;
             }
+            if !open.settings.keep_tabs {
+                delete_file(&dir.join(TABS_NAME)).map_err(ProfileError::Io)?;
+            }
         }
         Ok(Self {
             dir,
@@ -223,6 +228,50 @@ impl Profile {
             delete_file(&self.dir.join(HISTORY_NAME)).map_err(ProfileError::Left)?;
         }
         Ok(())
+    }
+
+    /// Keep the tabs that are open from one window to the next, or delete what is kept and keep
+    /// no more. It fails as [`Profile::set_remember_sites`] does.
+    pub fn set_keep_tabs(&self, keep: bool) -> Result<(), ProfileError> {
+        let mut open = self.inner();
+        if keep == open.settings.keep_tabs {
+            return Ok(());
+        }
+        self.make(&mut open)?;
+        let settings = Settings {
+            keep_tabs: keep,
+            ..open.settings
+        };
+        settings
+            .write(&self.dir.join(SETTINGS_NAME))
+            .map_err(ProfileError::Io)?;
+        open.settings = settings;
+        if !keep {
+            delete_file(&self.dir.join(TABS_NAME)).map_err(ProfileError::Left)?;
+        }
+        Ok(())
+    }
+
+    /// The tabs that were open the last time: none, unless the reader turned it on.
+    #[must_use]
+    pub fn tabs(&self) -> Tabs {
+        let open = self.inner();
+        if !open.settings.keep_tabs {
+            return Tabs::default();
+        }
+        // Those that cannot be read are no reason not to go on without them.
+        read_text(&self.dir.join(TABS_NAME))
+            .map(|t| Tabs::parse(&t))
+            .unwrap_or_default()
+    }
+
+    /// Keep these in place of those that were, if any are to be.
+    pub fn save_tabs(&self, all: &Tabs) -> Result<(), ProfileError> {
+        let open = self.inner();
+        if !open.settings.keep_tabs {
+            return Ok(());
+        }
+        replace(&self.dir.join(TABS_NAME), &all.to_text()).map_err(ProfileError::Io)
     }
 
     /// Have pages do without what is there to follow the reader, or have everything.
@@ -395,6 +444,8 @@ pub struct Settings {
     pub remember_sites: bool,
     /// Where the reader has been is kept when the window closes (ADR 056).
     pub keep_history: bool,
+    /// The tabs that are open are there again the next time (ADR 111).
+    pub keep_tabs: bool,
     /// Pages do without what is there to follow the reader (ADR 058).
     pub block_trackers: bool,
     /// Programs on this computer may use the browser (ADR 078).
@@ -406,6 +457,7 @@ impl Default for Settings {
         Settings {
             remember_sites: false,
             keep_history: false,
+            keep_tabs: false,
             block_trackers: true,
             let_programs: false,
         }
@@ -431,6 +483,7 @@ impl Settings {
         Settings {
             remember_sites: says("remember-sites", "on"),
             keep_history: says("keep-history", "on"),
+            keep_tabs: says("keep-tabs", "on"),
             block_trackers: !says("block-trackers", "off"),
             let_programs: says("let-programs", "on"),
         }
@@ -445,6 +498,7 @@ impl Settings {
         for (name, on) in [
             ("remember-sites", self.remember_sites),
             ("keep-history", self.keep_history),
+            ("keep-tabs", self.keep_tabs),
             ("let-programs", self.let_programs),
         ] {
             if on {

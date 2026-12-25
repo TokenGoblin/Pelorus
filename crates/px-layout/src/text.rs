@@ -1146,29 +1146,13 @@ fn shape_piece(
     let features = style.features.list();
     let size = style.size.0;
     let slice = text.get(piece.clone())?;
-    let shaped_text: std::borrow::Cow<'_, str> = if rtl {
-        // L4: mirrored characters of right-to-left runs. Only a same-length
-        // substitute is taken, so cluster offsets keep meaning byte offsets into
-        // `text`.
-        std::borrow::Cow::Owned(
-            slice
-                .chars()
-                .map(|c| {
-                    bidi::mirror(c)
-                        .filter(|m| m.len_utf8() == c.len_utf8())
-                        .unwrap_or(c)
-                })
-                .collect(),
-        )
-    } else {
-        std::borrow::Cow::Borrowed(slice)
-    };
+    // The shaper turns the brackets of what is read from the right (UAX 9, rule L4).
     // Per face segment, in logical order; each in the shaper's visual order.
     let mut segments: Vec<Vec<Glyph>> = Vec::new();
     // One shaping call per (directional run, element, face): per-character
     // fallback splits the piece where the face changes.
-    for (seg, seg_font) in split_by_font(&f.registry, style, &chain, &shaped_text) {
-        let Some(seg_text) = shaped_text.get(seg.clone()) else {
+    for (seg, seg_font) in split_by_font(&f.registry, style, &chain, slice) {
+        let Some(seg_text) = slice.get(seg.clone()) else {
             continue;
         };
         let (Some(sfont), Some(sshaper)) = (font_of(seg_font), shaper_of(seg_font)) else {

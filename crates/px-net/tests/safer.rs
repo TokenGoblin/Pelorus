@@ -157,6 +157,90 @@ fn the_safe_way_is_tried_first_and_no_https_address_is_ever_asked_for_openly() {
     assert!(!seen.lock().unwrap().is_empty());
 }
 
+/// Leads whoever asks over `https` to an address that is open, and has a page for who asks openly.
+fn leads(ways: Ways) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for s in listener.incoming() {
+            let mut s = s.unwrap();
+            let mut buf = vec![0u8; 8192];
+            let len = s.read(&mut buf).unwrap_or(0);
+            if len == 0 {
+                continue;
+            }
+            let req = String::from_utf8_lossy(&buf[..len]).into_owned();
+            let path = req.split(' ').nth(1).unwrap_or("").to_string();
+            let open = ways.lock().unwrap().last().unwrap() == "-";
+            ways.lock()
+                .unwrap()
+                .push(req.split(' ').next().unwrap().to_string());
+            let to = match (path.as_str(), open) {
+                ("/round", true) => Some((302, "https://new.shop/round")),
+                (_, true) => None,
+                ("/kept", _) => Some((307, "http://old.shop/there")),
+                ("/round", _) => Some((302, "http://new.shop/round")),
+                ("/itself", _) => Some((301, "http://new.shop/itself")),
+                _ => Some((302, "http://old.shop/there")),
+            };
+            let head = match to {
+                Some((status, to)) => format!("{status} Elsewhere\r\nLocation: {to}"),
+                None => "200 OK".into(),
+            };
+            let _ = write!(
+                s,
+                "HTTP/1.1 {head}\r\nContent-Type: text/html\r\nContent-Length: 2\r\n\
+                 Connection: close\r\n\r\nok"
+            );
+        }
+    });
+    addr
+}
+
+/// An `https` site that leads to an open one is taken at its word, like a link (ADR 108), but
+/// what somebody entered does not go along.
+#[test]
+fn a_site_may_lead_to_an_open_one_and_takes_nothing_there() {
+    let ways = Ways::default();
+    let session = WebSession::over(Arc::new(Try(Here::default(), Arc::clone(&ways)))).unwrap();
+    let mut loader = session.loader();
+    loader.connect_to(leads(Arc::clone(&ways)));
+    let post = || {
+        Some(Arc::new(Post {
+            content_type: "text/plain".into(),
+            body: b"x".to_vec(),
+        }))
+    };
+    let mut go = |path: &str, post: Option<Arc<Post>>| {
+        ways.lock().unwrap().clear();
+        let ask = Ask {
+            post,
+            ..link(&format!("https://new.shop{path}"))
+        };
+        let came = loader.navigate_to(&ask);
+        (came, ways.lock().unwrap().join(" "))
+    };
+    // Where it leads to is tried the safe way first, as any address that is open.
+    let (came, by) = go("/led", None);
+    assert_eq!(came.unwrap().url, "http://old.shop/there");
+    assert_eq!(by, "new.shop GET old.shop - GET");
+    // One that leads to itself is not asked for ever.
+    let (came, by) = go("/itself#here", None);
+    assert_eq!(came.unwrap().url, "http://new.shop/itself");
+    assert_eq!(by, "new.shop GET new.shop GET - GET");
+    let (came, by) = go("/round", None);
+    assert!(matches!(came, Err(LoadError::LeadsToPlain(Some(_)))));
+    assert!(by.split(' ').count() < 40, "{by}");
+
+    // The answer to a form may be there. What was in it may not go there.
+    let (came, by) = go("/form", post());
+    assert_eq!(came.unwrap().url, "http://old.shop/there");
+    assert_eq!(by, "new.shop POST - GET");
+    let (came, by) = go("/kept", post());
+    assert!(matches!(came, Err(LoadError::LeadsToPlain(None))));
+    assert_eq!(by, "new.shop POST");
+}
+
 struct Takes;
 impl Taker for Takes {
     fn take(&self, _: &Answer<'_>) -> Option<Box<dyn Write + Send>> {

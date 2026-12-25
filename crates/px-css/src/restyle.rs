@@ -100,6 +100,10 @@ pub(crate) fn seed(
                     again.push((kid, Again::Around));
                 }
             }
+            let side = |a: &Arena| crate::reading::from_the_right(a, kid);
+            if side(arena) != side(was.arena) {
+                again.push((kid, Again::Below));
+            }
             if let Some(how) = inside(arena, was, kid) {
                 again.push((kid, how));
             }

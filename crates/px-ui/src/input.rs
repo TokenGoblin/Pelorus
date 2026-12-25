@@ -273,6 +273,8 @@ pub enum WindowAction {
     Close,
     Minimize,
     Maximize,
+    /// Come before the others and have the keyboard, as far as the system lets it.
+    Front,
     /// Cover the whole screen, or be a window again.
     FullScreen(bool),
 }
@@ -346,7 +348,8 @@ pub enum AppRequest {
         tab: PlacesTab,
         url: String,
     },
-    ForgetHistory,
+    /// Forget what is no longer ago than this.
+    ForgetHistory(crate::places::Past),
     /// Let the reader pick a file with bookmarks in it.
     ImportBookmarks,
     /// Have the bookmarks as they were before the last import.

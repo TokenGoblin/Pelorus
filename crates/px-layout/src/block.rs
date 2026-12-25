@@ -44,6 +44,7 @@ use crate::float::{FloatContext, PlacedFloat};
 use crate::fragment::{Fragment, FragmentId, FragmentKind, FragmentTree};
 use crate::geom::{LogicalEdges, LogicalSize, au};
 use crate::grid;
+use crate::lean::Lean;
 use crate::multicol::{Columns, Part, Sort};
 use crate::quick::Map;
 use crate::relay::{Had, Natural, Relay, Stated, Who};
@@ -779,6 +780,8 @@ struct AbsolutePlacement {
     rests: [Rest; 2],
     /// `right` counts where a width is said with `left` and `right`.
     from_right: bool,
+    /// Where it goes between two insets, along each axis.
+    leans: [Option<Lean>; 2],
     /// The part of the grid that is its containing block, if it names one, and whether it is
     /// itself a child of that.
     area: Option<(grid::AsideArea, bool)>,
@@ -1000,6 +1003,9 @@ fn lay_out(
         std::collections::BTreeMap::new();
     // Of each grid that something is positioned in, what that needs of it.
     let mut areas: Map<usize, grid::Areas> = Map::default();
+    // The slot of what a group of fields is called, by the group, where that is a flex or a
+    // grid container: it is not an item of that, and stands above them.
+    let mut legends: Map<usize, usize> = Map::default();
     // Tables between their `Children` and `Exit` visits, and the sizes their
     // cells are forced to (CSS 2.1 chapter 17; see `crate::table`).
     let mut tstate = crate::table::State::new();
@@ -1273,7 +1279,10 @@ fn lay_out(
                             // which is also where its inline position comes from.
                             _ if absolute => {
                                 let intrinsic = intrinsic_inline_size(dom, arena, node);
-                                absolute_inline_size(&style, containing, &resolved, intrinsic)
+                                let justify = style.clone_justify_self().0;
+                                let fills = Lean::of(justify, (false, false)).is_none();
+                                let given = (&*style, fills);
+                                absolute_inline_size(given, containing, &resolved, intrinsic)
                             }
                             // `width: min-content | max-content | fit-content | stretch`
                             // (css-sizing-3 section 3.1) -- common in modern
@@ -1435,7 +1444,9 @@ fn lay_out(
                         height_auto: matches!(
                             style.clone_height(),
                             style::values::computed::Size::Auto
-                        ),
+                        ) && Lean::of(style.clone_align_self().0, (false, false))
+                            .is_none(),
+                        leans: [None; 2],
                         late: None,
                         rests: [Rest::default(); 2],
                         from_right: false,
@@ -1462,6 +1473,11 @@ fn lay_out(
                     let from_right = both && from_right();
                     if let Some(p) = tables.absolute[fragment.index()].as_mut() {
                         p.from_right = from_right;
+                        let read = (from_right, grid::is_rtl(&style));
+                        p.leans = [
+                            Lean::of(style.clone_justify_self().0, read),
+                            Lean::of(style.clone_align_self().0, (false, false)),
+                        ];
                     }
                     tables.relative[fragment.index()] =
                         (own || inherited != (Au(0), Au(0))).then(|| RelativeOffsets {
@@ -1563,14 +1579,28 @@ fn lay_out(
                         // At least as tall as its shape makes it.
                         let least = crate::shape::height_for(&style, content_inline, &resolved);
                         if let Some(min) = least.filter(|_| replaced_size.is_none()) {
-                            tables.block_bounds[fragment.index()] = Bounds { min, max: None };
+                            if grows(&style) {
+                                tables.block_bounds[fragment.index()] = Bounds { min, max: None };
+                            } else {
+                                tables.specified_block_sizes[fragment.index()] = Some(min);
+                                tables.percent_basis[fragment.index()] = Some(min);
+                            }
                         }
                     } else if !sized_elsewhere || forced.is_some_and(|f| f.honour_height) {
-                        let specified = resolve_block_size(&style, basis, inner).or_else(|| {
-                            crate::shape::height_for(&style, content_inline, &resolved)
-                        });
-                        let bounds = block_bounds(&style, basis, inner);
-                        tables.percent_basis[fragment.index()] = specified.map(|h| bounds.clamp(h));
+                        let own = resolve_block_size(&style, basis, inner);
+                        let shaped = own
+                            .is_none()
+                            .then(|| crate::shape::height_for(&style, content_inline, &resolved));
+                        let mut bounds = block_bounds(&style, basis, inner);
+                        let mut specified = own.or(shaped.flatten());
+                        let known = specified.map(|h| bounds.clamp(h));
+                        tables.percent_basis[fragment.index()] = known;
+                        // What is in a box with a shape makes it taller, unless it scrolls
+                        // (css-sizing-4, section 5.3).
+                        if let Some(h) = known.filter(|_| own.is_none() && grows(&style)) {
+                            bounds.min = h;
+                            specified = None;
+                        }
                         // One that scrolls and is a share of its cell does not make that
                         // taller (css-tables-3, section 3.9.1).
                         let shared = || {
@@ -1761,15 +1791,45 @@ fn lay_out(
                                 .flatten()
                                 .copied()
                                 .flatten(),
+                            // How tall its shape makes it, and at least makes it.
+                            style
+                                .as_ref()
+                                .filter(|s| crate::shape::has_one(s))
+                                .and_then(|_| {
+                                    let i = fragment.index();
+                                    let least = tables.block_bounds.get(i)?.min;
+                                    Some((*tables.percent_basis.get(i)?, least))
+                                })
+                                .unwrap_or_default(),
+                            &|| {
+                                let mut inside = crate::pass::content(node)
+                                    .unwrap_or_else(|| partition_content(dom, arena, node));
+                                if let Some(legend) = legend_in(arena, node, &inside) {
+                                    inside.retain(
+                                        |i| !matches!(i, Content::Block(n) if *n == legend),
+                                    );
+                                }
+                                inside
+                            },
                             &mut relay,
                         )
                     };
                     let is_flex = flex_items.is_some();
-                    let items = flex_items.unwrap_or_else(|| {
+                    let mut items = flex_items.unwrap_or_else(|| {
                         anon_content
                             .or_else(|| crate::pass::content(node))
                             .unwrap_or_else(|| partition_content(dom, arena, node))
                     });
+                    let legend = ((is_flex || is_grid) && is_html(arena, node, "fieldset"))
+                        .then(|| {
+                            let inside = crate::pass::content(node)
+                                .unwrap_or_else(|| partition_content(dom, arena, node));
+                            legend_in(arena, node, &inside)
+                        })
+                        .flatten();
+                    if let Some(legend) = legend.filter(|_| is_grid) {
+                        items.retain(|i| !matches!(i, Content::Block(n) if *n == legend));
+                    }
                     // Only *in-flow* block-level content forces anonymous boxes
                     // (§9.2.1.1); a float is block-level and does not. Text in a
                     // flex or grid container is always wrapped: it is an anonymous
@@ -1853,6 +1913,11 @@ fn lay_out(
                             areas.insert(fragment.index(), grid::Areas::of(&container, padding));
                         }
                         grids.insert(fragment.index(), container);
+                    }
+                    if let Some(legend) = legend {
+                        legends.insert(fragment.index(), items.len());
+                        items.push(Content::Block(legend));
+                        tables.pending[fragment.index()].push(None);
                     }
 
                     // `text-indent` belongs to the first formatted line of the
@@ -2159,19 +2224,26 @@ fn lay_out(
                                 f.size.block = content + edges.block_surround();
                                 f.baseline = first;
                             }
+                            if let Some(slot) = legends.get(&fragment.index()) {
+                                stand_legend(&mut tree, &mut tables, fragment, *slot);
+                            }
                         }
                         continue;
                     }
                     if let Some(container) = grids.remove(&fragment.index()) {
                         let mut run = container.clone();
+                        let legend = legends.get(&fragment.index()).copied();
                         let again = exit_grid(
                             &mut tree,
                             &mut tables,
-                            fragment,
+                            (fragment, legend),
                             &mut run,
                             &mut relay,
                             &|n| computed_style(dom, n),
                         );
+                        if let Some(slot) = legend.filter(|_| again.is_empty()) {
+                            stand_legend(&mut tree, &mut tables, fragment, slot);
+                        }
                         if !again.is_empty() {
                             grids.insert(fragment.index(), container);
                             lay_again(&mut stack, &tables, fragment, &again);
@@ -2609,15 +2681,10 @@ fn lay_out(
                         {
                             let line = e.border.block_start;
                             let own = kid_fragment.size.block;
-                            let all = own + kid_margin.block_sum();
                             kid_fragment.inline_offset =
                                 content_inline_start + kid_margin.inline_start;
-                            kid_fragment.block_offset = if all < line {
-                                (line - own) / 2
-                            } else {
-                                kid_margin.block_start
-                            };
-                            cursor = all - line.min(all);
+                            (kid_fragment.block_offset, cursor) =
+                                on_the_line(own, &kid_margin, line);
                             first_in_flow = false;
                             kids.push(kid);
                             continue;
@@ -3253,7 +3320,13 @@ fn place_absolute(tree: &mut FragmentTree, tables: &Tables, viewport_block: Opti
             );
         }
 
+        let [across, down] = placement.leans;
         let target_inline = match (placement.inline_start, placement.inline_end) {
+            (Some(left), Some(right)) if let Some(lean) = across => {
+                let long = size.inline + margin.inline_sum();
+                let left_over = padding_inline - left - right - long;
+                origin_inline + left + margin.inline_start + lean.before(left_over)
+            }
             (Some(left), right) if right.is_none() || !placement.from_right => {
                 origin_inline + left + margin.inline_start
             }
@@ -3268,6 +3341,11 @@ fn place_absolute(tree: &mut FragmentTree, tables: &Tables, viewport_block: Opti
             }
         };
         let target_block = match (top, bottom) {
+            (Some(top), Some(bottom)) if let Some(lean) = down => {
+                let long = size.block + margin.block_sum();
+                let left_over = padding_block - top - bottom - long;
+                origin_block + top + margin.block_start + lean.before(left_over)
+            }
             (Some(top), _) => origin_block + top + margin.block_start,
             (None, Some(bottom)) => {
                 origin_block + padding_block - bottom - margin.block_end - size.block
@@ -3386,6 +3464,69 @@ fn is_legend(arena: &Arena, node: NodeId) -> bool {
             .get(node)
             .and_then(px_dom::Node::parent)
             .is_some_and(|p| is_html(arena, p, "fieldset"))
+}
+
+/// What the group of fields `node` is called, of what is directly in it.
+fn legend_in(arena: &Arena, node: NodeId, inside: &[Content]) -> Option<NodeId> {
+    if !is_html(arena, node, "fieldset") {
+        return None;
+    }
+    inside.iter().find_map(|c| match c {
+        Content::Block(n) if is_legend(arena, *n) => Some(*n),
+        _ => None,
+    })
+}
+
+/// Where what a group of fields is called goes that is `own` tall with `margin` around it, on
+/// a border `line` thick, from the top of the group; and how far what is in the group begins
+/// under that border.
+fn on_the_line(own: Au, margin: &LogicalEdges, line: Au) -> (Au, Au) {
+    let all = own + margin.block_sum();
+    let at = if all < line {
+        (line - own) / 2
+    } else {
+        margin.block_start
+    };
+    (at, all - line.min(all))
+}
+
+/// Put what a group of fields is called, in `slot`, above the items of the flex or grid
+/// container that the group is (HTML section 15.3.13).
+fn stand_legend(tree: &mut FragmentTree, tables: &mut Tables, group: FragmentId, slot: usize) {
+    let edges = |f: FragmentId| {
+        let e = tables.edges.get(f.index()).copied();
+        e.unwrap_or(Edges::ZERO)
+    };
+    let slots = tables.pending.get(group.index());
+    let Some(legend) = slots.and_then(|s| s.get(slot).copied().flatten()) else {
+        return;
+    };
+    let (own, margin) = (edges(group), edges(legend).margin);
+    let Some(f) = tree.get_mut(legend) else {
+        return;
+    };
+    let (at, under) = on_the_line(f.size.block, &margin, own.border.block_start);
+    f.block_offset = at;
+    f.inline_offset = own.border.inline_start + own.padding.inline_start + margin.inline_start;
+    shift_children(tree, group, under);
+    let mut kids = tree.children(group).to_vec();
+    kids.insert(0, legend);
+    tree.set_children(group, &kids);
+    if let Some(f) = tree.get_mut(group) {
+        f.size.block += under;
+        if f.baseline != Au(0) {
+            f.baseline += under;
+        }
+    }
+    if let Some(tracks) = tables.grid_tracks.get_mut(&group) {
+        let (left, right, bottom) = tracks.ends;
+        tracks.ends = (left, right, bottom + under);
+        for (top, bottom) in &mut tracks.rows {
+            *top += under;
+            *bottom += under;
+        }
+        tracks.above += under;
+    }
 }
 
 /// What a group of fields is called, where it stands on the group's border: `line` is how
@@ -3740,6 +3881,13 @@ fn first_baseline(tree: &FragmentTree, tables: &Tables, root: FragmentId) -> Opt
     None
 }
 
+/// Whether what is in a box with a shape makes it taller than that says (css-sizing-4,
+/// section 5.3).
+fn grows(style: &ComputedValues) -> bool {
+    use style::values::computed::{Overflow, Size};
+    matches!(style.clone_min_height(), Size::Auto) && style.clone_overflow_y() == Overflow::Visible
+}
+
 /// What the box of a fragment `height` tall was laid out with.
 fn had(tables: &Tables, fragment: FragmentId, height: Au) -> Option<Had> {
     let i = fragment.index();
@@ -3823,7 +3971,7 @@ fn do_among(
 fn exit_grid(
     tree: &mut FragmentTree,
     tables: &mut Tables,
-    fragment: FragmentId,
+    (fragment, legend): (FragmentId, Option<usize>),
     container: &mut grid::Container,
     relay: &mut Relay,
     style: &dyn Fn(NodeId) -> Option<style::servo_arc::Arc<ComputedValues>>,
@@ -3847,7 +3995,9 @@ fn exit_grid(
     let mut out_of_flow = Vec::new();
 
     for (slot, kid) in slots.iter().enumerate() {
-        let Some(kid) = *kid else { continue };
+        let Some(kid) = kid.filter(|_| legend != Some(slot)) else {
+            continue;
+        };
         let kid_edges = tables
             .edges
             .get(kid.index())
@@ -4114,8 +4264,10 @@ fn is_positioned(style: &ComputedValues) -> bool {
 /// - `left` and `right` both stated, `width` auto — the equation gives the width,
 ///   which is how a `left: 0; right: 0` box stretches.
 /// - otherwise — shrink-to-fit, §10.3.7's second rule, the same rule a float uses.
+///
+/// `fills` says whether it is to take the room between `left` and `right`.
 fn absolute_inline_size(
-    style: &ComputedValues,
+    (style, fills): (&ComputedValues, bool),
     containing: Au,
     edges: &Edges,
     intrinsic: Intrinsic,
@@ -4135,7 +4287,7 @@ fn absolute_inline_size(
     let keyword = intrinsic_width_keyword(style);
     let available =
         (containing - left.unwrap_or(Au(0)) - right.unwrap_or(Au(0)) - surround).max(Au(0));
-    if left.is_some() && right.is_some() && keyword.is_none() {
+    if left.is_some() && right.is_some() && keyword.is_none() && fills {
         return available;
     }
 
@@ -4290,6 +4442,7 @@ pub(crate) fn partition_nodes(
     let mut builder = RunBuilder {
         run: crate::inline::InlineRunData::default(),
         open: Vec::new(),
+        turns: Vec::new(),
         base,
         base_deco: propagated_decoration(dom, arena, node),
         container: node,
@@ -4336,6 +4489,10 @@ pub(crate) fn partition_nodes(
             // relying on stylo having done that would make the order here look
             // arbitrary when it is not.
             if let Some(s) = style.as_ref().filter(|s| is_absolutely_positioned(s)) {
+                if drop_blank {
+                    // Text before and after it is not one text (css-flexbox-1, section 4).
+                    builder.flush(&mut out, drop_blank);
+                }
                 builder.run.asides.push(crate::inline::Aside {
                     node: id,
                     offset: builder.run.text.len(),
@@ -4345,7 +4502,19 @@ pub(crate) fn partition_nodes(
                 continue;
             }
             if style.as_ref().is_some_and(|s| float_side(s).is_some()) {
+                if drop_blank {
+                    builder.flush(&mut out, drop_blank);
+                }
                 out.push(Content::Float(id));
+                continue;
+            }
+            // `<br>`: a forced line break (§9.4.2), whatever its `display`. In a flex or
+            // grid container it is part of the text there.
+            if current
+                .element_name()
+                .is_some_and(|q| q.local.as_ref() == "br")
+            {
+                builder.line_break(id);
                 continue;
             }
             if style.as_ref().is_some_and(|s| is_block_level(s)) {
@@ -4362,14 +4531,6 @@ pub(crate) fn partition_nodes(
                     stack.pop();
                 }
                 out.push(Content::Block(id));
-                continue;
-            }
-            // `<br>`: a forced line break (§9.4.2), whatever its `display`.
-            if current
-                .element_name()
-                .is_some_and(|q| q.local.as_ref() == "br")
-            {
-                builder.line_break(id);
                 continue;
             }
             if style
@@ -4454,6 +4615,8 @@ struct RunBuilder {
     run: crate::inline::InlineRunData,
     /// Indices into `run.boxes` of the inline elements open right now.
     open: Vec<usize>,
+    /// What ends the text of each of those.
+    turns: Vec<&'static str>,
     /// The container's own text style, for text with no element in between.
     base: crate::text::TextStyle,
     /// The `text-decoration` lines the container's own text has: its own and those
@@ -4610,10 +4773,17 @@ impl RunBuilder {
             end: 0,
         });
         self.open.push(index);
+        let (begin, end) = crate::inline::turning(style);
+        self.run.turn(begin, text, raise, deco);
+        self.turns.push(end);
         true
     }
 
     fn close_top(&mut self) {
+        if let Some(end) = self.turns.pop().filter(|end| !end.is_empty()) {
+            let (style, _, raise, deco) = self.current();
+            self.run.turn(end, style, raise, deco);
+        }
         if let Some(i) = self.open.pop() {
             self.run.close(i);
         }
@@ -4649,7 +4819,9 @@ impl RunBuilder {
         let mut done = std::mem::take(&mut self.run);
         done.finish(self.white_space);
         let blank = if drop_blank {
-            done.atomics.is_empty() && done.text.trim().is_empty()
+            let white =
+                |c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{c}') || crate::inline::turns(c);
+            done.atomics.is_empty() && done.text.chars().all(white)
         } else {
             done.is_blank(self.white_space)
         };
@@ -5123,7 +5295,10 @@ impl IntrinsicWalk<'_, '_> {
             // A grid's intrinsic size is its tracks sized under a min- or
             // max-content constraint (css-grid-1 section 5.1), which needs
             // each item's own intrinsic sizes first.
-            let contents = partition_content(dom, arena, node);
+            let mut contents = partition_content(dom, arena, node);
+            if let Some(legend) = legend_in(arena, node, &contents) {
+                contents.retain(|c| !matches!(c, Content::Block(n) if *n == legend));
+            }
             let boxes = |of: &[Content]| -> Vec<NodeId> {
                 let each = of.iter().filter_map(|c| match c {
                     Content::Block(n) | Content::Float(n) => Some(*n),
@@ -5180,8 +5355,15 @@ impl IntrinsicWalk<'_, '_> {
             runs: Vec::new(),
             beside: Vec::new(),
         };
-        let own = own_contents.is_some();
+        let mut own = own_contents.is_some();
         let mut items = own_contents.unwrap_or_else(|| partition_content(dom, arena, node));
+        // What a group of fields is called is not beside them.
+        if crate::flex::is_flex_container(&style)
+            && let Some(legend) = legend_in(arena, node, &items)
+        {
+            items.retain(|c| !matches!(c, Content::Block(n) if *n == legend));
+            own = true;
+        }
         // In a flex container nothing floats.
         let floats = is_flow(&style) && items.iter().any(|c| matches!(c, Content::Float(_)));
         for item in &mut items {

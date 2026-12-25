@@ -55,7 +55,7 @@ impl Shell {
     }
 
     /// The history entry of a page that is in a tab.
-    fn entry_of(&mut self, page: DocId) -> Option<&mut Entry> {
+    pub(super) fn entry_of(&mut self, page: DocId) -> Option<&mut Entry> {
         let tab = self.tab_of(page)?;
         let t = self.tabs.get_mut(tab)?;
         match t.loading.as_mut().filter(|l| l.doc == Some(page)) {

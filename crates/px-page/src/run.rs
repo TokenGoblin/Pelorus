@@ -330,6 +330,16 @@ impl Live {
         format!("{}px", short(used))
     }
 
+    /// How much room there is for what an element holds, if it is laid out.
+    pub(crate) fn room_in(&self, node: NodeId) -> Option<(f64, f64)> {
+        let [_, _, wide, high] = self.boxed(node)?.client;
+        let [left, right, top, bottom] = self.used_paddings(node);
+        Some((
+            (wide - left - right).max(0.0),
+            (high - top - bottom).max(0.0),
+        ))
+    }
+
     /// How large a margin or a padding is that is a part of what is around it, and where a
     /// box is that says so in the same way, or not at all.
     fn used_side(&self, node: NodeId, name: &str) -> Option<f64> {

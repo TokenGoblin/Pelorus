@@ -130,7 +130,22 @@ pub const BOOKMARKS: &str = "Bookmarks";
 pub const HISTORY: &str = "History";
 pub const ADD_BOOKMARK: &str = "Bookmark this page";
 pub const REMOVE_BOOKMARK: &str = "Remove bookmark";
+/// What a server asks for by itself, before it shows anything (ADR 109).
+pub const WANTS_NAME: &str = "This site asks for a name";
+pub const WANTS_PASSWORD: &str = "This site asks for a password";
+pub const SIGN_IN: &str = "Sign in";
+pub const NOT_LET_IN: &str = "It did not accept the last name and password.";
+pub const TOLD_PLAIN: &str = "This address is not encrypted, so others on the network can read \
+     what you enter.";
 pub const FORGET_ALL: &str = "Forget all";
+/// How far back a button goes, and how long ago a visit was (ADR 107).
+pub const FORGET_HOUR: &str = "Forget last hour";
+pub const FORGET_DAY: &str = "Forget last 24 hours";
+pub const FORGET_WEEK: &str = "Forget last 7 days";
+pub const WITHIN_AN_HOUR: &str = "In the last hour";
+pub const WITHIN_A_DAY: &str = "In the last 24 hours";
+pub const WITHIN_A_WEEK: &str = "In the last 7 days";
+pub const LONGER_AGO: &str = "Longer ago";
 /// Bookmarks from and for another browser (ADR 106).
 pub const IMPORT_BOOKMARKS: &str = "Bring in from a file";
 pub const UNDO_IMPORT: &str = "Take them out again";
@@ -191,6 +206,11 @@ pub const KEEP_HISTORY_ABOUT: &str = "Pages you have been to can be found again 
      address bar next time. They are saved in a file on this computer, which is not \
      encrypted yet, so whoever can use your account here can read it. Turning this off \
      deletes the file and empties the list.";
+pub const KEEP_TABS: &str = "Open the same tabs next time";
+pub const KEEP_TABS_ABOUT: &str = "The pages that are open when you close the window are \
+     there again when you start. Each loads once you look at it. Their addresses and names are \
+     saved in a file on this computer, which is not encrypted yet, so whoever can use your \
+     account here can read it. Turning this off deletes the file.";
 pub const BLOCK_TRACKERS: &str = "Block trackers and ads";
 pub const BLOCK_TRACKERS_ABOUT: &str = "What a page wants from companies known for following \
      people from site to site is not loaded, and links lose the marks that say who sent you. \

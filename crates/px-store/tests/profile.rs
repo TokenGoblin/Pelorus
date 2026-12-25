@@ -179,6 +179,40 @@ mod profile {
     }
 
     #[test]
+    fn tabs_are_kept_only_when_asked() {
+        use px_store::places::{KeptTab, Tabs};
+        let d = TempDir::new("profile-tabs");
+        let tab = |url: &str, title: &str| KeptTab {
+            url: url.into(),
+            title: title.into(),
+        };
+        let open = Tabs {
+            list: vec![
+                tab("https://a.example/?x=1#y", "A\tand B"),
+                tab("/home/me/ä.html", ""),
+            ],
+            active: 1,
+        };
+        let p = Profile::open(d.path()).unwrap();
+        p.save_tabs(&open).unwrap();
+        assert!(p.tabs().list.is_empty() && everything(&d).is_empty());
+        p.set_keep_tabs(true).unwrap();
+        p.save_tabs(&open).unwrap();
+        drop(p);
+        let p = Profile::open(d.path()).unwrap();
+        assert!(p.settings().keep_tabs && !p.settings().keep_history);
+        let kept = p.tabs();
+        assert_eq!(
+            (kept.active, kept.list[1].clone()),
+            (1, open.list[1].clone())
+        );
+        assert_eq!(kept.list[0].title, "A and B");
+        p.set_keep_tabs(false).unwrap();
+        assert!(p.tabs().list.is_empty());
+        assert!(!everything(&d).contains(&"tabs".to_string()));
+    }
+
+    #[test]
     fn an_address_has_a_partition_like_any_site() {
         let d = TempDir::new("profile-address");
         let router = key("192.168.1.1", "192.168.1.1");

@@ -12,7 +12,9 @@
 //!   resolving flexible lengths (9.2 to 9.7) need only the container's width and
 //!   the items' intrinsic widths. For a column it is each item's width (the cross
 //!   size). Each item's inline size is recorded and applied when the item is
-//!   entered ([`FlexState::inline_size`]).
+//!   entered ([`FlexState::inline_size`]). In a column that wraps, how wide a line is
+//!   only shows once it is known what is in it, so a stretched item is as wide as it
+//!   would like to be at first, and laid out again at the width of its line.
 //! - **`Exit`** ([`FlexState::finish`]): the items have been laid out, so their
 //!   heights are known. A row now has its hypothetical cross sizes; a column has
 //!   its flex base sizes. Lines are sized and aligned, items are stretched and
@@ -25,8 +27,6 @@
 //! - **Writing modes.** Horizontal-tb only.
 //! - **Baselines.** Items of a row share their first baseline; `last baseline` is
 //!   treated as `flex-end`.
-//! - **Re-layout in a wrapping column.** A stretched item's content keeps its
-//!   fit-content width. (Heights are another matter: see [`crate::relay`].)
 //! - **Percentage heights** resolve only against a container with a definite
 //!   `height`; otherwise they behave as `auto`.
 //! - **`visibility: collapse`**, which hides an item and leaves its room.
@@ -52,8 +52,7 @@ use style::values::specified::align::AlignFlags;
 use style::values::specified::box_::{DisplayInside, DisplayOutside};
 
 use crate::block::{
-    Bounds, Content, Edges, Intrinsic, children_in_order, computed_style, inline_bounds,
-    intrinsic_inline_size_with, is_absolutely_positioned, is_block_level, is_display_none,
+    Bounds, Content, Edges, Intrinsic, computed_style, inline_bounds, intrinsic_inline_size_with,
     resolve_edges, shrink_to_fit, width_by_word,
 };
 use crate::fragment::{FragmentId, FragmentTree};
@@ -303,6 +302,8 @@ struct Cont {
     cross_gap: Au,
     inner_inline: Au,
     def_h: Option<Au>,
+    /// That is by its shape: more in it makes it taller.
+    grows: bool,
     /// The element whose container this is, for the names of its items of text.
     owner: NodeId,
     min_h: Au,
@@ -416,6 +417,7 @@ impl Cont {
         inner_inline: Au,
         basis: Option<Au>,
         stated: Option<Au>,
+        shaped: (Option<Au>, Au),
     ) -> Self {
         let dir = style.clone_flex_direction();
         let row = matches!(dir, Direction::Row | Direction::RowReverse);
@@ -432,8 +434,13 @@ impl Cont {
         let border_box = style.clone_box_sizing() == BoxSizing::BorderBox;
         let def_h = stated
             .or_else(|| size_of(&style.clone_height(), basis).map(|h| inner(border_box, h, bp_b)));
-        let min_h =
-            size_of(&style.clone_min_height(), basis).map_or(Au(0), |h| inner(border_box, h, bp_b));
+        // Its shape says how tall it is, or at least is.
+        let (by_shape, least) = shaped;
+        let grows = def_h.is_none() && by_shape.is_some_and(|h| h <= least);
+        let def_h = def_h.or(by_shape);
+        let min_h = size_of(&style.clone_min_height(), basis)
+            .map_or(Au(0), |h| inner(border_box, h, bp_b))
+            .max(if stated.is_none() { least } else { Au(0) });
         let max_h = max_of(&style.clone_max_height(), basis).map(|h| inner(border_box, h, bp_b));
 
         let col_gap = gap_of(&style.clone_column_gap(), Some(inner_inline));
@@ -478,6 +485,7 @@ impl Cont {
             cross_gap,
             inner_inline,
             def_h,
+            grows,
             owner,
             min_h,
             max_h,
@@ -487,6 +495,17 @@ impl Cont {
             flow: Vec::new(),
             lines: Vec::new(),
         }
+    }
+
+    /// How tall the content box is around what is `content` tall.
+    fn height(&self, content: i64) -> Au {
+        let own = self.def_h.filter(|_| !self.grows);
+        clamp_au(own.unwrap_or(from_raw(content)), self.min_h, self.max_h)
+    }
+
+    /// Whether an item is only as wide as its line once that is known.
+    fn widens(&self) -> bool {
+        !self.row && self.wrap
     }
 
     fn m(&self) -> usize {
@@ -587,7 +606,16 @@ fn read_item(
         FlexBasis::Size(s) => size_of(&s, main_basis)
             .map_or(Basis::Auto, |v| Basis::Len(inner(border_box, v, main_bp))),
     };
-    let own = style.clone_align_self().0;
+    // An item of a column shares no baseline and goes where it is read from
+    // (css-align-3, section 9.3).
+    let own = match style.clone_align_self().0 {
+        f if cont.row => f,
+        f if f.value() == AlignFlags::BASELINE => AlignFlags::SELF_START,
+        f if f.value() == AlignFlags::AUTO && cont.items_align == Al::Baseline => {
+            AlignFlags::SELF_START
+        }
+        f => f,
+    };
     // Where the item itself is read from, which only matters across a column.
     let turned = !cont.row && (style.clone_direction() == Reading::Rtl) != cont.rtl;
     let own_side = matches!(own.value(), AlignFlags::SELF_START | AlignFlags::SELF_END);
@@ -653,10 +681,14 @@ fn read_item(
     it
 }
 
-fn anonymous_item(text: &str, cont: &Cont) -> Item {
+/// The item around text that is in the container itself.
+fn anonymous_item(run: &crate::inline::InlineRunData, cont: &Cont) -> Item {
     let mut it = Item::blank();
-    it.align = cont.items_align;
-    (it.min_i, it.max_i) = crate::text::intrinsic_widths(text, cont.text);
+    it.align = match cont.items_align {
+        Al::Baseline if !cont.row => Al::Start,
+        align => align,
+    };
+    (it.min_i, it.max_i) = crate::inline::run_intrinsic(run, cont.text, &|_| Au(0));
     it
 }
 
@@ -723,8 +755,8 @@ impl FlexState {
 
     /// Collect a flex container's items and resolve whatever needs no layout.
     ///
-    /// Returns `None` when `node` is not a flex container. The returned contents
-    /// are in document order, one per item, so a slot index is an item index.
+    /// Returns `None` when `node` is not a flex container. `inside` is what is in it, and
+    /// the returned contents are that, one per item, so a slot index is an item index.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn begin(
         &mut self,
@@ -735,66 +767,48 @@ impl FlexState {
         content_inline: Au,
         basis: Option<Au>,
         stated: Option<Au>,
+        shaped: (Option<Au>, Au),
+        inside: &dyn Fn() -> Vec<Content>,
         relay: &mut Relay,
     ) -> Option<Vec<Content>> {
         let style = computed_style(dom, node)?;
         if !is_flex_container(&style) || crate::replaced::is_replaced(node) {
             return None;
         }
-        let mut cont = Cont::read(node, &style, content_inline, basis, stated);
-        let mut contents: Vec<Content> = Vec::new();
-
-        fn flush(run: &mut String, contents: &mut Vec<Content>, cont: &mut Cont) {
-            let ws = cont.text.breaking.white_space;
-            let collapsed = crate::inline::collapse_for(run, ws, cont.text.tab);
-            run.clear();
-            if !collapsed.trim().is_empty() {
-                cont.items.push(anonymous_item(&collapsed, cont));
-                contents.push(Content::InlineRun(crate::inline::InlineRunData::plain(
-                    collapsed,
-                )));
-            }
-        }
-
-        let mut run = String::new();
-        let mut stack = children_in_order(arena, node);
-        stack.reverse();
-        while let Some(id) = stack.pop() {
-            let Some(current) = arena.get(id) else {
-                continue;
-            };
-            if current.element_name().is_some() {
-                let Some(s) = computed_style(dom, id) else {
-                    continue;
-                };
-                if is_display_none(&s) {
-                    continue;
-                }
-                if is_absolutely_positioned(&s) {
-                    // Text before and after it is not one text (section 4).
-                    flush(&mut run, &mut contents, &mut cont);
+        let mut cont = Cont::read(node, &style, content_inline, basis, stated, shaped);
+        // Slot by slot: an item for each.
+        let mut contents = Vec::new();
+        for content in inside() {
+            let (it, content) = match content {
+                Content::InlineRun(run) => (anonymous_item(&run, &cont), Content::InlineRun(run)),
+                Content::Absolute(id) => {
+                    let Some(s) = computed_style(dom, id) else {
+                        continue;
+                    };
                     let mut it = read_item(dom, arena, id, &s, &cont);
                     it.absolute = true;
                     // Nor is it before or behind anything for its `order`.
                     it.order = 0;
-                    cont.items.push(it);
-                    contents.push(Content::Absolute(id));
-                } else if is_block_level(&s) {
-                    flush(&mut run, &mut contents, &mut cont);
-                    let it = read_item(dom, arena, id, &s, &cont);
-                    cont.items.push(it);
-                    contents.push(Content::Block(id));
-                } else {
-                    // `display: contents` and friends: the children are items.
-                    let mut kids = children_in_order(arena, id);
-                    kids.reverse();
-                    stack.extend(kids);
+                    (it, Content::Absolute(id))
                 }
-            } else if let Some(text) = current.text() {
-                run.push_str(text);
-            }
+                // Nothing floats in a flex container (section 3).
+                Content::Block(id) | Content::Float(id) | Content::InlineBlock(id) => {
+                    let Some(s) = computed_style(dom, id) else {
+                        continue;
+                    };
+                    let share = match s.clone_flex_basis() {
+                        FlexBasis::Size(Size::LengthPercentage(l)) => l.0.has_percentage(),
+                        _ => false,
+                    };
+                    if share && !cont.row && cont.def_h.is_none() {
+                        relay.mind(node);
+                    }
+                    (read_item(dom, arena, id, &s, &cont), Content::Block(id))
+                }
+            };
+            cont.items.push(it);
+            contents.push(content);
         }
-        flush(&mut run, &mut contents, &mut cont);
 
         let mut ordered: Vec<usize> = (0..cont.items.len()).collect();
         ordered.sort_by_key(|&i| (cont.items.get(i).map_or(0, |it| it.order), i));
@@ -837,6 +851,10 @@ impl FlexState {
             place(&mut sized, &heights);
             for (node, stated) in sized.given() {
                 relay.state(node, stated);
+            }
+            if sized.widens() {
+                let wide = |it: &Item| Some((it.node.filter(|_| !it.absolute)?, it.cross));
+                self.forced.extend(sized.items.iter().filter_map(wide));
             }
         }
         self.containers.insert(fragment, cont);
@@ -901,7 +919,12 @@ impl FlexState {
             let Some(had) = had(laid, height).filter(|h| !h.again) else {
                 continue;
             };
-            if style(node).is_some_and(|s| relay.needed(node, &s, had, stated)) {
+            let wide = tree.get(laid).map_or(Au(0), |f| f.size.inline);
+            let wider = cont.widens() && it.cross + it.ax[0].bp != wide;
+            if wider {
+                self.forced.insert(node, it.cross);
+            }
+            if wider || style(node).is_some_and(|s| relay.needed(node, &s, had, stated)) {
                 relay.state(node, stated);
                 again.push((slot, node));
             }
@@ -1268,7 +1291,7 @@ fn column_cross_sizes(cont: &mut Cont) {
         let room = (avail - ax.extra()).max(Au(0));
         let width = if let Some(w) = ax.size {
             w
-        } else if it.align == Al::Stretch && ax.auto_margins() == 0 {
+        } else if !cont.wrap && it.align == Al::Stretch && ax.auto_margins() == 0 {
             room
         } else {
             shrink_to_fit(
@@ -1375,10 +1398,7 @@ fn place(cont: &mut Cont, heights: &[Option<Tall>]) -> (Au, Vec<Option<Spot>>) {
             })
             .max()
             .unwrap_or(0);
-        let m_size = match cont.def_h {
-            Some(h) => clamp_au(h, cont.min_h, cont.max_h),
-            None => clamp_au(from_raw(longest), cont.min_h, cont.max_h),
-        };
+        let m_size = cont.height(longest);
         let lines = cont.lines.clone();
         for line in &lines {
             flex_line(&mut cont.items, line, 1, m_size, cont.main_gap);
@@ -1406,21 +1426,11 @@ fn place(cont: &mut Cont, heights: &[Option<Tall>]) -> (Au, Vec<Option<Spot>>) {
 
     let (cross_total, mut line_cross): (i64, Vec<i64>) = if cont.row {
         if !cont.wrap {
-            let one = match cont.def_h {
-                Some(h) => clamp_au(h, cont.min_h, cont.max_h),
-                None => clamp_au(
-                    from_raw(hyp_cross.first().copied().unwrap_or(0)),
-                    cont.min_h,
-                    cont.max_h,
-                ),
-            };
+            let one = cont.height(hyp_cross.first().copied().unwrap_or(0));
             (raw(one), vec![raw(one)])
         } else {
             let sum = hyp_cross.iter().sum::<i64>() + gaps_total;
-            let total = match cont.def_h {
-                Some(h) => clamp_au(h, cont.min_h, cont.max_h),
-                None => clamp_au(from_raw(sum), cont.min_h, cont.max_h),
-            };
+            let total = cont.height(sum);
             (raw(total), hyp_cross.clone())
         }
     } else if !cont.wrap {

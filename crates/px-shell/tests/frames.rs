@@ -893,8 +893,8 @@ fn a_page_fills_a_frame_of_its_own_and_hears_of_what_is_pressed_there() {
 fn a_frame_that_was_drawn_empty_shows_what_is_written_into_it_later() {
     let outer = page(
         "<iframe id=f style='width:200px;height:100px' src=''></iframe><script>f.onload = () => { f.onload = null; setTimeout(() => {\
-           const d = f.contentDocument; d.open(); d.write('<body style=\"background:#f00\">'); d.close();\
-           setTimeout(() => document.title = f.contentWindow.innerWidth, 20) }, 50) }</script>",
+           const d = f.contentDocument, at_once = [f.contentWindow.innerWidth, f.contentWindow.innerHeight]; d.open(); d.write('<body style=\"background:#f00\">'); d.close();\
+           setTimeout(() => document.title = [at_once, f.contentWindow.innerWidth], 20) }, 50) }</script>",
     );
     let (addr, _) = serve(&[("a.test/", "", &outer)]);
     let mut r = Reader::at(addr, "http://a.test/");
@@ -903,7 +903,7 @@ fn a_frame_that_was_drawn_empty_shows_what_is_written_into_it_later() {
     std::thread::sleep(Duration::from_millis(30));
     r.settle();
     assert_eq!(r.colour(10, 10), RED);
-    assert_eq!(r.shell.tab_titles(), ["200"]);
+    assert_eq!(r.shell.tab_titles(), ["200,100,200"]);
 }
 
 /// An editor of the older kind, whose page is written into its frame.

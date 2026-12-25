@@ -17,6 +17,8 @@ const ROW: i32 = 46;
 const BUTTON: i32 = 28;
 const LINE: i32 = 18;
 const FOOT: i32 = 40;
+/// The line that says how long ago what is under it was.
+const HEADING: i32 = 26;
 /// The most rows seen at once; the wheel brings the others.
 const SEEN: usize = 8;
 /// The size of an address, and of what is said about a list.
@@ -52,6 +54,42 @@ impl Place {
     }
 }
 
+/// How far back something goes, in steps that need no calendar: the browser knows how long
+/// ago a visit was, and not where the reader's days begin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Past {
+    Hour,
+    Day,
+    Week,
+    /// Further than that, or all of it.
+    All,
+}
+
+impl Past {
+    /// Which it is after so many seconds.
+    #[must_use]
+    pub fn of(seconds: u64) -> Past {
+        const HOUR: u64 = 60 * 60;
+        match seconds {
+            0..=HOUR => Past::Hour,
+            s if s <= 24 * HOUR => Past::Day,
+            s if s <= 7 * 24 * HOUR => Past::Week,
+            _ => Past::All,
+        }
+    }
+
+    /// The line above what is that long ago.
+    #[must_use]
+    pub fn words(self) -> &'static str {
+        match self {
+            Past::Hour => px_brand::ui::WITHIN_AN_HOUR,
+            Past::Day => px_brand::ui::WITHIN_A_DAY,
+            Past::Week => px_brand::ui::WITHIN_A_WEEK,
+            Past::All => px_brand::ui::LONGER_AGO,
+        }
+    }
+}
+
 /// What the buttons under a list do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FootAct {
@@ -61,8 +99,8 @@ pub enum FootAct {
     Undo,
     /// Put the bookmarks in a file that another browser reads.
     Export,
-    /// Empty the history.
-    ForgetAll,
+    /// Take what is no longer ago than this out of the history.
+    Forget(Past),
 }
 
 impl FootAct {
@@ -72,7 +110,10 @@ impl FootAct {
             FootAct::Import => px_brand::ui::IMPORT_BOOKMARKS,
             FootAct::Undo => px_brand::ui::UNDO_IMPORT,
             FootAct::Export => px_brand::ui::EXPORT_BOOKMARKS,
-            FootAct::ForgetAll => px_brand::ui::FORGET_ALL,
+            FootAct::Forget(Past::Hour) => px_brand::ui::FORGET_HOUR,
+            FootAct::Forget(Past::Day) => px_brand::ui::FORGET_DAY,
+            FootAct::Forget(Past::Week) => px_brand::ui::FORGET_WEEK,
+            FootAct::Forget(Past::All) => px_brand::ui::FORGET_ALL,
         }
     }
 }
@@ -83,6 +124,8 @@ pub struct PlacesView {
     pub tab: PlacesTab,
     /// The newest first.
     pub list: Vec<Place>,
+    /// Which of the list is the first that is so long ago, in the order of the list.
+    pub ages: Vec<(usize, Past)>,
     /// Where it is kept, or why there is nothing in it.
     pub about: String,
     /// The buttons under it.
@@ -121,6 +164,8 @@ pub struct PlacesLayout {
     pub close: Rect,
     pub about: Vec<(Rect, String)>,
     pub rows: Vec<PlaceLayout>,
+    /// How long ago those under each line were.
+    pub ages: Vec<(Rect, Past)>,
     /// The buttons under the list.
     pub foot: Vec<(Rect, FootAct)>,
 }
@@ -233,11 +278,23 @@ impl Places {
         y += 6;
         let list = &self.view.list;
         let foot = if self.view.foot.is_empty() { 0 } else { FOOT };
-        let room = (page.bottom() - MARGIN - PAD - foot - y) / ROW;
-        let seen = usize::try_from(room).unwrap_or(0).clamp(1, SEEN);
+        let last = page.bottom() - MARGIN - PAD - foot;
+        let mut ages: Vec<(Rect, Past)> = Vec::new();
         let rows: Vec<PlaceLayout> = (self.first..list.len())
-            .take(seen)
-            .map(|index| {
+            .take(SEEN)
+            .map_while(|index| {
+                // The first one in sight has its line too, or nobody would know.
+                let mut of = self.view.ages.iter().rev();
+                let age = of.find(|(from, _)| *from <= index).map(|(_, age)| *age);
+                let new = age.filter(|a| ages.last().is_none_or(|(_, b)| a != b));
+                let line = if new.is_some() { HEADING } else { 0 };
+                if index > self.first && y + line + ROW > last {
+                    return None;
+                }
+                if let Some(age) = new {
+                    ages.push((Rect::new(x, y, (w - 4 * PAD).max(0), HEADING), age));
+                    y += HEADING;
+                }
                 let row = Rect::new(left + PAD, y, (w - 2 * PAD).max(0), ROW);
                 y += ROW;
                 let forget = Rect::new(
@@ -247,13 +304,13 @@ impl Places {
                     BUTTON,
                 );
                 let wide = (forget.x - 8 - x).max(0);
-                PlaceLayout {
+                Some(PlaceLayout {
                     index,
                     row,
                     title: Rect::new(x, row.y + 4, wide, 20),
                     address: Rect::new(x, row.y + 23, wide, 18),
                     forget,
-                }
+                })
             })
             .collect();
         let mut at = x;
@@ -272,6 +329,7 @@ impl Places {
             close: Rect::new(left + w - 9 - BUTTON, top + 9, BUTTON, BUTTON),
             about,
             rows,
+            ages,
             foot: buttons,
         }
     }
@@ -355,7 +413,7 @@ impl Places {
                 FootAct::Import => AppRequest::ImportBookmarks,
                 FootAct::Undo => AppRequest::UndoImport,
                 FootAct::Export => AppRequest::ExportBookmarks,
-                FootAct::ForgetAll => AppRequest::ForgetHistory,
+                FootAct::Forget(past) => AppRequest::ForgetHistory(past),
             })],
             PlacesPart::Panel => Vec::new(),
         }
@@ -521,10 +579,16 @@ mod tests {
                     title: format!("Place {i}"),
                 })
                 .collect(),
+            ages: match tab {
+                PlacesTab::Bookmarks => Vec::new(),
+                PlacesTab::History => vec![(0, Past::Hour), (2, Past::Week), (12, Past::All)],
+            },
             about: "Where these are kept.".into(),
             foot: match tab {
                 PlacesTab::Bookmarks => vec![FootAct::Import, FootAct::Export],
-                PlacesTab::History if n > 0 => vec![FootAct::ForgetAll],
+                PlacesTab::History if n > 0 => {
+                    vec![FootAct::Forget(Past::All), FootAct::Forget(Past::Hour)]
+                }
                 PlacesTab::History => Vec::new(),
             },
         }
@@ -585,7 +649,7 @@ mod tests {
         key(&mut p, Key::Tab);
         assert_eq!(
             key(&mut p, Key::Enter),
-            vec![Effect::App(AppRequest::ForgetHistory)]
+            vec![Effect::App(AppRequest::ForgetHistory(Past::All))]
         );
         // What is left keeps the keyboard somewhere that is there.
         p.set_view(view(PlacesTab::History, 0), PAGE, &Mono);
@@ -596,6 +660,36 @@ mod tests {
         );
         key(&mut p, Key::Escape);
         assert!(!p.is_open());
+    }
+
+    #[test]
+    fn a_line_says_how_long_ago_what_is_under_it_was() {
+        let mut p = open(PlacesTab::History, 30);
+        let l = p.layout(PAGE);
+        let said: Vec<Past> = l.ages.iter().map(|(_, a)| *a).collect();
+        assert_eq!(said, [Past::Hour, Past::Week]);
+        assert_eq!(l.ages[0].0.bottom(), l.rows[0].row.y);
+        assert_eq!(l.rows[1].row.bottom(), l.ages[1].0.y);
+        assert_eq!(l.ages[1].0.bottom(), l.rows[2].row.y);
+        assert_eq!(p.hit(l.ages[1].0.center(), PAGE), Some(PlacesPart::Panel));
+        assert!(l.panel.bottom() <= PAGE.bottom(), "{:?}", l.panel);
+        // Also when the first of them is out of sight.
+        for _ in 0..5 {
+            key(&mut p, Key::Down);
+        }
+        p.wheel(true, PAGE);
+        p.wheel(true, PAGE);
+        let l = p.layout(PAGE);
+        assert_eq!((l.rows[0].index, l.ages.len()), (4, 1));
+        assert_eq!(l.ages[0].1, Past::Week);
+        for (seconds, past) in [
+            (0, Past::Hour),
+            (3601, Past::Day),
+            (90_000, Past::Week),
+            (700_000, Past::All),
+        ] {
+            assert_eq!(Past::of(seconds), past);
+        }
     }
 
     #[test]

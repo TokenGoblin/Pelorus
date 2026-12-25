@@ -19,7 +19,7 @@ use px_ui::input::{
     AppRequest, Button, CursorShape, Event, Key, KeyEvent, Modifiers, PointerEvent, PointerKind,
 };
 use px_ui::picker::PickerAct;
-use px_ui::places::{FootAct, PlacesTab};
+use px_ui::places::{FootAct, Past, PlacesTab};
 use px_ui::platform::{PlatformError, PlatformWindow};
 use px_ui::settings::Setting;
 use px_ui::theme::Theme;
@@ -28,6 +28,7 @@ use px_ui::theme::Theme;
 struct Mock {
     redraws: usize,
     cursor: Option<CursorShape>,
+    front: usize,
 }
 
 impl PlatformWindow for Mock {
@@ -47,7 +48,9 @@ impl PlatformWindow for Mock {
     fn set_ime_cursor_area(&mut self, _: Rect) {}
     fn clipboard_write(&mut self, _: &str) {}
     fn clipboard_request_read(&mut self) {}
-    fn window_action(&mut self, _: px_ui::input::WindowAction) {}
+    fn window_action(&mut self, act: px_ui::input::WindowAction) {
+        self.front += usize::from(act == px_ui::input::WindowAction::Front);
+    }
     fn request_redraw(&mut self) {
         self.redraws += 1;
     }
@@ -66,6 +69,11 @@ fn until(s: &mut Shell, w: &mut Mock, done: impl Fn(&Shell) -> bool) {
 
 /// Every path is a page called after it, but for `/gone`.
 fn serve() -> SocketAddr {
+    listen(|_| {})
+}
+
+/// The same, and `heard` is told of each path that is asked for.
+fn listen(heard: impl Fn(&str) + Send + 'static) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     std::thread::spawn(move || {
@@ -75,6 +83,7 @@ fn serve() -> SocketAddr {
             let n = s.read(&mut buf).unwrap_or(0);
             let req = String::from_utf8_lossy(&buf[..n]).into_owned();
             let path = req.split(' ').nth(1).unwrap_or("/");
+            heard(path);
             if path == "/gone" {
                 continue;
             }
@@ -199,7 +208,7 @@ fn history_is_the_windows_own_until_it_is_turned_on() {
     assert_eq!(w.list(), ["Page one", "Page kept"]);
     let file = dir.join(px_brand::CONFIG_DIR).join("history");
     assert!(file.exists());
-    w.s.apply(AppRequest::ForgetHistory);
+    w.s.apply(AppRequest::ForgetHistory(Past::All));
     assert!(w.list().is_empty());
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
     w.go("/more");
@@ -346,4 +355,104 @@ fn bookmarks_come_from_a_file_of_another_browser_and_go_to_one() {
     drop(w);
     std::fs::remove_dir_all(&dir).unwrap();
     std::fs::remove_dir_all(&files).unwrap();
+}
+
+/// The browser started again opens in this window what it was started with (ADR 110).
+#[test]
+fn what_other_programs_open_comes_in_tabs_of_this_window() {
+    use px_broker::links::{Links, pass_on};
+    let place = format!("px-shell-places-{}", std::process::id());
+    let mut w = window(serve(), None);
+    w.s.hear_links(Links::open(&place, std::sync::Arc::new(|| {})).unwrap());
+    let given = [
+        "http://site.test/two",
+        "javascript:alert(1)",
+        "http://site.test/three",
+    ];
+    assert!(pass_on(&place, &given.map(String::from)));
+    until(&mut w.s, &mut w.w, |s| s.tab_titles().len() == 3);
+    w.settle();
+    assert_eq!(w.s.tab_titles(), ["Page one", "Page two", "Page three"]);
+    assert_eq!(w.s.address_text(), "site.test/three");
+    assert_eq!(w.w.front, 1);
+    // With nothing to open it is a new tab.
+    assert!(pass_on(&place, &[]));
+    until(&mut w.s, &mut w.w, |s| s.tab_titles().len() == 4);
+    assert_eq!(w.w.front, 2);
+}
+
+/// The tabs are there again, if that is wanted, and only the one in front asks for its page
+/// (ADR 111).
+#[test]
+fn the_tabs_of_the_last_time_come_back_when_that_is_turned_on() {
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = std::sync::Arc::clone(&asked);
+    let addr = listen(move |p| log.lock().unwrap().push(p.to_owned()));
+    let dir = temp_dir("again");
+    let set = |on| AppRequest::Set {
+        setting: Setting::KeepTabs,
+        on,
+    };
+    let file = dir.join(px_brand::CONFIG_DIR).join("tabs");
+    let open = |w: &mut Window, path: &str| {
+        w.s.open_tab(Target::web(&format!("http://site.test{path}")));
+        w.settle();
+    };
+
+    // Off, as it is at first, nothing is written.
+    let mut w = window(addr, Some(&dir));
+    open(&mut w, "/two");
+    w.s.close();
+    drop(w);
+    assert!(!file.exists());
+
+    let mut w = window(addr, Some(&dir));
+    w.s.bring_tabs_back(true);
+    assert_eq!(w.s.tab_titles(), ["Page one"]);
+    w.s.apply(set(true));
+    open(&mut w, "/two#here");
+    open(&mut w, "/three");
+    w.s.apply(AppRequest::NewTab);
+    w.key(Key::Char('2'), true);
+    w.s.close();
+    drop(w);
+    assert!(file.exists());
+
+    // Started by itself: what was there, and not the page of a new window.
+    asked.lock().unwrap().clear();
+    let mut w = window(addr, Some(&dir));
+    asked.lock().unwrap().clear();
+    w.s.bring_tabs_back(false);
+    w.settle();
+    let all = ["Page one", "Page two", "Page three"];
+    assert_eq!(w.s.tab_titles(), all);
+    until(&mut w.s, &mut w.w, |_| !asked.lock().unwrap().is_empty());
+    w.settle();
+    assert_eq!(w.s.address_text(), "site.test/two#here");
+    assert_eq!(*asked.lock().unwrap(), ["/two"]);
+    // The next loads once it is looked at.
+    w.key(Key::Char('3'), true);
+    until(&mut w.s, &mut w.w, |_| asked.lock().unwrap().len() == 2);
+    w.settle();
+    assert_eq!(*asked.lock().unwrap(), ["/two", "/three"]);
+    assert_eq!(w.s.tab_titles(), all);
+    w.s.close();
+    drop(w);
+
+    // Started with an address: that is in front, after the others.
+    let mut w = window(addr, Some(&dir));
+    asked.lock().unwrap().clear();
+    w.s.bring_tabs_back(true);
+    w.settle();
+    let more = ["Page one", "Page two", "Page three", "Page one"];
+    assert_eq!(w.s.tab_titles(), more);
+    assert_eq!(w.s.address_text(), "site.test/one");
+    assert!(asked.lock().unwrap().is_empty());
+    // Off deletes it at once, and it is not written again.
+    w.s.apply(set(false));
+    assert!(!file.exists());
+    w.s.close();
+    assert!(!file.exists());
+    drop(w);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

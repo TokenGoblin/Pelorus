@@ -82,6 +82,7 @@ mod unix {
     use std::fs::TryLockError;
     use std::io::{self, Read, Write};
     use std::net::Shutdown;
+    use std::os::fd::AsRawFd;
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
@@ -162,9 +163,30 @@ mod unix {
                 if left.is_zero() {
                     return Ok(None);
                 }
-                std::thread::sleep(left.min(Duration::from_millis(50)));
+                wait(&self.socket, left)?;
             }
         }
+    }
+
+    /// Wait until somebody connects, or for as long as this.
+    fn wait(socket: &UnixListener, at_most: Duration) -> io::Result<()> {
+        let mut one = libc::pollfd {
+            fd: socket.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // Not zero for what is less than a millisecond, or it would go round and round.
+        let ms = at_most.as_millis().max(1);
+        let ms = libc::c_int::try_from(ms).unwrap_or(libc::c_int::MAX);
+        // SAFETY: one descriptor, which is open for as long as `socket` is borrowed, and the
+        // struct for it, which outlives the call.
+        if unsafe { libc::poll(&raw mut one, 1, ms) } < 0 {
+            let e = io::Error::last_os_error();
+            if e.kind() != io::ErrorKind::Interrupted {
+                return Err(e);
+            }
+        }
+        Ok(())
     }
 
     impl Drop for Listener {

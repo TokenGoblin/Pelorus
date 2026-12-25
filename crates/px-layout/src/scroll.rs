@@ -655,6 +655,8 @@ struct Fact {
     left: Option<Au>,
     /// It is read from the right.
     rtl: bool,
+    /// It is a flex container.
+    flex: bool,
 }
 
 impl Fact {
@@ -702,6 +704,7 @@ impl Facts {
             {
                 continue;
             }
+            fact.flex = crate::flex::is_flex_container(&style);
             fact.rtl = style.clone_direction() == style::computed_values::direction::T::Rtl;
             let hand = |o| matches!(o, Overflow::Auto | Overflow::Scroll);
             // `clip` and `visible` go together, and so do the other three.
@@ -788,12 +791,21 @@ impl Facts {
             {
                 let (mine, theirs) = ((inputs.edges)(*f), (inputs.edges)(p));
                 let (right, bottom) = flow;
+                // The margins of an item of a flex container are as much a part of what is
+                // in that as the item.
+                let flex = self.of.get(p.index()).is_some_and(|p| p.flex);
+                let beside = |m: Au| if flex { m } else { m.min(Au(0)) };
                 let end = (
-                    right + mine.margin.inline_end.min(Au(0)) + theirs.padding.inline_end,
+                    right + beside(mine.margin.inline_end) + theirs.padding.inline_end,
                     bottom + mine.margin.block_end + theirs.padding.block_end,
                 );
                 reach = (reach.0.max(end.0), reach.1.max(end.1));
-                left = left.min(own.left - theirs.padding.inline_start);
+                let before = if flex {
+                    mine.margin.inline_start
+                } else {
+                    Au(0)
+                };
+                left = left.min(own.left - before - theirs.padding.inline_start);
             }
             if let Some(to) = fact.moves_from.and_then(|b| self.of.get_mut(b.index())) {
                 let had = to.inside.unwrap_or(reach);
