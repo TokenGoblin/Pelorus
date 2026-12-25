@@ -224,6 +224,14 @@ fn act<R: std::io::Read, W: std::io::Write>(
                 })?;
             }
             c.send(&FromPage::Locks { page })?;
+            // Tab leads on and on, and nobody has pressed it.
+            for n in 0..200 {
+                c.send(&FromPage::Tabbed {
+                    page,
+                    to: (n % 3 != 0).then_some(FrameNo(n)),
+                    back: n % 2 == 0,
+                })?;
+            }
             // What is in it, which nobody asked for: things that are in themselves and in each
             // other, nowhere and everywhere.
             let thing = |key: u64| Thing {

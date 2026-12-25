@@ -104,6 +104,14 @@ struct Press {
     times: u32,
 }
 
+/// The window of the page has the keyboard, or not any more.
+fn told_of(name: &'static str) -> Fired {
+    Fired {
+        interface: "FocusEvent",
+        ..Fired::plain(name)
+    }
+}
+
 /// What the window was told last.
 #[derive(Default)]
 struct Told {
@@ -875,6 +883,82 @@ impl View {
         true
     }
 
+    /// As [`View::fill_in`] with Tab, which goes on in a frame, or after the last thing in
+    /// the page around, if there is one.
+    pub(crate) fn tab_with(&mut self, back: bool, f: impl FnOnce(&mut Filling, At<'_>) -> Did) {
+        self.fill_in(f);
+        let filling = self.live.filling.as_ref();
+        let Some(filling) = filling.filter(|f| !f.has_menu()) else {
+            return;
+        };
+        let to = match filling.focus().map(|f| f.node) {
+            None if self.load.within.is_some() => None,
+            Some(node) => match self.live.frames.number_of(node) {
+                Some(no) => Some(no),
+                None => return,
+            },
+            None => return,
+        };
+        if to.is_some() {
+            // What is in it shows where it is.
+            self.fill_in(|f, _| f.focus_unseen());
+        }
+        let page = self.id;
+        self.out.push(FromPage::Tabbed { page, to, back });
+    }
+
+    /// The keyboard is somewhere else now, among the pages that are in each other.
+    pub(crate) fn keys_are(&mut self, keys: px_ipc::page::Keys) {
+        use px_ipc::page::Keys;
+        let was = self.acts.keys.replace(keys);
+        let was = was.unwrap_or(if self.load.within.is_some() {
+            Keys::Away
+        } else {
+            Keys::Own
+        });
+        if was == keys {
+            return;
+        }
+        let held = self.live.filling.as_ref().and_then(Filling::focus);
+        let held = held.map(|f| f.node);
+        if let Keys::In(no) = keys
+            && let Some(node) = self.live.frames.node_of(no)
+        {
+            self.fill_in(|f, _| {
+                if f.is_in_frame(node) {
+                    Did::Restyle
+                } else {
+                    Did::Nothing
+                }
+            });
+        }
+        self.with_scripts(|h| h.has_keys(keys != Keys::Away));
+        // An element keeps its place while the keyboard is in another page.
+        if keys == Keys::Away && was == Keys::Own && held.is_some() {
+            self.with_scripts(|h| h.focus_moved(held, None));
+        }
+        if was == Keys::Own {
+            self.with_scripts(|h| h.fire(Target::Window, &told_of("blur")));
+        }
+        if keys == Keys::Own {
+            self.with_scripts(|h| h.fire(Target::Window, &told_of("focus")));
+            if was == Keys::Away && held.is_some() {
+                self.with_scripts(|h| h.focus_moved(None, held));
+            }
+        }
+    }
+
+    /// The reader's Tab comes to this page from another.
+    pub(crate) fn tabbed(&mut self, back: bool, begins: bool) {
+        self.tab_with(back, |f, at| {
+            if begins {
+                f.come_in(back, at)
+            } else {
+                f.tab(back, at)
+            }
+        });
+    }
+
     /// Have a form sent.
     pub(crate) fn send(&mut self, s: px_dom::form::Submission) {
         let page = self.id;
@@ -1097,6 +1181,11 @@ impl View {
         if let Some(w) = writes
             && !self.may_type(&w)
         {
+            return;
+        }
+        if k.key == Key::Tab && plain {
+            self.tab_with(k.mods.shift, |f, at| f.key(k, primary, at));
+            self.acts.typed = None;
             return;
         }
         let done = self.fill_in(|f, at| f.key(k, primary, at));

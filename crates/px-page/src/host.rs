@@ -270,6 +270,10 @@ impl Host {
                 kinds,
                 offer,
             } => on(page, &mut |v| v.offered(point, kinds.as_slice(), offer)),
+            ToPage::Keys { page, keys } => on(page, &mut |v| v.keys_are(keys)),
+            ToPage::Tabbed { page, back, begins } => {
+                on(page, &mut |v| v.tabbed(back, begins));
+            }
             ToPage::Input { page, input } => on(page, &mut |v| v.input(input.clone())),
             ToPage::Picked {
                 page,

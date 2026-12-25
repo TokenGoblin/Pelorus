@@ -138,6 +138,8 @@ pub(super) struct Doc {
     /// How far the reader has turned the wheel over it, as far as it has not said what
     /// came of that.
     pub(super) turned: (i32, i32),
+    /// Where it was last told that the keyboard is.
+    pub(super) keys: Option<px_ipc::page::Keys>,
     /// The tab it was opened in.
     pub(super) tab: TabId,
     /// By what its scripts keep things, once it has been given what they have.
@@ -871,6 +873,7 @@ impl Shell {
             FromPage::Holds { holds, .. } => d.holds = holds,
             FromPage::Stays { stays, .. } => self.has_answered(id, stays),
             FromPage::Focus { to, .. } => self.move_focus(id, to),
+            FromPage::Tabbed { to, back, .. } => self.tab_leads(id, to, back),
             FromPage::Takes { takes, last, .. } => self.takes(id, takes, last),
             FromPage::Told {
                 bytes, last, fine, ..
@@ -1153,6 +1156,7 @@ impl Doc {
             opened: BTreeMap::new(),
             unread: 0,
             turned: (0, 0),
+            keys: None,
             title: String::new(),
             tab,
             keeper: None,

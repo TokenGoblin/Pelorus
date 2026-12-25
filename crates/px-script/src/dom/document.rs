@@ -817,8 +817,9 @@ impl host::DocumentHost for Page {
         Ok(())
     }
 
+    /// Whether the window has it is nobody's business but the reader's.
     fn has_focus(&mut self, _: H<Document>) -> R<bool> {
-        Ok(true)
+        Ok(self.has_keys)
     }
 
     fn import_node(&mut self, _: H<Document>, node: H<host::Node>, deep: bool) -> R<H<host::Node>> {

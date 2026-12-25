@@ -947,6 +947,24 @@ pub enum ToPage {
         /// How.
         how: Use,
     },
+    /// Where the keyboard is now, of the pages that are in each other in a tab (ADR 103).
+    /// Whether the window has it is not told.
+    Keys {
+        /// The page.
+        page: PageId,
+        /// Where.
+        keys: Keys,
+    },
+    /// The reader has pressed Tab, and this page is where it goes on: the answer to
+    /// [`FromPage::Tabbed`] of another.
+    Tabbed {
+        /// The page.
+        page: PageId,
+        /// Backwards.
+        back: bool,
+        /// It comes into the page. Otherwise it goes on from the frame that has the keyboard.
+        begins: bool,
+    },
 }
 
 /// How much of an answer a script may see. The other side has taken the rest away.
@@ -1658,6 +1676,15 @@ pub enum FromPage {
         /// No more of this follows.
         last: bool,
     },
+    /// Tab leads out of the page (ADR 103).
+    Tabbed {
+        /// The page.
+        page: PageId,
+        /// Into what is in this frame, or to the page around.
+        to: Option<FrameNo>,
+        /// Backwards.
+        back: bool,
+    },
 }
 
 /// How a page would have a lock ([`FromPage::Lock`]).
@@ -1682,6 +1709,17 @@ pub struct LockThere {
     pub held: bool,
     /// Which of the pages of the site that are open, from 0.
     pub whose: u32,
+}
+
+/// Where the keyboard is, as a page is told ([`ToPage::Keys`]).
+#[derive(Serialize, Deserialize, Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Keys {
+    /// In the page itself.
+    Own,
+    /// In what is in this frame.
+    In(FrameNo),
+    /// In a page that is not in it.
+    Away,
 }
 
 /// Where a page would have the keyboard ([`FromPage::Focus`]).
@@ -1748,6 +1786,7 @@ impl FromPage {
             | Self::Stays { page, .. }
             | Self::Takes { page, .. }
             | Self::Focus { page, .. }
+            | Self::Tabbed { page, .. }
             | Self::Print { page }
             | Self::Printed { page, .. }
             | Self::Keep { page, .. }
@@ -1826,6 +1865,8 @@ impl ToPage {
             | Self::Locks { page, .. }
             | Self::Listen { page, .. }
             | Self::Use { page, .. }
+            | Self::Keys { page, .. }
+            | Self::Tabbed { page, .. }
             | Self::Shelf { page, .. }
             | Self::Kept { page, .. }
             | Self::HadItsTurn { page, .. }

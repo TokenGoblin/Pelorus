@@ -362,6 +362,105 @@ fn what_is_typed_goes_where_the_reader_pressed() {
     assert_eq!(r.hand.copied.as_deref(), Some("out"));
 }
 
+/// A page that writes down where the keyboard goes, and where it is then.
+fn told_of_keys(rest: &str) -> String {
+    let script = "<script>const where = () => \
+         (document.activeElement.id || 'none') + (document.hasFocus() ? '' : ' away');
+        const say = e => console.log(e.type + ' ' + (e.target.id || 'window') + ', ' + where());
+        for (const k of ['focus', 'blur']) addEventListener(k, say, true);
+        console.log('begins, ' + where());</script>";
+    page(&format!("{rest}{script}"))
+}
+
+#[test]
+fn tab_goes_into_a_frame_and_out_of_it() {
+    let field = |id: &str| format!("<input id={id} style='display:block;width:200px;height:20px'>");
+    let own = told_of_keys(&format!(
+        "{}<iframe id=empty width=50 height=10></iframe>\
+         <iframe id=f src=//b.test/ width=300 height=100></iframe>{}",
+        field("before"),
+        field("after"),
+    ));
+    let inner = told_of_keys(&format!("{}{}", field("card"), field("code")));
+    let (addr, _) = serve(&[("a.test/", "", &own), ("b.test/", "", &inner)]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    let top = r.shell.page().unwrap();
+    let inside = r.shell.framed_pages()[0];
+    let said = |r: &Reader, page| {
+        let lines = r.pages.look(page, |v| v.console());
+        let lines = lines
+            .iter()
+            .map(|l| l.trim_start_matches("log: ").to_owned());
+        lines.collect::<Vec<_>>()
+    };
+    let place = |r: &Reader, page| {
+        let last = said(r, page).pop().unwrap();
+        last.split_once(", ").unwrap().1.to_owned()
+    };
+    let places = |r: &Reader| [place(r, top), place(r, inside)].join("/");
+    assert_eq!(places(&r), "none/none away");
+    let tab = |r: &mut Reader, back: bool| {
+        let mut k = KeyEvent::new(Key::Tab);
+        k.mods.shift = back;
+        r.shell.handle(&mut r.hand, Event::Key(k));
+        r.settle();
+    };
+    // Past the frame with nothing in it, and each field of the other is a stop.
+    for (back, want) in [
+        (false, "before/none away"),
+        (false, "f/card"),
+        (false, "f/code"),
+        (false, "after/none away"),
+        (true, "f/code"),
+        (true, "f/card"),
+        (true, "before/none away"),
+        (false, "f/card"),
+    ] {
+        tab(&mut r, back);
+        assert_eq!(places(&r), want);
+    }
+    // What is typed goes to the field in the frame.
+    r.shell.handle(&mut r.hand, Event::Text("4242".into()));
+    r.settle();
+    let typed = r.pages.look(inside, |v| {
+        v.filling().unwrap().field().map(|c| c.value.clone())
+    });
+    assert_eq!(typed.as_deref(), Some("4242"));
+    // A page is told when the reader goes into its frame, as payment forms need to be.
+    let had = [top, inside].map(|p| said(&r, p).len());
+    r.click(10, 10);
+    r.click(10, 40);
+    let since = |r: &Reader, page, had: usize| said(r, page).split_off(had);
+    assert_eq!(
+        since(&r, top, had[0]),
+        [
+            "focus window, f",
+            "blur f, before",
+            "focus before, before",
+            "blur before, f",
+            "focus f, f",
+            "blur window, f",
+        ]
+    );
+    assert_eq!(
+        since(&r, inside, had[1]),
+        [
+            "blur card, card away",
+            "blur window, card away",
+            "focus window, card",
+            "focus card, card",
+        ]
+    );
+    // Nobody pressed it: it goes nowhere.
+    r.pages.pretend(px_ipc::page::FromPage::Tabbed {
+        page: inside,
+        to: None,
+        back: false,
+    });
+    r.settle();
+    assert_eq!(places(&r), "f/card");
+}
+
 #[test]
 fn frames_in_frames_end_somewhere() {
     let (addr, log) = serve(&[

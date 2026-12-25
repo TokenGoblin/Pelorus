@@ -877,6 +877,8 @@ pub(crate) struct Page {
     /// What addresses are relative to when the page's own leads nowhere.
     fallback: Option<String>,
     within: Option<Within>,
+    /// The keyboard is in the page, or in what is in its frames.
+    has_keys: bool,
     /// Those that its scripts opened, and the one that opened it.
     pub windows: framed::Windows,
     /// The pages of its origin around it and in it.
@@ -1048,6 +1050,7 @@ impl Page {
             address: o.address,
             origin: o.origin,
             fallback: o.base,
+            has_keys: o.within.is_none(),
             within: o.within,
             windows: framed::Windows::new(o.opened.is_some()),
             kin: kin::Kin::default(),

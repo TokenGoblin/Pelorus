@@ -170,6 +170,13 @@ impl Shell {
     /// An event that is a page's: what is typed goes to `doc`, and what the pointer does to
     /// what it is over in `top`.
     fn page_input(&mut self, top: DocId, doc: DocId, ev: &Event) {
+        // What Tab may still do ends with whatever the reader does next.
+        match ev {
+            Event::Key(k) if k.key == Key::Tab => self.tabs_on = 2 * self.tree_of(top).len(),
+            Event::KeyUp(_) => {}
+            Event::Pointer(p) if matches!(p.kind, PointerKind::Move) => {}
+            _ => self.tabs_on = 0,
+        }
         match ev {
             Event::Key(k) => {
                 let k = *k;

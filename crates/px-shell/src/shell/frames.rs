@@ -16,8 +16,8 @@ use std::sync::Arc;
 
 use px_ipc::gpu::Bounded;
 use px_ipc::page::{
-    Focus, FrameNo, FrameSaid, Input, Inside, MAX_CHUNK_BYTES, PageId, Pixels, Placed, Raw, Shown,
-    ToPage, UrlText, Whom, Within, Work,
+    Focus, FrameNo, FrameSaid, Input, Inside, Keys, MAX_CHUNK_BYTES, PageId, Pixels, Placed, Raw,
+    Shown, ToPage, UrlText, Whom, Within, Work,
 };
 use px_net::browse::{Ask, Frame, Source};
 use px_net::transport::Cancel;
@@ -700,6 +700,7 @@ impl Shell {
             let old = n.shown.replace(doc);
             if let Some(old) = old.filter(|o| *o != doc) {
                 self.drop_doc(old);
+                self.tell_keys();
             }
         }
         true
@@ -960,6 +961,67 @@ impl Shell {
         if let Some(old) = old.filter(|o| *o != doc) {
             self.tell_input(old, Input::Elsewhere);
         }
+        self.tell_keys();
+    }
+
+    /// Tell each page of the active tab where the keyboard is among them, if that is news.
+    pub(super) fn tell_keys(&mut self) {
+        let (Some(top), Some(now)) = (self.active_doc_id(), self.focused_id()) else {
+            return;
+        };
+        let mut around = BTreeMap::new();
+        let mut at = now;
+        while let Some((page, frame)) = self.docs.get(&at).and_then(|d| d.inside) {
+            around.insert(page, Keys::In(frame));
+            at = page;
+        }
+        for doc in self.tree_of(top) {
+            let keys = if doc == now {
+                Keys::Own
+            } else {
+                around.get(&doc).copied().unwrap_or(Keys::Away)
+            };
+            let Some(d) = self.docs.get_mut(&doc) else {
+                continue;
+            };
+            let first = if doc == top { Keys::Own } else { Keys::Away };
+            if d.keys.replace(keys).unwrap_or(first) != keys {
+                let page = doc.page();
+                self.pages.tell(ToPage::Keys { page, keys });
+            }
+        }
+    }
+
+    /// Tab leads out of a page: into one of its frames, or to the page around, which goes on
+    /// from there. Only the page that has the keyboard can say so, and only as often as one
+    /// press of the key can take.
+    pub(super) fn tab_leads(&mut self, page: DocId, to: Option<FrameNo>, back: bool) {
+        let Some(left) = self.tabs_on.checked_sub(1) else {
+            return;
+        };
+        if self.focused_id() != Some(page) {
+            return;
+        }
+        self.tabs_on = left;
+        let Some(d) = self.docs.get(&page) else {
+            return;
+        };
+        let (next, begins) = match to {
+            Some(no) => match d.frames.get(&no).and_then(|n| n.shown) {
+                Some(there) => (there, true),
+                // Nothing is in it: past it.
+                None => (page, false),
+            },
+            None => match d.inside {
+                Some((around, _)) => (around, false),
+                None => return,
+            },
+        };
+        if next != page {
+            self.focus_on(next);
+        }
+        let page = next.page();
+        self.pages.tell(ToPage::Tabbed { page, back, begins });
     }
 
     /// Whether two pages may do with each other what they like: they are in one process, and

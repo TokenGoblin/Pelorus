@@ -303,6 +303,8 @@ pub struct Shell {
     shape: CursorShape,
     /// Letters typed go into a field of the page.
     typing: bool,
+    /// How many pages the last press of Tab may still go through.
+    tabs_on: usize,
     /// Something to tell the reader about the page, until they do anything.
     words: Option<String>,
     /// Files that are being picked for a page, and the folder the last ones were in.
@@ -366,6 +368,7 @@ impl Shell {
             wheel_at: None,
             shape: CursorShape::Default,
             typing: false,
+            tabs_on: 0,
             words: None,
             picking: None,
             brought: None,

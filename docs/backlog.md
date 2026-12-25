@@ -1919,7 +1919,6 @@ that sites miss most first:
 - A `MessagePort` cannot be sent to a page in another process.
 - Going back does not go back in a frame, and `history.back()` there does nothing.
 - A file saved from a link in a frame is not saved. It could be when the reader pressed it.
-- `Tab` goes round in the page that was pressed last and never out of it or into a frame.
 - The find bar looks in the page at the top only.
 - Round corners of a frame, or around it, do not cut off what is in it.
 - `transform` and filters of a frame's own do not reach what is in it.
