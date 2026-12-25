@@ -206,6 +206,15 @@ fn svg_css_for(arena: &Arena, id: NodeId) -> Option<String> {
 /// The declarations for element `id`, or `None` when it has none.
 #[must_use]
 pub fn css_for(arena: &Arena, id: NodeId) -> Option<String> {
+    let own = own_css_for(arena, id);
+    let Some(right) = crate::reading::from_the_right(arena, id) else {
+        return own;
+    };
+    let side = if right { "rtl" } else { "ltr" };
+    Some(format!("{}direction:{side};", own.unwrap_or_default()))
+}
+
+fn own_css_for(arena: &Arena, id: NodeId) -> Option<String> {
     let node = arena.get(id)?;
     let name = node.element_name()?;
     if name.ns == html5ever::ns!(svg) {

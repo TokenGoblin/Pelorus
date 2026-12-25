@@ -1003,6 +1003,9 @@ fn lay_out(
         std::collections::BTreeMap::new();
     // Of each grid that something is positioned in, what that needs of it.
     let mut areas: Map<usize, grid::Areas> = Map::default();
+    // The slot of what a group of fields is called, by the group, where that is a flex or a
+    // grid container: it is not an item of that, and stands above them.
+    let mut legends: Map<usize, usize> = Map::default();
     // Tables between their `Children` and `Exit` visits, and the sizes their
     // cells are forced to (CSS 2.1 chapter 17; see `crate::table`).
     let mut tstate = crate::table::State::new();
@@ -1799,18 +1802,34 @@ fn lay_out(
                                 })
                                 .unwrap_or_default(),
                             &|| {
-                                crate::pass::content(node)
-                                    .unwrap_or_else(|| partition_content(dom, arena, node))
+                                let mut inside = crate::pass::content(node)
+                                    .unwrap_or_else(|| partition_content(dom, arena, node));
+                                if let Some(legend) = legend_in(arena, node, &inside) {
+                                    inside.retain(
+                                        |i| !matches!(i, Content::Block(n) if *n == legend),
+                                    );
+                                }
+                                inside
                             },
                             &mut relay,
                         )
                     };
                     let is_flex = flex_items.is_some();
-                    let items = flex_items.unwrap_or_else(|| {
+                    let mut items = flex_items.unwrap_or_else(|| {
                         anon_content
                             .or_else(|| crate::pass::content(node))
                             .unwrap_or_else(|| partition_content(dom, arena, node))
                     });
+                    let legend = ((is_flex || is_grid) && is_html(arena, node, "fieldset"))
+                        .then(|| {
+                            let inside = crate::pass::content(node)
+                                .unwrap_or_else(|| partition_content(dom, arena, node));
+                            legend_in(arena, node, &inside)
+                        })
+                        .flatten();
+                    if let Some(legend) = legend.filter(|_| is_grid) {
+                        items.retain(|i| !matches!(i, Content::Block(n) if *n == legend));
+                    }
                     // Only *in-flow* block-level content forces anonymous boxes
                     // (§9.2.1.1); a float is block-level and does not. Text in a
                     // flex or grid container is always wrapped: it is an anonymous
@@ -1894,6 +1913,11 @@ fn lay_out(
                             areas.insert(fragment.index(), grid::Areas::of(&container, padding));
                         }
                         grids.insert(fragment.index(), container);
+                    }
+                    if let Some(legend) = legend {
+                        legends.insert(fragment.index(), items.len());
+                        items.push(Content::Block(legend));
+                        tables.pending[fragment.index()].push(None);
                     }
 
                     // `text-indent` belongs to the first formatted line of the
@@ -2200,19 +2224,26 @@ fn lay_out(
                                 f.size.block = content + edges.block_surround();
                                 f.baseline = first;
                             }
+                            if let Some(slot) = legends.get(&fragment.index()) {
+                                stand_legend(&mut tree, &mut tables, fragment, *slot);
+                            }
                         }
                         continue;
                     }
                     if let Some(container) = grids.remove(&fragment.index()) {
                         let mut run = container.clone();
+                        let legend = legends.get(&fragment.index()).copied();
                         let again = exit_grid(
                             &mut tree,
                             &mut tables,
-                            fragment,
+                            (fragment, legend),
                             &mut run,
                             &mut relay,
                             &|n| computed_style(dom, n),
                         );
+                        if let Some(slot) = legend.filter(|_| again.is_empty()) {
+                            stand_legend(&mut tree, &mut tables, fragment, slot);
+                        }
                         if !again.is_empty() {
                             grids.insert(fragment.index(), container);
                             lay_again(&mut stack, &tables, fragment, &again);
@@ -2650,15 +2681,10 @@ fn lay_out(
                         {
                             let line = e.border.block_start;
                             let own = kid_fragment.size.block;
-                            let all = own + kid_margin.block_sum();
                             kid_fragment.inline_offset =
                                 content_inline_start + kid_margin.inline_start;
-                            kid_fragment.block_offset = if all < line {
-                                (line - own) / 2
-                            } else {
-                                kid_margin.block_start
-                            };
-                            cursor = all - line.min(all);
+                            (kid_fragment.block_offset, cursor) =
+                                on_the_line(own, &kid_margin, line);
                             first_in_flow = false;
                             kids.push(kid);
                             continue;
@@ -3440,6 +3466,69 @@ fn is_legend(arena: &Arena, node: NodeId) -> bool {
             .is_some_and(|p| is_html(arena, p, "fieldset"))
 }
 
+/// What the group of fields `node` is called, of what is directly in it.
+fn legend_in(arena: &Arena, node: NodeId, inside: &[Content]) -> Option<NodeId> {
+    if !is_html(arena, node, "fieldset") {
+        return None;
+    }
+    inside.iter().find_map(|c| match c {
+        Content::Block(n) if is_legend(arena, *n) => Some(*n),
+        _ => None,
+    })
+}
+
+/// Where what a group of fields is called goes that is `own` tall with `margin` around it, on
+/// a border `line` thick, from the top of the group; and how far what is in the group begins
+/// under that border.
+fn on_the_line(own: Au, margin: &LogicalEdges, line: Au) -> (Au, Au) {
+    let all = own + margin.block_sum();
+    let at = if all < line {
+        (line - own) / 2
+    } else {
+        margin.block_start
+    };
+    (at, all - line.min(all))
+}
+
+/// Put what a group of fields is called, in `slot`, above the items of the flex or grid
+/// container that the group is (HTML section 15.3.13).
+fn stand_legend(tree: &mut FragmentTree, tables: &mut Tables, group: FragmentId, slot: usize) {
+    let edges = |f: FragmentId| {
+        let e = tables.edges.get(f.index()).copied();
+        e.unwrap_or(Edges::ZERO)
+    };
+    let slots = tables.pending.get(group.index());
+    let Some(legend) = slots.and_then(|s| s.get(slot).copied().flatten()) else {
+        return;
+    };
+    let (own, margin) = (edges(group), edges(legend).margin);
+    let Some(f) = tree.get_mut(legend) else {
+        return;
+    };
+    let (at, under) = on_the_line(f.size.block, &margin, own.border.block_start);
+    f.block_offset = at;
+    f.inline_offset = own.border.inline_start + own.padding.inline_start + margin.inline_start;
+    shift_children(tree, group, under);
+    let mut kids = tree.children(group).to_vec();
+    kids.insert(0, legend);
+    tree.set_children(group, &kids);
+    if let Some(f) = tree.get_mut(group) {
+        f.size.block += under;
+        if f.baseline != Au(0) {
+            f.baseline += under;
+        }
+    }
+    if let Some(tracks) = tables.grid_tracks.get_mut(&group) {
+        let (left, right, bottom) = tracks.ends;
+        tracks.ends = (left, right, bottom + under);
+        for (top, bottom) in &mut tracks.rows {
+            *top += under;
+            *bottom += under;
+        }
+        tracks.above += under;
+    }
+}
+
 /// What a group of fields is called, where it stands on the group's border: `line` is how
 /// thick that is there.
 #[must_use]
@@ -3882,7 +3971,7 @@ fn do_among(
 fn exit_grid(
     tree: &mut FragmentTree,
     tables: &mut Tables,
-    fragment: FragmentId,
+    (fragment, legend): (FragmentId, Option<usize>),
     container: &mut grid::Container,
     relay: &mut Relay,
     style: &dyn Fn(NodeId) -> Option<style::servo_arc::Arc<ComputedValues>>,
@@ -3906,7 +3995,9 @@ fn exit_grid(
     let mut out_of_flow = Vec::new();
 
     for (slot, kid) in slots.iter().enumerate() {
-        let Some(kid) = *kid else { continue };
+        let Some(kid) = kid.filter(|_| legend != Some(slot)) else {
+            continue;
+        };
         let kid_edges = tables
             .edges
             .get(kid.index())
@@ -4351,6 +4442,7 @@ pub(crate) fn partition_nodes(
     let mut builder = RunBuilder {
         run: crate::inline::InlineRunData::default(),
         open: Vec::new(),
+        turns: Vec::new(),
         base,
         base_deco: propagated_decoration(dom, arena, node),
         container: node,
@@ -4523,6 +4615,8 @@ struct RunBuilder {
     run: crate::inline::InlineRunData,
     /// Indices into `run.boxes` of the inline elements open right now.
     open: Vec<usize>,
+    /// What ends the text of each of those.
+    turns: Vec<&'static str>,
     /// The container's own text style, for text with no element in between.
     base: crate::text::TextStyle,
     /// The `text-decoration` lines the container's own text has: its own and those
@@ -4679,10 +4773,17 @@ impl RunBuilder {
             end: 0,
         });
         self.open.push(index);
+        let (begin, end) = crate::inline::turning(style);
+        self.run.turn(begin, text, raise, deco);
+        self.turns.push(end);
         true
     }
 
     fn close_top(&mut self) {
+        if let Some(end) = self.turns.pop().filter(|end| !end.is_empty()) {
+            let (style, _, raise, deco) = self.current();
+            self.run.turn(end, style, raise, deco);
+        }
         if let Some(i) = self.open.pop() {
             self.run.close(i);
         }
@@ -4718,7 +4819,8 @@ impl RunBuilder {
         let mut done = std::mem::take(&mut self.run);
         done.finish(self.white_space);
         let blank = if drop_blank {
-            let white = |c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{c}');
+            let white =
+                |c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\u{c}') || crate::inline::turns(c);
             done.atomics.is_empty() && done.text.chars().all(white)
         } else {
             done.is_blank(self.white_space)
@@ -5193,7 +5295,10 @@ impl IntrinsicWalk<'_, '_> {
             // A grid's intrinsic size is its tracks sized under a min- or
             // max-content constraint (css-grid-1 section 5.1), which needs
             // each item's own intrinsic sizes first.
-            let contents = partition_content(dom, arena, node);
+            let mut contents = partition_content(dom, arena, node);
+            if let Some(legend) = legend_in(arena, node, &contents) {
+                contents.retain(|c| !matches!(c, Content::Block(n) if *n == legend));
+            }
             let boxes = |of: &[Content]| -> Vec<NodeId> {
                 let each = of.iter().filter_map(|c| match c {
                     Content::Block(n) | Content::Float(n) => Some(*n),
@@ -5250,8 +5355,15 @@ impl IntrinsicWalk<'_, '_> {
             runs: Vec::new(),
             beside: Vec::new(),
         };
-        let own = own_contents.is_some();
+        let mut own = own_contents.is_some();
         let mut items = own_contents.unwrap_or_else(|| partition_content(dom, arena, node));
+        // What a group of fields is called is not beside them.
+        if crate::flex::is_flex_container(&style)
+            && let Some(legend) = legend_in(arena, node, &items)
+        {
+            items.retain(|c| !matches!(c, Content::Block(n) if *n == legend));
+            own = true;
+        }
         // In a flex container nothing floats.
         let floats = is_flow(&style) && items.iter().any(|c| matches!(c, Content::Float(_)));
         for item in &mut items {

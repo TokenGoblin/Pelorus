@@ -25,7 +25,8 @@ body { margin: 8px }
 
 [dir=ltr i] { direction: ltr; unicode-bidi: isolate }
 [dir=rtl i] { direction: rtl; unicode-bidi: isolate }
-bdi { unicode-bidi: isolate }
+bdi, output, [dir=auto i] { unicode-bidi: isolate }
+textarea[dir=auto i], pre[dir=auto i] { unicode-bidi: plaintext }
 bdo, bdo[dir] { unicode-bidi: isolate-override }
 
 address, cite, dfn, em, i, var { font-style: italic }

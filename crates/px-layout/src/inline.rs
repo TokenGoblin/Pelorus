@@ -179,6 +179,30 @@ impl std::fmt::Debug for InlineRunData {
     }
 }
 
+/// Whether a character only says from which side text is read (UAX 9, section 2).
+pub(crate) fn turns(c: char) -> bool {
+    matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// What begins and ends the text of an element, which says from which side it is read
+/// (css-writing-modes-4, section 2.4.3).
+pub(crate) fn turning(style: &ComputedValues) -> (&'static str, &'static str) {
+    use style::computed_values::unicode_bidi::T as Bidi;
+    let rtl = style.clone_direction() == style::computed_values::direction::T::Rtl;
+    let by = |ltr, rtl_| if rtl { rtl_ } else { ltr };
+    match style.clone_unicode_bidi() {
+        Bidi::Normal => ("", ""),
+        Bidi::Embed => (by("\u{202a}", "\u{202b}"), "\u{202c}"),
+        Bidi::Isolate => (by("\u{2066}", "\u{2067}"), "\u{2069}"),
+        Bidi::BidiOverride => (by("\u{202d}", "\u{202e}"), "\u{202c}"),
+        Bidi::IsolateOverride => (
+            by("\u{2068}\u{202d}", "\u{2068}\u{202e}"),
+            "\u{202c}\u{2069}",
+        ),
+        Bidi::Plaintext => ("\u{2068}", "\u{2069}"),
+    }
+}
+
 pub(crate) fn is_forced_break(c: char) -> bool {
     matches!(
         c,
@@ -236,7 +260,7 @@ impl InlineRunData {
             white_space: style.breaking.white_space,
             transform: style.transform,
             tab: style.tab,
-            before: self.text.chars().next_back(),
+            before: self.last(),
             part,
         };
         self.whence.push(Whence {
@@ -271,18 +295,14 @@ impl InlineRunData {
         let raw = if style.transform == text::Transform::None {
             raw
         } else {
-            mapped = style.transform.apply(raw, self.text.chars().next_back());
+            mapped = style.transform.apply(raw, self.last());
             mapped.as_str()
         };
         match white_space {
             WhiteSpace::Normal | WhiteSpace::Nowrap => {
                 // CSS Text 3 phase I: a collapsible space after another, or at
                 // the start of a line, is removed, whichever element it is in.
-                let mut last_space = self
-                    .text
-                    .chars()
-                    .next_back()
-                    .is_none_or(|c| c == ' ' || is_forced_break(c));
+                let mut last_space = self.last().is_none_or(|c| c == ' ' || is_forced_break(c));
                 for ch in raw.chars() {
                     if matches!(ch, ' ' | '\t' | '\n' | '\r' | '\u{c}') {
                         if !last_space {
@@ -298,6 +318,18 @@ impl InlineRunData {
             other => self.text.push_str(&collapse_for(raw, other, style.tab)),
         }
         self.extend_range(start, style, node, raise, deco);
+    }
+
+    /// The last character of the text, but for those that only turn it.
+    fn last(&self) -> Option<char> {
+        self.text.chars().rev().find(|c| !turns(*c))
+    }
+
+    /// Append characters that say from which side what follows is read.
+    pub(crate) fn turn(&mut self, how: &str, style: TextStyle, raise: Au, deco: Deco) {
+        let start = self.text.len();
+        self.text.push_str(how);
+        self.extend_range(start, style, None, raise, deco);
     }
 
     /// Append a single structural character (`U+2028` or `U+FFFC`).
@@ -368,11 +400,12 @@ impl InlineRunData {
         if !self.atomics.is_empty() {
             return false;
         }
-        match white_space {
-            WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces => self.text.is_empty(),
-            WhiteSpace::PreLine => self.text.trim_matches([' ', '\t']).is_empty(),
-            WhiteSpace::Normal | WhiteSpace::Nowrap => self.text.trim_matches(' ').is_empty(),
-        }
+        let blank = |c: char| match white_space {
+            WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces => false,
+            WhiteSpace::PreLine => matches!(c, ' ' | '\t'),
+            WhiteSpace::Normal | WhiteSpace::Nowrap => c == ' ',
+        };
+        self.text.chars().all(|c| blank(c) || turns(c))
     }
 
     /// Remove the trailing collapsible space of a collapsing run and clamp every

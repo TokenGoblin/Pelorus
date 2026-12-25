@@ -752,3 +752,42 @@ fn layout_text_asks_the_font_for_what_the_style_says() {
         joined
     );
 }
+
+/// UAX 9, rule L4: a bracket in text read from the right is drawn turned, once.
+#[test]
+fn layout_text_brackets_are_turned_from_the_right() {
+    let ids = |css: &str| {
+        let tree = lay("<div>(<span>&#1488;</span>)</div>", css);
+        let line = *lines(&tree).first().expect("a line");
+        let runs = tree.text_runs(line);
+        runs.iter()
+            .flat_map(|r| tree.glyphs(r).iter().map(|g| g.glyph_id))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids("div { direction: rtl }"), ids(""));
+}
+
+/// css-writing-modes-4, section 2.4: what an element isolates does not turn what is around
+/// it, and what it overrides goes the way it says.
+#[test]
+fn layout_text_an_element_keeps_its_direction_to_itself() {
+    let runs = |css: &str| -> Vec<(i32, i32, bool)> {
+        let html = "<div><span>&#1488;&#1489;</span>: 3</div>";
+        let tree = lay(html, css);
+        let line = *lines(&tree).first().expect("a line");
+        let of = |r: &px_layout::fragment::TextRun| (r.inline_offset.0 / 60, r.width.0 / 60, r.rtl);
+        tree.text_runs(line).iter().map(of).collect()
+    };
+    let wide = |all: &[(i32, i32, bool)]| -> Vec<(i32, i32, bool)> {
+        all.iter().copied().filter(|r| r.1 > 0).collect()
+    };
+    // The number is read on from the right with the letters before it.
+    assert_eq!(wide(&runs(""))[0], (0, 10, false));
+    let apart = [(0, 20, true), (20, 30, false)];
+    assert_eq!(
+        wide(&runs("span { unicode-bidi: isolate; direction: rtl }")),
+        apart
+    );
+    let over = "span { unicode-bidi: isolate-override; direction: ltr }";
+    assert!(wide(&runs(over)).iter().all(|r| !r.2));
+}
