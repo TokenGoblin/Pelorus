@@ -452,26 +452,6 @@ fn centre_margins(
     push: Push,
     m: &mut LogicalEdges,
 ) {
-    use style::values::generics::length::GenericMargin;
-    let margin = style.get_margin();
-    let start_auto = matches!(margin.margin_left, GenericMargin::Auto);
-    let end_auto = matches!(margin.margin_right, GenericMargin::Auto);
-    if !start_auto && !end_auto && push == Push::No {
-        return;
-    }
     let leftover = containing - width - m.inline_sum();
-    if leftover <= Au(0) {
-        return;
-    }
-    if !start_auto && !end_auto {
-        m.inline_start += push.share(leftover);
-    } else if start_auto && end_auto {
-        let half = leftover / 2;
-        m.inline_start = half;
-        m.inline_end = leftover - half;
-    } else if start_auto {
-        m.inline_start = leftover;
-    } else {
-        m.inline_end = leftover;
-    }
+    crate::block::share_margins(style, push, leftover, m);
 }

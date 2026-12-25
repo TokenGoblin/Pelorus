@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html dir="rtl">
+<title>What is read from the right begins there: blocks, lists, tables, rows, grids</title>
+<style>
+html { direction: rtl }
+body { font: 16px/20px Ahem; margin: 10px; color: #234 }
+div, table, ul { margin-bottom: 8px }
+.half { width: 300px; background: #cde }
+.wide { width: 200px; height: 20px; background: #eee; padding: 3px }
+.wide i { display: block; width: 260px; height: 10px; background: #c63 }
+ul { padding-inline-start: 40px }
+.over { position: relative; height: 40px; background: #eee }
+.over b { position: absolute; left: 0; right: 0; width: 80px; height: 20px; background: #69c }
+.over b + b { left: auto; right: auto; top: 20px; background: #9c6 }
+.row { display: flex; gap: 10px; width: 300px; overflow: auto; border: 1px solid }
+.row i { flex: none; width: 140px; height: 30px; background: #9cf }
+.row i + i { background: #fc9 }
+.row i + i + i { background: #9f9 }
+.grid { display: grid; grid-template-columns: 60px 100px 140px; gap: 5px }
+.grid i { height: 20px; background: #9cf }
+.grid i:nth-child(2) { background: #fc9 }
+.grid i:nth-child(3) { background: #9f9; justify-self: center; width: 60px }
+td { border: 1px solid #456 }
+col { background: #fdd }
+col + col { background: #dfd }
+</style>
+<div class="half">ab cd</div>
+<div class="half" style="margin: 0 auto 8px">abc</div>
+<div class="wide"><i></i></div>
+<ul><li>ab<li>cd ef</ul>
+<div class="over"><b></b><b></b></div>
+<div class="row"><i></i><i></i><i></i></div>
+<div class="grid"><i></i><i></i><i></i></div>
+<table><col><col span="2"><tr><td>a<td>bb<td>ccc<tr><td colspan="2">d<td>e</table>
+</html>

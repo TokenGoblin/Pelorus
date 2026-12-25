@@ -535,8 +535,11 @@ impl Scene {
         let k = |n| self.zoom.px(n);
         let mut out = Vec::new();
         let mut add = |space: SpaceId, port: Rect, color: Color| {
-            let limit = self.scroll.limit(space, viewport);
+            let limits = self.scroll.limits(space, viewport);
+            let limit = limits.far();
             let at = self.scroll.position(space, positions, viewport);
+            // From the left, also where it begins on the right.
+            let at = (at.0 - limits.across.0, at.1 - limits.down.0);
             let hand = self.scroll.by_hand(space);
             let show = (hand.0 && limit.0 > 0, hand.1 && limit.1 > 0);
             // Where both show, neither reaches into the corner.

@@ -1530,19 +1530,13 @@ impl Drawn {
             };
             page |= space == SpaceId::DOCUMENT;
             let hand = tree.by_hand(space);
-            let limit = tree.limit(space, size);
+            let limits = tree.limits(space, size);
+            let limit = limits.far();
             let now = tree.position(space, at, size);
+            let to = limits.clamp((now.0.saturating_add(dx), now.1.saturating_add(dy)));
             let go = (
-                if hand.0 {
-                    now.0.saturating_add(dx).clamp(0, limit.0)
-                } else {
-                    now.0
-                },
-                if hand.1 {
-                    now.1.saturating_add(dy).clamp(0, limit.1)
-                } else {
-                    now.1
-                },
+                if hand.0 { to.0 } else { now.0 },
+                if hand.1 { to.1 } else { now.1 },
             );
             if go != now {
                 put(tree, space, go, at);
@@ -2097,17 +2091,17 @@ impl Laid {
             let Some(found) = tree.spaces().get(s.index()) else {
                 return;
             };
-            let limit = tree.limit(s, view);
+            let limits = tree.limits(s, view);
             let now = tree.position(s, at, view);
             match &found.moves {
                 Moves::Scroller(b) => {
                     let (left, top) = (px_of(b.port.left), px_of(b.port.top));
                     let (wide, high) = (px_of(b.port.right) - left, px_of(b.port.bottom) - top);
                     let pads = pads(Some(b.node), (wide, high));
-                    let to = (
-                        go(across, (x - left, w), now.0, wide, pads.0).clamp(0, limit.0),
-                        go(down, (y - top, h), now.1, high, pads.1).clamp(0, limit.1),
-                    );
+                    let to = limits.clamp((
+                        go(across, (x - left, w), now.0, wide, pads.0),
+                        go(down, (y - top, h), now.1, high, pads.1),
+                    ));
                     at.boxes.insert(b.node, to);
                     x -= to.0;
                     y -= to.1;
@@ -2116,10 +2110,10 @@ impl Laid {
                     let port = (px_of(view.inline), px_of(view.block));
                     let root = self.kept.root_element();
                     let pads = pads(root, port);
-                    at.document = (
-                        go(across, (x, w), now.0, port.0, pads.0).clamp(0, limit.0),
-                        go(down, (y, h), now.1, port.1, pads.1).clamp(0, limit.1),
-                    );
+                    at.document = limits.clamp((
+                        go(across, (x, w), now.0, port.0, pads.0),
+                        go(down, (y, h), now.1, port.1, pads.1),
+                    ));
                 }
                 Moves::Sticky(_) | Moves::Viewport => {}
             }
@@ -2175,27 +2169,19 @@ impl Laid {
             };
             match &found.moves {
                 Moves::Scroller(b) => {
-                    let limit = tree.limit(s, view);
                     let now = tree.position(s, at, view);
                     let (left, top) = (px_of(b.port.left), px_of(b.port.top));
                     let wide = px_of(b.port.right) - left;
                     // Sideways only as far as it takes to show where it starts.
                     let seen = (x - left - now.0) >= 0 && (x - left - now.0) < wide;
-                    let go = (
-                        if seen {
-                            now.0
-                        } else {
-                            (x - left).clamp(0, limit.0)
-                        },
-                        (y - top).clamp(0, limit.1),
-                    );
+                    let to = if seen { now.0 } else { x - left };
+                    let go = tree.limits(s, view).clamp((to, y - top));
                     at.boxes.insert(b.node, go);
                     x -= go.0;
                     y -= go.1;
                 }
                 Moves::Document => {
-                    let limit = tree.limit(s, view);
-                    at.document.1 = y.clamp(0, limit.1);
+                    at.document.1 = tree.limits(s, view).clamp((0, y)).1;
                 }
                 Moves::Sticky(_) | Moves::Viewport => {}
             }
@@ -2360,7 +2346,8 @@ impl Laid {
             let size = (px_of(b.port.right) - left, px_of(b.port.bottom) - top);
             (left, top, size)
         });
-        let limit = tree.limit(space, view_size(view.0, view.1));
+        let limits = tree.limits(space, view_size(view.0, view.1));
+        let turned = port.is_some_and(|b| b.rtl);
         let pads = self.room_of(node, "scroll-padding", size);
         let mut all: [Vec<Halt>; 2] = [Vec::new(), Vec::new()];
         for part in kept.arena.descendants(node) {
@@ -2376,6 +2363,11 @@ impl Laid {
             let mut both = align.split_ascii_whitespace();
             let down = both.next().unwrap_or("none");
             let across = both.next().unwrap_or(down);
+            let across = match across {
+                "start" if turned => "end",
+                "end" if turned => "start",
+                other => other,
+            };
             // From where to where it goes, and what of the port that is to be in.
             let places = [
                 (
@@ -2383,14 +2375,14 @@ impl Laid {
                     px_of(rect.x) - left - room[3],
                     px_of(rect.x + rect.width) - left + room[1],
                     (pads[3], size.0 - pads[1]),
-                    limit.0,
+                    limits.across,
                 ),
                 (
                     down,
                     px_of(rect.y) - top - room[0],
                     px_of(rect.y + rect.height) - top + room[2],
                     (pads[0], size.1 - pads[2]),
-                    limit.1,
+                    limits.down,
                 ),
             ];
             for (all, (how, from, end, port, limit)) in all.iter_mut().zip(places) {
@@ -2401,7 +2393,7 @@ impl Laid {
                     _ => continue,
                 };
                 all.push(Halt {
-                    at: at.clamp(0, limit.max(0)),
+                    at: at.clamp(limit.0, limit.1),
                     fills: from - port.0..=end - port.1,
                     stops,
                 });
@@ -2454,12 +2446,14 @@ impl Laid {
     pub fn main_scroller(&self, view: (i32, i32)) -> SpaceId {
         let size = view_size(view.0, view.1);
         let tree = self.moves();
-        if tree.by_hand(SpaceId::DOCUMENT).1 && tree.limit(SpaceId::DOCUMENT, size).1 > 0 {
+        if tree.by_hand(SpaceId::DOCUMENT).1 && tree.limits(SpaceId::DOCUMENT, size).far().1 > 0 {
             return SpaceId::DOCUMENT;
         }
         (0..tree.spaces().len())
             .filter_map(|i| match tree.nth(i) {
-                Some((id, Moves::Scroller(b))) if b.by_hand.1 && tree.limit(id, size).1 > 0 => {
+                Some((id, Moves::Scroller(b)))
+                    if b.by_hand.1 && tree.limits(id, size).far().1 > 0 =>
+                {
                     let (w, h) = (b.port.right - b.port.left, b.port.bottom - b.port.top);
                     Some((i64::from(w.0) * i64::from(h.0), id))
                 }

@@ -26,9 +26,8 @@
 //!
 //! # Not done
 //!
-//! A scroller always starts at its top left and goes right and down: content that
-//! overflows to the left of a right-to-left one cannot be reached. Sticky inline
-//! boxes stay where they are.
+//! The page itself goes right and down only, also when it is read from the right. Sticky
+//! inline boxes stay where they are.
 
 use std::collections::BTreeMap;
 
@@ -123,6 +122,8 @@ pub struct Scroller {
     /// The size of what scrolls in it, from the start of the padding box and never
     /// less than that box.
     pub content: LogicalSize,
+    /// That start is on the right.
+    pub rtl: bool,
     /// Whether the reader can scroll it along the inline and the block axis:
     /// `overflow: hidden` can be scrolled, but not by hand.
     pub by_hand: (bool, bool),
@@ -323,21 +324,27 @@ impl ScrollTree {
         self.scrolls_with(self.spaces.get(s.index())?.parent?)
     }
 
-    /// The furthest scroll position of a scrolling space, in px. `viewport` is the
+    /// The scroll positions that a scrolling space can have, in px. `viewport` is the
     /// size of the window's page area.
     #[must_use]
-    pub fn limit(&self, s: SpaceId, viewport: LogicalSize) -> (i32, i32) {
+    pub fn limits(&self, s: SpaceId, viewport: LogicalSize) -> Limits {
         let over = |content: Au, port: Au| (content - port).max(Au(0)).ceil_to_px();
-        match self.spaces.get(s.index()).map(|s| &s.moves) {
+        let (across, down, rtl) = match self.spaces.get(s.index()).map(|s| &s.moves) {
             Some(Moves::Document) => (
                 over(self.document.inline, viewport.inline),
                 over(self.document.block, viewport.block),
+                false,
             ),
             Some(Moves::Scroller(b)) => (
                 over(b.content.inline, b.port.right - b.port.left),
                 over(b.content.block, b.port.bottom - b.port.top),
+                b.rtl,
             ),
-            _ => (0, 0),
+            _ => (0, 0, false),
+        };
+        Limits {
+            across: if rtl { (-across, 0) } else { (0, across) },
+            down: (0, down),
         }
     }
 
@@ -364,8 +371,7 @@ impl ScrollTree {
             Some(Moves::Scroller(b)) => at.boxes.get(&b.node).copied().unwrap_or((0, 0)),
             _ => (0, 0),
         };
-        let max = self.limit(s, viewport);
-        (x.clamp(0, max.0), y.clamp(0, max.1))
+        self.limits(s, viewport).clamp((x, y))
     }
 
     /// How far each space is from where layout put it, in the order of
@@ -410,6 +416,34 @@ impl ScrollTree {
             out.push((x + dx, y + dy));
         }
         out
+    }
+}
+
+/// The first and the last position of something that scrolls. It begins at 0: what is read
+/// from the right goes to the left from there (cssom-view-1, section 6).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Limits {
+    /// Along the lines of text.
+    pub across: (i32, i32),
+    /// From top to bottom.
+    pub down: (i32, i32),
+}
+
+impl Limits {
+    /// The nearest position within these.
+    #[must_use]
+    pub fn clamp(self, (x, y): (i32, i32)) -> (i32, i32) {
+        let ((left, right), (top, bottom)) = (self.across, self.down);
+        (x.clamp(left, right), y.clamp(top, bottom))
+    }
+
+    /// How far it goes in each direction.
+    #[must_use]
+    pub fn far(self) -> (i32, i32) {
+        (
+            self.across.1.saturating_sub(self.across.0),
+            self.down.1.saturating_sub(self.down.0),
+        )
     }
 }
 
@@ -504,9 +538,9 @@ pub(crate) struct Inputs<'a, 'd> {
     /// The edges of a box, with its block-axis margins as they collapsed.
     pub edges: &'a dyn Fn(FragmentId) -> Edges,
     pub grid_areas: &'a GridAreas,
-    /// How far right and down the tracks of a grid go, from its border box: one scrolls to
-    /// their ends, whatever is in them.
-    pub grid_ends: &'a dyn Fn(FragmentId) -> Option<(Au, Au)>,
+    /// How far left, right and down the tracks of a grid go, from its border box: one scrolls
+    /// to their ends, whatever is in them.
+    pub grid_ends: &'a dyn Fn(FragmentId) -> Option<(Au, Au, Au)>,
 }
 
 /// Sort the fragments of a finished tree into spaces.
@@ -572,14 +606,16 @@ pub(crate) fn build(tree: &FragmentTree, inputs: &Inputs<'_, '_>) -> ScrollTree 
                 let style = fact.style(tree, inputs, f);
                 let port = Area::of(tree, f).inset((inputs.edges)(f).border);
                 let (right, bottom) = fact.inside.unwrap_or_default();
+                let wide = match fact.rtl {
+                    true => port.right - fact.left.unwrap_or(port.left).min(port.left),
+                    false => right.max(port.right) - port.left,
+                };
                 let scroller = Scroller {
                     fragment: f,
                     node,
                     port,
-                    content: LogicalSize::new(
-                        right.max(port.right) - port.left,
-                        bottom.max(port.bottom) - port.top,
-                    ),
+                    content: LogicalSize::new(wide, bottom.max(port.bottom) - port.top),
+                    rtl: fact.rtl,
                     by_hand,
                     keeps: style.as_ref().map_or((false, false), |s| {
                         let b = s.get_box();
@@ -615,6 +651,10 @@ struct Fact {
     clips: Option<Option<(bool, bool)>>,
     /// How far right and down what is in it reaches.
     inside: Option<(Au, Au)>,
+    /// How far left.
+    left: Option<Au>,
+    /// It is read from the right.
+    rtl: bool,
 }
 
 impl Fact {
@@ -662,6 +702,7 @@ impl Facts {
             {
                 continue;
             }
+            fact.rtl = style.clone_direction() == style::computed_values::direction::T::Rtl;
             let hand = |o| matches!(o, Overflow::Auto | Overflow::Scroll);
             // `clip` and `visible` go together, and so do the other three.
             let scrolls = !matches!(x, Overflow::Clip | Overflow::Visible);
@@ -697,9 +738,11 @@ impl Facts {
                 };
             }
             if fact.clips.is_some()
-                && let Some((right, bottom)) = (inputs.grid_ends)(*f)
+                && let Some((left, right, bottom)) = (inputs.grid_ends)(*f)
                 && let Some(to) = self.of.get_mut(f.index())
             {
+                let start = fragment.inline_offset + left;
+                to.left = Some(to.left.map_or(start, |had| had.min(start)));
                 let ends = (
                     fragment.inline_offset + right,
                     fragment.block_offset + bottom,
@@ -709,6 +752,12 @@ impl Facts {
             }
             let mut reach = (own.right, own.bottom);
             let mut flow = reach;
+            let mut left = own.left;
+            if fact.clips.is_none()
+                && let Some(inside) = fact.left
+            {
+                left = left.min(inside);
+            }
             let mut empty = fragment.size == LogicalSize::ZERO;
             for run in tree.text_runs(*f) {
                 let end = fragment.inline_offset + run.inline_offset + run.width;
@@ -744,10 +793,12 @@ impl Facts {
                     bottom + mine.margin.block_end + theirs.padding.block_end,
                 );
                 reach = (reach.0.max(end.0), reach.1.max(end.1));
+                left = left.min(own.left - theirs.padding.inline_start);
             }
             if let Some(to) = fact.moves_from.and_then(|b| self.of.get_mut(b.index())) {
                 let had = to.inside.unwrap_or(reach);
                 to.inside = Some((had.0.max(reach.0), had.1.max(reach.1)));
+                to.left = Some(to.left.map_or(left, |had| had.min(left)));
             }
         }
     }

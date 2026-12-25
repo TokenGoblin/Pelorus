@@ -51,8 +51,8 @@ rt { display: ruby-text; font-size: 50%; line-height: normal; white-space: nowra
 
 p, dir, dl, menu, ol, ul { margin: 1em 0 }
 blockquote, figure { margin: 1em 40px }
-dd { margin-left: 40px }
-dir, menu, ol, ul { padding-left: 40px }
+dd { margin-inline-start: 40px }
+dir, menu, ol, ul { padding-inline-start: 40px }
 :is(dir, menu, ol, ul) :is(dir, dl, menu, ol, ul), dl :is(dir, dl, menu, ol, ul) {
   margin-top: 0; margin-bottom: 0 }
 li { display: list-item }

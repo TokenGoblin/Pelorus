@@ -735,8 +735,9 @@ struct GridTracks {
     rows: Vec<(Au, Au)>,
     /// The padding above them.
     above: Au,
-    /// How far right and down it can be scrolled to because of them, from its border box.
-    ends: (Au, Au),
+    /// How far left, right and down it can be scrolled to because of them, from its border
+    /// box.
+    ends: (Au, Au, Au),
 }
 
 /// An absolutely positioned box's containing block and its resolved insets.
@@ -776,6 +777,8 @@ struct AbsolutePlacement {
     late: Option<style::servo_arc::Arc<ComputedValues>>,
     /// Where it would be in a flex or a grid container, along each axis.
     rests: [Rest; 2],
+    /// `right` counts where a width is said with `left` and `right`.
+    from_right: bool,
     /// The part of the grid that is its containing block, if it names one, and whether it is
     /// itself a child of that.
     area: Option<(grid::AsideArea, bool)>,
@@ -1435,6 +1438,7 @@ fn lay_out(
                         ),
                         late: None,
                         rests: [Rest::default(); 2],
+                        from_right: false,
                         area: area.map(|a| (a, containing_block == parent)),
                         block_bounds: block_bounds(&style, None, Au(0)),
                     });
@@ -1444,9 +1448,24 @@ fn lay_out(
                         inline_relative_shift(arena, dom, node, containing)
                     };
                     let own = is_relatively_positioned(&style);
+                    // Where both `left` and `right` are said, the side counts that one reads
+                    // from (§9.4.3, §10.3.7).
+                    let from_right = || {
+                        let around = if absolute { containing_block } else { parent };
+                        let around = tree.get(around).and_then(|f| f.node);
+                        around
+                            .and_then(|n| computed_style(dom, n))
+                            .is_some_and(|s| grid::is_rtl(&s))
+                    };
+                    let both = !matches!(style.clone_left(), style::values::computed::Inset::Auto)
+                        && !matches!(style.clone_right(), style::values::computed::Inset::Auto);
+                    let from_right = both && from_right();
+                    if let Some(p) = tables.absolute[fragment.index()].as_mut() {
+                        p.from_right = from_right;
+                    }
                     tables.relative[fragment.index()] =
                         (own || inherited != (Au(0), Au(0))).then(|| RelativeOffsets {
-                            inline_start: own
+                            inline_start: (own && !from_right)
                                 .then(|| inline_inset(&style.clone_left(), containing))
                                 .flatten(),
                             inline_end: own
@@ -3235,11 +3254,13 @@ fn place_absolute(tree: &mut FragmentTree, tables: &Tables, viewport_block: Opti
         }
 
         let target_inline = match (placement.inline_start, placement.inline_end) {
-            (Some(left), _) => origin_inline + left + margin.inline_start,
-            (None, Some(right)) => {
+            (Some(left), right) if right.is_none() || !placement.from_right => {
+                origin_inline + left + margin.inline_start
+            }
+            (_, Some(right)) => {
                 origin_inline + padding_inline - right - margin.inline_end - size.inline
             }
-            (None, None) => {
+            (_, None) => {
                 let [rest, _] = rests;
                 let long = size.inline + margin.inline_sum();
                 let edge = origin_inline + margin.inline_start;
@@ -3462,7 +3483,7 @@ fn place_run(
                         .edges
                         .get(fragment.index())
                         .map_or(LogicalEdges::ZERO, |e| e.margin);
-                    // An outside list marker hangs left of the line start: its
+                    // An outside list marker hangs before the line start: its
                     // margin box is zero wide, so what follows it does not move.
                     if tables
                         .outside_marker
@@ -3471,8 +3492,11 @@ fn place_run(
                         .unwrap_or(false)
                     {
                         let width = tree.get(fragment).map_or(Au(0), |f| f.size.inline);
-                        let gap = margin.inline_end;
-                        margin.inline_start = Au(0) - width - gap;
+                        let gap = margin.inline_sum();
+                        let before = Au(0) - width - gap;
+                        let (left, right) = grid::from_start((before, gap), run.style.rtl);
+                        margin.inline_start = left;
+                        margin.inline_end = right;
                     }
                     margin
                 },
@@ -3947,11 +3971,12 @@ fn exit_grid(
     let rows = rows
         .iter()
         .map(|(top, bottom)| (above + *top, above + *bottom));
-    let (right, bottom) = ends;
+    let (left, right, bottom) = ends;
     let tracks = GridTracks {
         rows: rows.collect(),
         above,
         ends: (
+            origin_inline + left - edges.padding.inline_start,
             origin_inline + right + edges.padding.inline_end,
             origin_block + bottom + edges.padding.block_end,
         ),
@@ -5744,6 +5769,9 @@ pub(crate) enum Push {
     No,
     Centre,
     Right,
+    /// To the side that one reads from, which it may stick out over at the other
+    /// (CSS 2.1, section 10.3.3: the margin on the left gives way).
+    Rtl,
 }
 
 impl Push {
@@ -5752,7 +5780,7 @@ impl Push {
         match self {
             Push::No => Au(0),
             Push::Centre => leftover / 2,
-            Push::Right => leftover,
+            Push::Right | Push::Rtl => leftover,
         }
     }
 }
@@ -5761,15 +5789,46 @@ impl Push {
 /// only HTML's own attributes and `-webkit-` give.
 pub(crate) fn pushed(dom: px_css::view::Dom<'_>, arena: &Arena, node: NodeId) -> Push {
     use style::values::specified::text::TextAlignKeyword as K;
-    let align = arena
+    let around = arena
         .get(node)
         .and_then(px_dom::Node::parent)
-        .and_then(|p| computed_style(dom, p))
-        .map(|s| s.clone_text_align());
-    match align {
-        Some(K::MozCenter) => Push::Centre,
-        Some(K::MozRight) => Push::Right,
+        .and_then(|p| computed_style(dom, p));
+    let Some(around) = around else {
+        return Push::No;
+    };
+    match around.clone_text_align() {
+        K::MozCenter => Push::Centre,
+        K::MozRight => Push::Right,
+        K::MozLeft => Push::No,
+        _ if grid::is_rtl(&around) => Push::Rtl,
         _ => Push::No,
+    }
+}
+
+/// Share what a box leaves of its container, `leftover`, between the margins that are `auto`,
+/// or give it to the one that the container says.
+pub(crate) fn share_margins(
+    style: &ComputedValues,
+    push: Push,
+    leftover: Au,
+    m: &mut LogicalEdges,
+) {
+    let (start_auto, end_auto) = auto_margins(style, true);
+    if leftover <= Au(0) {
+        if push == Push::Rtl {
+            m.inline_start += leftover;
+        }
+    } else if start_auto && end_auto {
+        // Halved in app units, so the result is exact rather than rounded twice.
+        let half = leftover / 2;
+        m.inline_start = half;
+        m.inline_end = leftover - half;
+    } else if start_auto {
+        m.inline_start = leftover;
+    } else if end_auto {
+        m.inline_end = leftover;
+    } else {
+        m.inline_start += push.share(leftover);
     }
 }
 
@@ -5785,38 +5844,18 @@ fn centre_if_auto_margins(
     push: Push,
     edges: &mut Edges,
 ) {
-    use style::values::generics::length::GenericMargin;
-
     // No early return for `width: auto`: an auto width fills the containing block,
     // so the leftover is zero and nothing moves -- unless `max-width` (or
     // `min-width`) clamped it, in which case §10.4 reruns §10.3.3 with the bound as
     // the width and the auto margins centre the box. `margin: 0 auto` plus
     // `max-width` is the centred-container pattern of nearly every real page.
-    let margin = style.get_margin();
-    let start_auto = matches!(margin.margin_left, GenericMargin::Auto);
-    let end_auto = matches!(margin.margin_right, GenericMargin::Auto);
-    if !start_auto && !end_auto && push == Push::No {
+    if auto_margins(style, true) == (false, false) && push == Push::No {
         return;
     }
 
     let used = content_inline + edges.border.inline_sum() + edges.padding.inline_sum();
     let leftover = containing - used - edges.margin.inline_sum();
-    if leftover <= Au(0) {
-        return;
-    }
-
-    if !start_auto && !end_auto {
-        edges.margin.inline_start += push.share(leftover);
-    } else if start_auto && end_auto {
-        // Halved in app units, so the result is exact rather than rounded twice.
-        let half = leftover / 2;
-        edges.margin.inline_start = half;
-        edges.margin.inline_end = leftover - half;
-    } else if start_auto {
-        edges.margin.inline_start = leftover;
-    } else {
-        edges.margin.inline_end = leftover;
-    }
+    share_margins(style, push, leftover, &mut edges.margin);
 }
 
 /// The content-box inline size, per CSS 2.1 §10.3.3.

@@ -55,11 +55,11 @@ use crate::relay::{Natural, Relay, Stated, Who};
 pub(crate) use areas::{Area as AsideArea, Areas};
 use num::{Fuel, narrow, wide};
 use place::ItemPlace;
-pub(crate) use props::asks_lines;
 use props::{
     Align, Aligned, Breadth, ContainerStyle, Content as Distribution, Explicit, ItemStyle,
-    MAX_TRACKS, SizeKind, TrackSpec, is_rtl, justified, resolve, self_align,
+    MAX_TRACKS, SizeKind, TrackSpec, justified, resolve, self_align,
 };
+pub(crate) use props::{asks_lines, is_rtl};
 use size::{Avail, Limits, MaxFn, MinFn, Track};
 use sub::{ColumnShare, Lent, Lines, Room, RowShare};
 
@@ -206,8 +206,8 @@ pub(crate) struct Finished {
     pub(crate) placed: Vec<Placed>,
     /// Where each row starts and ends, from the content box.
     pub(crate) rows: Vec<(Au, Au)>,
-    /// How far right and down its tracks go from there.
-    pub(crate) ends: (Au, Au),
+    /// How far left, right and down its tracks go from there.
+    pub(crate) ends: (Au, Au, Au),
     /// Its first baseline, from the content box (section 10.6).
     pub(crate) first: Option<Au>,
 }
@@ -1373,12 +1373,15 @@ impl Container {
         let ends = |(start, size): (&Au, &Au)| (*start, *start + *size);
         let rows: Vec<(Au, Au)> = row_pos.iter().zip(&row_size).map(ends).collect();
         let columns = self.col_pos.iter().zip(&self.col_size);
-        let right = columns.map(|(at, size)| self.left_of(*at, *size) + *size);
+        let sides = columns.map(|(at, size)| (self.left_of(*at, *size), *size));
+        let left = sides.clone().map(|(left, _)| left).min();
+        let right = sides.map(|(left, size)| left + size).max();
         Finished {
             height,
             placed: order,
             ends: (
-                right.max().unwrap_or(Au(0)),
+                left.unwrap_or(Au(0)),
+                right.unwrap_or(Au(0)),
                 rows.iter().map(|r| r.1).max().unwrap_or(Au(0)),
             ),
             rows,
