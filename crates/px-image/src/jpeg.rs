@@ -903,15 +903,24 @@ impl Eight {
         out
     }
 
+    /// (`map` of an array is not done eight at a time.)
+    #[inline(always)]
+    fn each(mut self, f: impl Fn(i32) -> i32) -> Eight {
+        for a in &mut self.0 {
+            *a = f(*a);
+        }
+        self
+    }
+
     #[inline(always)]
     fn times(self, by: i32) -> Eight {
-        Eight(self.0.map(|a| a.wrapping_mul(by)))
+        self.each(|a| a.wrapping_mul(by))
     }
 
     /// Divide by two to the `n`, rounded.
     #[inline(always)]
     fn descale(self, n: u32) -> Eight {
-        Eight(self.0.map(|a| a.wrapping_add(1 << (n - 1)) >> n))
+        self.each(|a| a.wrapping_add(1 << (n - 1)) >> n)
     }
 }
 
@@ -996,10 +1005,16 @@ fn idct_block(coefs: &[i16; 64], q: &[u16; 64], out: &mut [u8; 64]) {
             *w = i32::from(*c).wrapping_mul(i32::from(*q));
         }
     }
-    let ws = idct_1d(ws).map(|r| r.descale(CONST_BITS - PASS1_BITS));
-    let ws = idct_1d(turned(ws)).map(|r| r.descale(CONST_BITS + PASS1_BITS + 3));
-    for (px, r) in out.as_chunks_mut::<8>().0.iter_mut().zip(turned(ws)) {
-        *px = r.0.map(|v| v.wrapping_add(128).clamp(0, 255) as u8);
+    let mut ws = idct_1d(ws);
+    for r in &mut ws {
+        *r = r.descale(CONST_BITS - PASS1_BITS);
+    }
+    let ws = turned(idct_1d(turned(ws)));
+    for (px, r) in out.as_chunks_mut::<8>().0.iter_mut().zip(ws) {
+        let r = r.descale(CONST_BITS + PASS1_BITS + 3);
+        for (px, v) in px.iter_mut().zip(r.0) {
+            *px = v.wrapping_add(128).clamp(0, 255) as u8;
+        }
     }
 }
 
@@ -1140,7 +1155,7 @@ fn finish(
         });
     }
     let (w, h) = (f.width, f.height);
-    let mut rgba = budget.with_capacity(mul(mul(w, h)?, 4)?)?;
+    let mut rgba = budget.zeroed(mul(mul(w, h)?, 4)?)?;
     let ycc = match (f.comps.len(), adobe) {
         (3, _) if saw_jfif => true,
         (3, Some(t)) => t != 0,
@@ -1152,22 +1167,27 @@ fn finish(
         _ => false,
     };
     let mut rows: [Vec<u8>; 3] = [Vec::new(), Vec::new(), Vec::new()];
-    for y in 0..h {
+    for (y, out) in rgba.chunks_exact_mut((w * 4).max(1)).enumerate() {
         for (p, r) in planes.iter().zip(rows.iter_mut()) {
             p.upsampled_row(y, w, r);
         }
         let [r0, r1, r2] = &rows;
+        let out = out.as_chunks_mut::<4>().0.iter_mut();
         if planes.len() == 1 {
-            rgba.extend(r0.iter().flat_map(|&g| [g, g, g, 255]));
+            for (px, &g) in out.zip(r0) {
+                *px = [g, g, g, 255];
+            }
+            continue;
+        }
+        let all = out.zip(r0).zip(r1).zip(r2);
+        if ycc {
+            for (((px, &a), &b), &c) in all {
+                let [r, g, b] = ycc_to_rgb(a, b, c);
+                *px = [r, g, b, 255];
+            }
         } else {
-            let all = r0.iter().zip(r1).zip(r2);
-            if ycc {
-                rgba.extend(all.flat_map(|((&a, &b), &c)| {
-                    let [r, g, b] = ycc_to_rgb(a, b, c);
-                    [r, g, b, 255]
-                }));
-            } else {
-                rgba.extend(all.flat_map(|((&r, &g), &b)| [r, g, b, 255]));
+            for (((px, &r), &g), &b) in all {
+                *px = [r, g, b, 255];
             }
         }
     }
@@ -1179,16 +1199,18 @@ fn finish(
 }
 
 /// libjpeg's fixed-point YCbCr to RGB (16 fractional bits).
+#[inline(always)]
 fn ycc_to_rgb(y: u8, cb: u8, cr: u8) -> [u8; 3] {
-    let (y, cb, cr) = (i32::from(y), i32::from(cb) - 128, i32::from(cr) - 128);
-    let r = y + ((91881 * cr + 32768) >> 16);
-    let b = y + ((116130 * cb + 32768) >> 16);
-    let g = y + ((-22554 * cb - 46802 * cr + 32768) >> 16);
-    [
-        r.clamp(0, 255) as u8,
-        g.clamp(0, 255) as u8,
-        b.clamp(0, 255) as u8,
-    ]
+    // Nothing here can wrap around; not looking for it lets it be done eight at a time.
+    let times = |a: i32, by: i32| a.wrapping_mul(by);
+    let (y, cb, cr) = (
+        i32::from(y),
+        i32::from(cb).wrapping_sub(128),
+        i32::from(cr).wrapping_sub(128),
+    );
+    let of = |far: i32| y.wrapping_add(far.wrapping_add(32768) >> 16).clamp(0, 255) as u8;
+    let green = times(cb, -22554).wrapping_sub(times(cr, 46802));
+    [of(times(cr, 91881)), of(green), of(times(cb, 116130))]
 }
 
 #[cfg(test)]
