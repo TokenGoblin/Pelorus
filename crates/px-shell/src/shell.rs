@@ -28,6 +28,7 @@ mod here;
 mod input;
 mod keeping;
 mod leaving;
+mod links;
 mod locks;
 mod pages;
 mod picking;
@@ -273,6 +274,8 @@ pub struct Shell {
     font: ChromeFont,
     theme: Theme,
     tabs: Vec<TabState>,
+    /// Where other programs pass on what they open.
+    links: Option<px_broker::links::Links>,
     /// Those that were closed, the last one last.
     closed: Vec<Closed>,
     active: usize,
@@ -357,6 +360,7 @@ impl Shell {
             font: ChromeFont::new(),
             theme,
             tabs: Vec::new(),
+            links: None,
             closed: Vec::new(),
             active: 0,
             next_id: 1,
@@ -859,6 +863,7 @@ impl Shell {
         news |= self.look_at_files();
         news |= self.turn();
         news |= self.look_at_programs();
+        news |= self.look_at_links();
         let to_leave = self.wait_for_leave();
         self.show_saying();
         if news {

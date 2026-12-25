@@ -75,25 +75,26 @@ use windows_sys::Win32::UI::Shell::{
     DragAcceptFiles, DragFinish, DragQueryFileW, DragQueryPoint, HDROP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT, CreateIcon, CreateWindowExW,
-    DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetClientRect, GetCursorPos,
-    GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, HICON, HTBOTTOM, HTBOTTOMLEFT,
-    HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
-    HTTRANSPARENT, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM, IDC_NO,
-    IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT, IsZoomed,
-    LoadCursorW, MINMAXINFO, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW, QS_ALLINPUT,
-    RegisterClassExW, SIZE_MAXIMIZED, SIZE_MINIMIZED, SM_CXICON, SM_CXSMICON, SW_MAXIMIZE,
-    SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
-    SendMessageW, SetCursor, SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow,
-    TranslateMessage, ULW_ALPHA, UpdateLayeredWindow, WINDOWPLACEMENT, WM_CHAR, WM_CLOSE,
-    WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_GETMINMAXINFO, WM_GETOBJECT,
-    WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP,
-    WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST,
-    WM_NCLBUTTONDOWN, WM_PAINT, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS,
-    WM_SETICON, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_MAXIMIZEBOX,
-    WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_THICKFRAME,
+    ASFW_ANY, AllowSetForegroundWindow, CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CW_USEDEFAULT,
+    CreateIcon, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWLP_USERDATA,
+    GetClientRect, GetCursorPos, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, HICON,
+    HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT,
+    HTTOPRIGHT, HTTRANSPARENT, ICON_BIG, ICON_SMALL, IDC_ARROW, IDC_CROSS, IDC_HAND, IDC_IBEAM,
+    IDC_NO, IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, IDC_WAIT, IsIconic,
+    IsZoomed, LoadCursorW, MINMAXINFO, MSG, MsgWaitForMultipleObjects, PM_REMOVE, PeekMessageW,
+    PostMessageW, QS_ALLINPUT, RegisterClassExW, SIZE_MAXIMIZED, SIZE_MINIMIZED, SM_CXICON,
+    SM_CXSMICON, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetCursor, SetForegroundWindow, SetWindowLongPtrW,
+    SetWindowPlacement, SetWindowPos, ShowWindow, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow,
+    WINDOWPLACEMENT, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND,
+    WM_GETMINMAXINFO, WM_GETOBJECT, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
+    WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE,
+    WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDOWN, WM_PAINT, WM_QUIT, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETICON, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN,
+    WM_SYSKEYUP, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_OVERLAPPEDWINDOW, WS_POPUP,
+    WS_THICKFRAME,
 };
 
 use crate::{Display, DisplayError, DisplayEvent, Mask, WindowKind, WindowOptions, WindowShape};
@@ -752,6 +753,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             told.answer(wp, lp)
         }
         uia::WM_USED => {
+            st.push(DisplayEvent::Woken);
             let used = st.told.get().map(|t| t.take_used()).unwrap_or_default();
             for (id, how) in used {
                 st.push(DisplayEvent::Ui(Event::Used(id, how)));
@@ -1102,6 +1104,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 }
 
 impl Win32Window {
+    /// What makes this window look up from any thread.
+    #[must_use]
+    pub fn waker(&self) -> std::sync::Arc<dyn Fn() + Send + Sync> {
+        let hwnd = self.hwnd() as usize;
+        // SAFETY: a message of our own with nothing in it; for a window that is gone the call
+        // fails.
+        std::sync::Arc::new(move || unsafe {
+            PostMessageW(hwnd as HWND, uia::WM_USED, 0, 0);
+        })
+    }
+
     pub fn create(opts: &WindowOptions) -> Result<Win32Window, DisplayError> {
         // SAFETY: process-wide setting; failure (already set, e.g. by a
         // manifest) is fine and ignored.
@@ -1511,6 +1524,18 @@ impl PlatformWindow for Win32Window {
                 let zoomed = IsZoomed(self.hwnd()) != 0;
                 ShowWindow(self.hwnd(), if zoomed { SW_RESTORE } else { SW_MAXIMIZE });
             },
+            WindowAction::Front => {
+                let hwnd = self.hwnd();
+                // SAFETY: calls on our own window with valid arguments, that may send it
+                // messages at once; no borrow of State is held here. The system says no to a
+                // window that nobody has just meant, and has it blink instead.
+                unsafe {
+                    if IsIconic(hwnd) != 0 {
+                        ShowWindow(hwnd, SW_RESTORE);
+                    }
+                    SetForegroundWindow(hwnd);
+                }
+            }
             WindowAction::FullScreen(true) => self.cover_the_screen(),
             WindowAction::FullScreen(false) => {
                 let Some(before) = self.state.before.take() else {
@@ -1710,6 +1735,13 @@ impl Display for Win32Window {
     }
 }
 
+/// Let another window of ours come before the others ([`WindowAction::Front`]). The program that
+/// the reader has just started may, and may pass that on.
+pub fn let_others_front() {
+    // SAFETY: takes a number.
+    unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+}
+
 /// Keep only the last of consecutive pointer moves.
 fn coalesce(v: Vec<DisplayEvent>) -> Vec<DisplayEvent> {
     let mut out: Vec<DisplayEvent> = Vec::with_capacity(v.len());
@@ -1763,8 +1795,8 @@ pub mod testing {
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetClassNameW, GetCursorPos, GetWindowRect, GetWindowThreadProcessId,
-        ICON_BIG, IsWindowVisible, IsZoomed, PostMessageW, SendMessageW, SetCursorPos,
-        SetForegroundWindow, WM_CLOSE, WM_GETICON,
+        ICON_BIG, IsIconic, IsWindowVisible, IsZoomed, PostMessageW, SW_MINIMIZE, SendMessageW,
+        SetCursorPos, SetForegroundWindow, ShowWindow, WM_CLOSE, WM_GETICON,
     };
 
     /// A window of another process.
@@ -1835,6 +1867,18 @@ pub mod testing {
             // SAFETY: `r` is a valid RECT. A window that is gone leaves it as it is.
             unsafe { GetWindowRect(self.0, &mut r) };
             (r.left, r.top, r.right - r.left, r.bottom - r.top)
+        }
+
+        /// Put it on the task bar.
+        pub fn put_away(self) {
+            // SAFETY: takes any window by value.
+            unsafe { ShowWindow(self.0, SW_MINIMIZE) };
+        }
+
+        #[must_use]
+        pub fn is_away(self) -> bool {
+            // SAFETY: takes any window by value.
+            unsafe { IsIconic(self.0) != 0 }
         }
 
         #[must_use]

@@ -28,6 +28,7 @@ use px_ui::theme::Theme;
 struct Mock {
     redraws: usize,
     cursor: Option<CursorShape>,
+    front: usize,
 }
 
 impl PlatformWindow for Mock {
@@ -47,7 +48,9 @@ impl PlatformWindow for Mock {
     fn set_ime_cursor_area(&mut self, _: Rect) {}
     fn clipboard_write(&mut self, _: &str) {}
     fn clipboard_request_read(&mut self) {}
-    fn window_action(&mut self, _: px_ui::input::WindowAction) {}
+    fn window_action(&mut self, act: px_ui::input::WindowAction) {
+        self.front += usize::from(act == px_ui::input::WindowAction::Front);
+    }
     fn request_redraw(&mut self) {
         self.redraws += 1;
     }
@@ -346,4 +349,28 @@ fn bookmarks_come_from_a_file_of_another_browser_and_go_to_one() {
     drop(w);
     std::fs::remove_dir_all(&dir).unwrap();
     std::fs::remove_dir_all(&files).unwrap();
+}
+
+/// The browser started again opens in this window what it was started with (ADR 110).
+#[test]
+fn what_other_programs_open_comes_in_tabs_of_this_window() {
+    use px_broker::links::{Links, pass_on};
+    let place = format!("px-shell-places-{}", std::process::id());
+    let mut w = window(serve(), None);
+    w.s.hear_links(Links::open(&place, std::sync::Arc::new(|| {})).unwrap());
+    let given = [
+        "http://site.test/two",
+        "javascript:alert(1)",
+        "http://site.test/three",
+    ];
+    assert!(pass_on(&place, &given.map(String::from)));
+    until(&mut w.s, &mut w.w, |s| s.tab_titles().len() == 3);
+    w.settle();
+    assert_eq!(w.s.tab_titles(), ["Page one", "Page two", "Page three"]);
+    assert_eq!(w.s.address_text(), "site.test/three");
+    assert_eq!(w.w.front, 1);
+    // With nothing to open it is a new tab.
+    assert!(pass_on(&place, &[]));
+    until(&mut w.s, &mut w.w, |s| s.tab_titles().len() == 4);
+    assert_eq!(w.w.front, 2);
 }

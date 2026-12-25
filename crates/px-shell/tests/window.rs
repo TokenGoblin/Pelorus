@@ -29,6 +29,9 @@ const PAGE: &str = "<!doctype html><title>One</title><meta charset=utf-8>\
 const TWO: &str = "<!doctype html><title>Two</title><body style='background:#1b3fa0'>\
     <script>fetch('/heard?two')</script>";
 
+const AGAIN: &str = "<!doctype html><title>Again</title><body style='background:#a03f1b'>\
+    <script>fetch('/heard?again')</script>";
+
 const SAYS: &str = "<!doctype html><title>Say</title><meta charset=utf-8>\
     <h1>Good shoes</h1><button id=b>Add</button><p id=p role=status>Nothing yet</p>\
     <label>Name <input id=i></label><label><input type=checkbox id=c>Gift</label>\
@@ -217,6 +220,7 @@ fn server() -> (String, Arc<Mutex<Vec<String>>>) {
                         ""
                     }
                     _ if path == "/two" => TWO,
+                    _ if path == "/again" => AGAIN,
                     _ if path == "/says" => SAYS,
                     _ if path == "/" => PAGE,
                     _ => "",
@@ -423,6 +427,22 @@ fn the_window_opens_and_is_used_as_the_reader_uses_it() {
     run.hears("two");
     std::thread::sleep(Duration::from_millis(500));
     run.keep(window, "6-two");
+
+    // Started again, it opens in this window what it was started with, and the window is there
+    // again though it was put away (ADR 110).
+    window.put_away();
+    until("it was not put away", 5, || window.is_away().then_some(()));
+    let mut again = Command::new(env!("CARGO_BIN_EXE_px-shell"))
+        .arg("--profile")
+        .arg(&profile)
+        .arg(format!("{site}/again"))
+        .spawn()
+        .unwrap();
+    let done = until("the second did not end", 20, || again.try_wait().unwrap());
+    assert!(done.success(), "{done:?}");
+    until("it stayed away", 10, || (!window.is_away()).then_some(()));
+    run.hears("again");
+    run.keep(window, "7-again");
 
     window.close();
     let done = until("it did not end", 20, || run.child.try_wait().unwrap());

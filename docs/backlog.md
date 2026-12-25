@@ -1555,8 +1555,8 @@ sites showed, none of it fixed here:
 - **Cookies are kept or not, all of them (ADR 054).** Off in Settings forgets everything;
   forgetting one site, or keeping only some, has no control yet. The file is not
   encrypted, which the switch says (Phase 19 has that ADR; change the words with it).
-  A second window has no profile while the first is open: one process should own all the
-  windows.
+  There is one window for each profile (ADR 110): a second one of the same would need one
+  process that owns all of them.
 - **A cookie with an unreadable `Path`, `Max-Age` or `SameSite` is refused**, where RFC
   6265bis ignores the attribute. Deliberate (`px_net::cookie`); look here first when a
   site will not sign in.

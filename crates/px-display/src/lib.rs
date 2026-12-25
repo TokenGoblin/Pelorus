@@ -78,6 +78,8 @@ pub enum DisplayEvent {
     Redraw(Rect),
     /// The user asked to close the window.
     Close,
+    /// Another thread has something for whoever waits.
+    Woken,
 }
 
 /// Window options. Sizes are logical pixels.
@@ -203,7 +205,7 @@ pub fn run<D: Display>(
         for ev in window.wait_events(timeout)? {
             match ev {
                 DisplayEvent::Close if closing(window) => return Ok(()),
-                DisplayEvent::Close => {}
+                DisplayEvent::Close | DisplayEvent::Woken => {}
                 DisplayEvent::Redraw(r) => dirty = Some(union(dirty, r)),
                 DisplayEvent::Ui(e) => {
                     if let Event::Resize(_) = e {

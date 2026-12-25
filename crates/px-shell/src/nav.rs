@@ -74,6 +74,23 @@ impl Target {
         Target::from_address(text)
     }
 
+    /// The words that [`Target::from_address`] makes this of, wherever that is done.
+    #[must_use]
+    pub fn to_address(&self) -> String {
+        let at = match &self.loc {
+            Location::File(p) => {
+                let p = std::path::absolute(p).unwrap_or_else(|_| p.clone());
+                return p.to_string_lossy().into_owned();
+            }
+            Location::About(name) => format!("about:{name}"),
+            Location::Web(url) => url.clone(),
+        };
+        match &self.fragment {
+            Some(f) => format!("{at}#{f}"),
+            None => at,
+        }
+    }
+
     /// What was typed in the address bar: `about:name`, a `file:` or `http(s)`
     /// URL, an absolute or dotted path, or a web address without its scheme
     /// (`example.com/x`, `localhost:8080`). A relative file name is never

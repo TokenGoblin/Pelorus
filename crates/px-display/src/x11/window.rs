@@ -31,7 +31,7 @@ const MAX_CLIPBOARD: u32 = 1 << 20;
 /// The most of the desktop's resources that is read, in words of four bytes.
 const MAX_RESOURCES: u32 = 1 << 16;
 
-const ATOM_NAMES: [&str; 25] = [
+const ATOM_NAMES: [&str; 26] = [
     "WM_PROTOCOLS",
     "WM_DELETE_WINDOW",
     "_NET_WM_NAME",
@@ -58,6 +58,7 @@ const ATOM_NAMES: [&str; 25] = [
     "_NET_WM_MOVERESIZE",
     "_NET_WM_ICON",
     "_PX_USED",
+    "_NET_ACTIVE_WINDOW",
 ];
 
 /// How the window outline is realised on this display. Chosen once, at creation.
@@ -112,6 +113,7 @@ struct Atoms {
     move_resize: u32,
     icon: u32,
     used: u32,
+    active: u32,
     dnd: drop::Names,
 }
 
@@ -412,13 +414,27 @@ impl X11Window {
 
     /// Meet what the reader has on their desktop besides: programs that read windows to
     /// somebody, or use them for somebody (ADR 101), and an input method (ADR 102). Both are
-    /// asked for on the bus of the session, by a line of its own for each. `waking` is another
-    /// connection to the display, by which their threads make this one look up. Without them
-    /// the window is as it is.
-    pub fn join(&mut self, name: &str, [read, keys]: [UnixStream; 2], waking: (UnixStream, Auth)) {
-        let Ok(conn) = Conn::connect(waking.0, &waking.1) else {
-            return;
-        };
+    /// asked for on the bus of the session, by a line of its own for each. Their threads
+    /// `wake` this one ([`X11Window::waker`]). Without them the window is as it is.
+    pub fn join(
+        &mut self,
+        name: &str,
+        [read, keys]: [UnixStream; 2],
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) {
+        let shared = Shared::new(name, Arc::clone(&wake));
+        shared.begin(read);
+        self.told = Some(shared);
+        let method = Method::new(wake);
+        method.begin(keys);
+        self.method = Some(method);
+    }
+
+    /// What makes this window look up from any thread. `waking` is another connection to the
+    /// display.
+    #[must_use]
+    pub fn waker(&self, waking: (UnixStream, Auth)) -> Option<Arc<dyn Fn() + Send + Sync>> {
+        let conn = Conn::connect(waking.0, &waking.1).ok()?;
         let (conn, wid, used) = (Mutex::new(conn), self.wid, self.atoms.used);
         let wake = move || {
             let mut conn = conn.lock().unwrap_or_else(PoisonError::into_inner);
@@ -429,13 +445,7 @@ impl X11Window {
             let event = proto::client_message_event(wid, used, [0; 5]);
             let _ = conn.send(proto::send_event(wid, 0, &event));
         };
-        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
-        let shared = Shared::new(name, Arc::clone(&wake));
-        shared.begin(read);
-        self.told = Some(shared);
-        let method = Method::new(wake);
-        method.begin(keys);
-        self.method = Some(method);
+        Some(Arc::new(wake))
     }
 
     /// What an input method has said, and what comes of it for the keys that it was asked of.
@@ -750,6 +760,7 @@ impl X11Window {
                     self.out.push_back(DisplayEvent::Close);
                 }
                 if ty == self.atoms.used {
+                    self.out.push_back(DisplayEvent::Woken);
                     self.hear_method();
                 }
                 if ty == self.atoms.used
@@ -1178,6 +1189,7 @@ fn intern_all(conn: &mut Conn) -> Result<Atoms, DisplayError> {
         move_resize: g(22),
         icon: g(23),
         used: g(24),
+        active: g(25),
         dnd: drop::Names::of(ids.get(ATOM_NAMES.len()..).unwrap_or_default()),
     };
     if ids.len() != ATOM_NAMES.len() + drop::ATOM_NAMES.len()
@@ -1443,6 +1455,8 @@ impl PlatformWindow for X11Window {
             WindowAction::Maximize => {
                 self.root_client_message(a.net_wm_state, [2, a.max_vert, a.max_horz, 1, 0])
             }
+            // EWMH: 2 says that the reader wants it, who has just opened something elsewhere.
+            WindowAction::Front => self.root_client_message(a.active, [2, 0, 0, 0, 0]),
             // The same, and which of the two it is to be.
             WindowAction::FullScreen(on) => {
                 self.full_screen = on;

@@ -48,6 +48,10 @@ pub const LEGACY_CONFIG_DIRS: &[&str] = &[];
 /// of a socket or a pipe of this user's.
 pub const DOOR: &str = "pelorus-programs";
 
+/// What the browser that is started again passes its addresses to (ADR 110): how the name of a
+/// socket or a pipe of this user's begins.
+pub const LINKS: &str = "pelorus-links";
+
 /// Scheme for internal pages.
 ///
 /// At a rename, both the new and the legacy scheme are registered for one

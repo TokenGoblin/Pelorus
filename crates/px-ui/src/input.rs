@@ -273,6 +273,8 @@ pub enum WindowAction {
     Close,
     Minimize,
     Maximize,
+    /// Come before the others and have the keyboard, as far as the system lets it.
+    Front,
     /// Cover the whole screen, or be a window again.
     FullScreen(bool),
 }
