@@ -205,6 +205,8 @@ struct Row {
     group: usize,
     cells: Vec<usize>,
     spec_h: Option<Au>,
+    /// The part of the table's height that it or one of its cells asks for, of 10,000.
+    share: i64,
     /// `visibility: collapse`: it takes no room (CSS 2.1, section 17.5.5).
     folded: bool,
     frag: Option<FragmentId>,
@@ -460,6 +462,18 @@ struct Shape {
     columns: Vec<(Option<NodeId>, NodeId, usize)>,
 }
 
+/// The part of the table's height that a `height` in percent asks for, of 10,000.
+fn share_of(style: &ComputedValues) -> i64 {
+    match style.clone_height() {
+        style::values::computed::Size::LengthPercentage(ref lp) => {
+            let style::values::computed::Percentage(part) =
+                lp.0.to_percentage().unwrap_or_default();
+            ((part * 10_000.0) as i64).clamp(0, 10_000)
+        }
+        _ => 0,
+    }
+}
+
 fn shape(dom: px_css::view::Dom<'_>, arena: &Arena, nodes: &[NodeId]) -> Shape {
     let toks = tokenize(dom, arena, nodes);
     let mut s = Shape {
@@ -665,15 +679,16 @@ fn build(
         });
         for (ri, rs) in row_srcs.iter().enumerate() {
             let row_index = rows.len();
-            let spec_h = rs
-                .node
-                .and_then(|n| computed_style(dom, n))
-                .and_then(|s| resolve_block_size(&s, None, Au(0)));
+            let own = rs.node.and_then(|n| computed_style(dom, n));
+            let spec_h = own
+                .as_deref()
+                .and_then(|s| resolve_block_size(s, None, Au(0)));
             rows.push(Row {
                 node: rs.node,
                 group: group_index,
                 cells: Vec::new(),
                 spec_h,
+                share: own.as_deref().map_or(0, share_of),
                 folded: rs
                     .node
                     .or(*gnode)

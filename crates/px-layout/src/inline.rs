@@ -99,6 +99,8 @@ pub(crate) struct InlineBox {
     /// Whether anything is painted for it: a border, a background, a shadow or an
     /// outline.
     pub decorated: bool,
+    /// Whether what is out of the flow in it is placed in it: a positioned one.
+    pub holds: bool,
     /// The start edge is not here: the box began in an earlier run, before a
     /// block-level box interrupted it (§9.2.1.1).
     pub no_start: bool,
@@ -189,6 +191,10 @@ impl std::fmt::Debug for InlineRunData {
             .finish()
     }
 }
+
+/// What stands in an empty box that has a side with some width, for that makes a line (CSS
+/// 2.1, section 9.4.2): it has no width of its own, and no line ends at it.
+pub(crate) const HOLDS: char = '\u{2060}';
 
 /// Whether a character only says from which side text is read (UAX 9, section 2).
 pub(crate) fn turns(c: char) -> bool {
@@ -337,7 +343,7 @@ impl InlineRunData {
 
     /// The last character of the text, but for those that only turn it.
     fn last(&self) -> Option<char> {
-        self.text.chars().rev().find(|c| !turns(*c))
+        self.text.chars().rev().find(|c| !turns(*c) && *c != HOLDS)
     }
 
     /// Append characters that say from which side what follows is read.
@@ -373,6 +379,23 @@ impl InlineRunData {
         });
         self.boxes.push(b);
         owner
+    }
+
+    /// Whether box `owner` has nothing in it so far, but margin, border or padding before
+    /// that, or after it if it `ends` here.
+    pub(crate) fn is_hollow(&self, owner: usize, ends: bool) -> bool {
+        self.boxes.get(owner).is_some_and(|b| {
+            let e = &b.edges;
+            let sides = [e.margin, e.border, e.padding].map(|s| (s.inline_start, s.inline_end));
+            let left = sides.iter().any(|s| s.0 != Au(0));
+            let right = sides.iter().any(|s| s.1 != Au(0));
+            let (start, end) = if b.text.rtl {
+                (right, left)
+            } else {
+                (left, right)
+            };
+            b.start == self.text.len() && (start && !b.no_start || end && ends)
+        })
     }
 
     /// End box `owner` at the current end of the text.
@@ -1068,7 +1091,7 @@ pub(crate) fn layout_lines(
         // Painted boxes, outermost first.
         let mut by_cluster: Vec<text::Slot> = Vec::new();
         for &i in &active {
-            let Some(b) = boxes.get(i).filter(|b| b.decorated) else {
+            let Some(b) = boxes.get(i).filter(|b| b.decorated || b.holds) else {
                 continue;
             };
             if by_cluster.is_empty() {
@@ -1102,7 +1125,7 @@ pub(crate) fn layout_lines(
                 continue;
             };
             // An empty box with no edges has no area to paint.
-            if x1 <= x0 {
+            if x1 <= x0 && !b.holds {
                 continue;
             }
             let m = b.text.metrics();

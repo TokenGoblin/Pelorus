@@ -515,6 +515,10 @@ impl<'a> Past<'a> {
                     (_, true) => blocks.fixed,
                     _ => blocks.absolute,
                 });
+                p.within = p.within.map(|w| {
+                    let to = |f: FragmentId| self.went.get(f.index()).copied().flatten();
+                    w.renamed(&|n| self.name(n), p.containing_block, &to)
+                });
             }
             if let Some(waited) = memo.tables.waited.get(was).filter(|_| !first)
                 && let Some(to) = self.went.get(waited.index()).copied().flatten()

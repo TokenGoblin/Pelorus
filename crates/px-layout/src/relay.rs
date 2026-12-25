@@ -19,6 +19,7 @@ use app_units::Au;
 use px_dom::NodeId;
 use style::properties::ComputedValues;
 
+use crate::block::Within;
 use crate::float::FloatContext;
 use crate::grid::sub::{Lent, Lines, RowShare};
 use crate::quick::{Map, Set};
@@ -60,6 +61,7 @@ pub(crate) struct Relay {
     lost: Map<NodeId, Au>,
     floats: Map<NodeId, FloatContext>,
     seen: Map<NodeId, (FloatContext, Au)>,
+    fits: Map<NodeId, Within>,
 }
 
 impl Relay {
@@ -111,6 +113,15 @@ impl Relay {
     /// The height `node` is entered with, once.
     pub(crate) fn take(&mut self, node: NodeId) -> Option<Stated> {
         self.stated.remove(&node)
+    }
+
+    /// Place `node` in this inline element when it is entered next.
+    pub(crate) fn fit(&mut self, node: NodeId, within: Within) {
+        self.fits.insert(node, within);
+    }
+
+    pub(crate) fn take_fit(&mut self, node: NodeId) -> Option<Within> {
+        self.fits.remove(&node)
     }
 
     /// `who`, whose content box is `width` wide, is this tall by itself.

@@ -1501,3 +1501,21 @@ fn layout_flex_a_line_break_is_part_of_the_text() {
     assert_eq!(texts("&nbsp;<b>x</b>"), [p(0, 0, 5, 20), p(15, 0, 5, 20)]);
     assert_eq!(texts(" \n <b>x</b> "), [p(0, 0, 5, 20)]);
 }
+
+/// Sections 9.4 and 4.5, and css-sizing-4 section 5: what stands in the line of a container
+/// whose height is known, also from `top` and `bottom` or from its shape, is as tall as that
+/// and as wide as its shape makes it.
+#[test]
+fn layout_flex_a_shape_follows_from_a_height_from_outside() {
+    let wide = |css: &str| {
+        let page = "<html><body><div id=o><div id=f><div id=a></div></div></div>";
+        run_page(page, &format!("#a {{ aspect-ratio: 2 }} {css}"))[2]
+    };
+    let o = "#o { position: relative; height: 60px; width: 300px }";
+    let got = wide(&format!("{o} #f {{ position: absolute; inset: 10px }}"));
+    assert_eq!(got, p(10, 10, 80, 40));
+    assert_eq!(
+        wide("#f { width: 100px; aspect-ratio: 2 }"),
+        p(0, 0, 100, 50)
+    );
+}

@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>What is placed in a link, and in what has no box</title>
+<style>
+  body { margin: 14px; font: 16px/1.4 "Noto Sans"; display: grid; gap: 14px;
+    grid-template-columns: 170px 170px 1fr; align-items: start }
+  p, div { margin: 0; border: 1px solid #889; padding: 6px }
+  a { position: relative; background: #cde }
+  .n { position: absolute; top: -7px; right: -8px; padding: 0 4px; font-size: 10px;
+    background: #b22; color: #fff; border-radius: 6px }
+  .o { position: absolute; inset: 0; background: #0a04 }
+  .m { position: absolute; top: 100%; left: 0; white-space: nowrap; font-size: 10px; background: #fd8 }
+  .i { position: static; padding: 0 8px; background: #a6c }
+  .c { border: 0; height: 40px; background: #fda }
+</style>
+<p>Your <a>cart<span class=n>3</span></a> is there
+<p>The <a style="padding: 2px 6px; border: 2px solid">whole link<span class=o></span></a>
+<p>A link that <a>goes over more than one line<span class=o></span></a> is covered from its start to its end
+<p>Open <a>this<span class=m>and it opens under it</span></a><br>&nbsp;
+<p>Nothing <a><span class=m>but this</span></a><br>&nbsp;
+<div><a><div class=c>a card<span class=n style="top: 4px; right: 4px">sale</span></div></a></div>
+<p>An icon <a class=i></a>
+<p><a class=i></a>
+<p>This wraps before it <a class=i></a>
+<p dir=rtl>Your <a>cart<span class=n>3</span></a> is there
+<p>In <a>a <b style="display: inline-block; padding: 4px; background: #9bd">box<span class=n>5</span></b> too</a>
+<table><tr><td style="height: 60px; background: #eee">In <a>a cell<span class=n>9</span></a></table>

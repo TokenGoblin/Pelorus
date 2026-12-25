@@ -158,6 +158,20 @@ impl Document {
         !abs("width") && !abs("height") && view_box(root).is_some()
     }
 
+    /// Whether it has no shape of its own: no `viewBox`, and not both a `width` and a `height`.
+    /// Then one side of it says nothing of the other (CSS Images 3 section 4.1).
+    pub fn is_shapeless(&self) -> bool {
+        let Some(root) = self.root() else {
+            return true;
+        };
+        let abs = |n: &str| {
+            root.attr(n)
+                .and_then(parse_length)
+                .is_some_and(|l| !l.pct && l.v.0 > 0)
+        };
+        view_box(root).is_none() && !(abs("width") && abs("height"))
+    }
+
     /// Whether anything is written in it, which looks another way with other fonts.
     pub fn has_words(&self) -> bool {
         self.doc.els.iter().any(|e| !e.words.is_empty())

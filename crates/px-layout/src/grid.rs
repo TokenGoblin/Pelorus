@@ -1532,7 +1532,7 @@ fn own_width(it: &ItemData, edges: &Edges, area_width: Au) -> Option<Au> {
         return None;
     }
     let width = match it.picture {
-        Some(node) => crate::replaced::own_width(node, style, area_width, edges)?,
+        Some(node) => crate::replaced::own_width(node, style, (area_width, None), edges)?,
         None => crate::shape::own_width(style, None, edges)?,
     };
     Some(width + edges.border.inline_sum() + edges.padding.inline_sum())

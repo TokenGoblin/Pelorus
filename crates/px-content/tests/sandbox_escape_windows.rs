@@ -10,7 +10,8 @@
 //! Not covered: the clipboard and the desktop, which the job and the switched-off window
 //! system keep from it (read back in `px-sandbox`).
 
-#![cfg(target_os = "windows")]
+// The helpers that ask are only in a build for tests, of this crate itself.
+#![cfg(all(target_os = "windows", feature = "testing"))]
 
 #[cfg(test)]
 mod common;

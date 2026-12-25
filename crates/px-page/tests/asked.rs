@@ -169,3 +169,42 @@ fn elements_that_differ_in_a_picture_only_have_their_own() {
     want.extend([at("/five.png"), "url(\"five.png\")".to_owned()]);
     assert_eq!(out, want.join("|"));
 }
+
+#[test]
+fn what_is_placed_in_a_link_moves_with_it() {
+    // Every one of these is laid out with what is left of the page before it, and compared
+    // with that page laid out anew.
+    let out = said(
+        "p { white-space: nowrap } a { position: relative } i { position: absolute; top: 0;\
+           right: 0; width: 5px; height: 5px } u { position: absolute; inset: 0 } .f { float: left }",
+        "
+         <p id=o>one</p><div><p>two <a id=a>three<i></i></a></p><p>four <a>five <b class=f>x<u></u>\
+           </b></a></p><a><p>card<i></i></p></a></div>",
+        "const a = $('#a'), i = $('i'), r = e => e.getBoundingClientRect();\
+         const at = () => say(r(i).right === r(a).right, r(i).top === r(a).top);\
+         at(); const w = r(a).width; $('#o').textContent = 'one and a half'; at();\
+         a.firstChild.data = 'three and more'; at(); say(r(a).width > w);\
+         $('#o').style.height = '99px'; at(); $('.f').firstChild.data = 'xyz';\
+         const u = $('u'); say(r(u).width === r(u.closest('a')).width);\
+         u.closest('a').firstChild.data = 'and five '; at();\
+         say(r(u).width === r(u.closest('a')).width); a.style.position = 'static';\
+         say(r(i).right === innerWidth); a.style.position = ''; at();\
+         $('div').style.width = '150px'; at();\
+         say(r(document.querySelectorAll('i')[1]).right - r($('div')).left)",
+    );
+    let t = |n: usize| vec!["true"; n].join("|");
+    assert_eq!(out, format!("{}|150", t(18)));
+}
+
+#[test]
+fn a_drawing_without_a_shape_is_as_wide_as_it_says() {
+    let out = said(
+        "svg { display: block }",
+        "<svg id=a width=40></svg>\
+         <svg id=b width=40 viewBox='0 0 2 1'></svg><svg id=c width=40 height=8></svg>\
+         <svg id=d width=40 style='height: 90px; width: auto'></svg>",
+        "for (const e of document.querySelectorAll('svg')) { const r = e.getBoundingClientRect();\
+           say(r.width + ' ' + r.height) }",
+    );
+    assert_eq!(out, "40 150|40 20|40 8|40 90");
+}
