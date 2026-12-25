@@ -232,8 +232,15 @@ impl Renderer<'_> {
             style: self.style_there(id, env.style.color),
             use_depth: env.use_depth + 1,
         };
+        // Its box is where its `viewBox` comes to, or begins where what is in it does.
+        let room = Env {
+            ctm: to.mul(&Mat::translate(-at.x, -at.y)),
+            ..inner.clone()
+        };
         self.drawn_in.push(id);
-        let drawn = self.children(id, &inner, layer);
+        let drawn = self.inside((Q::ZERO, Q::ZERO, w, h), &room, |r| {
+            r.children(id, &inner, layer)
+        });
         self.drawn_in.pop();
         drawn
     }

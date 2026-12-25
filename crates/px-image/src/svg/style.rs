@@ -59,6 +59,8 @@ pub struct Style {
     pub same_width: bool,
     pub opacity: Q,
     pub display: bool,
+    /// `overflow`: what is in it and reaches out of its box is cut off. Only for what has one.
+    pub cuts: bool,
     pub clip_path: Option<Clip>,
     /// The `<mask>` with this id.
     pub mask: Option<String>,
@@ -110,6 +112,7 @@ impl Style {
             around: MEDIUM,
             opacity: Q::ONE,
             display: true,
+            cuts: true,
             clip_path: None,
             mask: None,
             filter: None,
@@ -126,6 +129,7 @@ impl Style {
         Style {
             opacity: Q::ONE,
             display: true,
+            cuts: true,
             clip_path: None,
             mask: None,
             filter: None,
@@ -162,6 +166,7 @@ const PRESENTATION: &[&str] = &[
     "visibility",
     "opacity",
     "display",
+    "overflow",
     "clip-path",
     "mask",
     "stop-color",
@@ -416,6 +421,7 @@ pub fn apply(s: &mut Style, name: &str, value: &str) {
         }
         "visibility" => s.visible = v == "visible" || v == "inherit",
         "display" => s.display = v != "none",
+        "overflow" => s.cuts = !matches!(v, "visible" | "auto"),
         "clip-path" => s.clip_path = clip_ref(v).map(Clip::Named).or_else(|| polygon(v)),
         "mask" => s.mask = clip_ref(v),
         "filter" => s.filter = (v != "none").then(|| Rc::from(v)),

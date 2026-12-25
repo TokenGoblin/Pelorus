@@ -227,10 +227,19 @@ pub struct Renderer<'a> {
     pub w: usize,
     pub h: usize,
     pub aim: Aim,
+    /// What may be drawn on, in pixels: the box of an `<svg>` in another, of a `<symbol>` or
+    /// of a `<marker>` cuts what is in it off. From where to where, across and down.
+    pub port: Port,
     /// The pictures that have been read, by their elements, and how high they are.
     pub pictures: BTreeMap<u32, Option<(Rc<Layer>, usize)>>,
     letters: Option<&'a dyn Letters>,
 }
+
+/// See [`Renderer::port`].
+pub type Port = [(i64, i64); 2];
+
+/// Nothing is cut off.
+pub const ALL: Port = [(i64::MIN, i64::MAX); 2];
 
 impl<'a> Renderer<'a> {
     pub fn new(
@@ -253,6 +262,7 @@ impl<'a> Renderer<'a> {
             w,
             h,
             aim: Aim::Draw,
+            port: ALL,
             pictures: BTreeMap::new(),
             letters,
         }
@@ -402,7 +412,7 @@ impl<'a> Renderer<'a> {
                     inner.vp = (w, h);
                 }
                 inner.ctm = env.ctm.mul(&m);
-                self.children(id, &inner, layer)
+                self.inside((x, y, w, h), env, |r| r.children(id, &inner, layer))
             }
             "use" => self.use_element(id, el, env, layer),
             "text" => self.text(id, env, layer),
@@ -417,6 +427,33 @@ impl<'a> Renderer<'a> {
             }
             _ => self.children(id, env, layer),
         }
+    }
+
+    /// Draw what is in a box of its own, and nothing that reaches out of it, unless its style
+    /// lets it. In whole pixels, so that nothing at its edge is lost; one that is turned lets
+    /// through what is in the box around it.
+    pub fn inside(
+        &mut self,
+        (x, y, w, h): Box4,
+        env: &Env,
+        draw: impl FnOnce(&mut Self) -> Result<(), DecodeError>,
+    ) -> Result<(), DecodeError> {
+        if !env.style.cuts {
+            return draw(self);
+        }
+        let at = [(x, y), (x + w, y), (x + w, y + h), (x, y + h)];
+        let at = at.map(|(x, y)| env.ctm.apply(p(x, y)));
+        let ends = |of: fn(&P) -> Q, (from, to): (i64, i64)| {
+            let least = at.iter().map(|q| of(q).floor()).min().unwrap_or(0);
+            let most = at.iter().map(|q| -(-of(q)).floor()).max().unwrap_or(0);
+            (from.max(least), to.min(most))
+        };
+        let [across, down] = self.port;
+        let port = [ends(|q| q.x, across), ends(|q| q.y, down)];
+        let was = std::mem::replace(&mut self.port, port);
+        let drawn = draw(self);
+        self.port = was;
+        drawn
     }
 
     fn use_element(
@@ -469,7 +506,11 @@ impl<'a> Renderer<'a> {
             if !inner.style.display {
                 return Ok(());
             }
-            return self.children(target, &inner, layer);
+            let room = Env {
+                style: inner.style.clone(),
+                ..env.clone()
+            };
+            return self.inside((x, y, w, h), &room, |r| r.children(target, &inner, layer));
         }
         self.element(target, &inner, layer)
     }
@@ -625,6 +666,7 @@ impl<'a> Renderer<'a> {
         if alpha == 0 {
             return Ok(());
         }
+        let [(left, right), (top, bottom)] = self.port;
         fill(
             edges,
             even_odd,
@@ -632,10 +674,21 @@ impl<'a> Renderer<'a> {
             self.h,
             &mut self.work,
             MAX_WORK,
-            |y, x0, cov| match src {
-                Src::Solid(c) => layer.paint_solid(y, x0, cov, *c, alpha),
-                Src::Grad(g) => layer.paint_gradient(y, x0, cov, g, alpha),
-                Src::Tile(t) => layer.paint_tile(y, x0, cov, t, alpha),
+            |y, x0, cov| {
+                let (row, from) = (y as i64, x0 as i64);
+                if row < top || row >= bottom {
+                    return;
+                }
+                let skip = (left.max(from) - from) as usize;
+                let end = (right.min(from + cov.len() as i64) - from).max(0) as usize;
+                let (x0, Some(cov)) = (x0 + skip, cov.get(skip..end)) else {
+                    return;
+                };
+                match src {
+                    Src::Solid(c) => layer.paint_solid(y, x0, cov, *c, alpha),
+                    Src::Grad(g) => layer.paint_gradient(y, x0, cov, g, alpha),
+                    Src::Tile(t) => layer.paint_tile(y, x0, cov, t, alpha),
+                }
             },
         )
     }

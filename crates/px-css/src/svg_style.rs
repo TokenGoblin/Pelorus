@@ -22,7 +22,7 @@ use crate::dom::StyleElement;
 use crate::view::Dom;
 
 /// The presentation attributes that are hints to the cascade ([`crate::hints`]).
-pub(crate) const HINTS: [&str; 35] = [
+pub(crate) const HINTS: [&str; 36] = [
     "fill",
     "fill-opacity",
     "fill-rule",
@@ -37,6 +37,7 @@ pub(crate) const HINTS: [&str; 35] = [
     "color",
     "visibility",
     "opacity",
+    "overflow",
     "clip-path",
     "font-family",
     "font-size",
@@ -354,6 +355,13 @@ pub fn declarations(dom: Dom<'_>, node: NodeId, place: Place) -> Option<Declarat
         }
         if own.get_box().clone_display().is_none() {
             out.push(("display", "none".to_owned()));
+        }
+        let name = dom.arena().get(node).and_then(|n| n.element_name());
+        let cuts = |name: &str| matches!(name, "svg" | "symbol" | "marker");
+        if name.is_some_and(|n| cuts(&n.local))
+            && own.get_box().clone_overflow_x() == style::values::computed::Overflow::Visible
+        {
+            out.push(("overflow", "visible".to_owned()));
         }
         shape(own, &mut out);
         if let GenericClipPath::Url(url) = own.get_svg().clone_clip_path()

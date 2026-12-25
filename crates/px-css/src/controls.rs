@@ -109,6 +109,7 @@ pub(crate) fn keeps_look(style: &ComputedValues) -> bool {
 /// a page's `appearance: none` takes away.
 pub const SHEET: &str = "@namespace svg url(http://www.w3.org/2000/svg); \
      svg|svg svg|* { transform-origin: 0 0 } \
+     svg|svg svg|svg, svg|symbol, svg|marker, svg|pattern { overflow: hidden } \
      input, button, select, textarea, meter, progress { \
        display: inline-block; appearance: auto; margin: 0; \
        font: 400 13.3333px/normal system-ui, sans-serif; letter-spacing: normal; \

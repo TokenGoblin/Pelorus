@@ -404,7 +404,9 @@ impl<'a> Renderer<'a> {
         (self.w, self.h) = (w as usize, h as usize);
         let mut layer = self.fresh()?;
         self.layers += 1;
+        let port = std::mem::replace(&mut self.port, super::render::ALL);
         let drawn = self.children(from, &inner, &mut layer);
+        self.port = port;
         self.layers -= 1;
         let h = self.h;
         (self.w, self.h) = whole;
