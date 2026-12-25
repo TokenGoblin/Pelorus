@@ -170,15 +170,15 @@ pub(crate) fn build_sfnt(flavor: u32, mut tables: Vec<OutTable>) -> Result<Vec<u
 
 /// The sfnt table checksum of `data` (big-endian u32 sum, zero padded).
 pub(crate) fn checksum(data: &[u8]) -> u32 {
-    let mut sum = 0u32;
-    for chunk in data.chunks(4) {
-        let mut w = [0u8; 4];
-        for (d, s) in w.iter_mut().zip(chunk) {
-            *d = *s;
-        }
-        sum = sum.wrapping_add(u32::from_be_bytes(w));
+    let (words, rest) = data.as_chunks::<4>();
+    let sum = words
+        .iter()
+        .fold(0u32, |sum, w| sum.wrapping_add(u32::from_be_bytes(*w)));
+    let mut last = [0u8; 4];
+    for (d, s) in last.iter_mut().zip(rest) {
+        *d = *s;
     }
-    sum
+    sum.wrapping_add(u32::from_be_bytes(last))
 }
 
 /// WOFF 1.0 (W3C Recommendation): a 44-byte header, 20-byte table records, each
