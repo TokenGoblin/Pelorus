@@ -120,6 +120,22 @@ pub fn fit(image: Arc<ImageData>, most: u64) -> Arc<ImageData> {
     image
 }
 
+/// The color of these together. Each counts for as much as can be seen of it.
+fn mixed(of: &[[u8; 4]]) -> [u8; 4] {
+    let mut sum = [0_u32; 4];
+    for p in of {
+        let [r, g, b, a] = p.map(u32::from);
+        for (s, v) in sum.iter_mut().zip([r * a, g * a, b * a, a]) {
+            *s += v;
+        }
+    }
+    let [r, g, b, a] = sum;
+    let count = of.len() as u32;
+    let part = |c: u32| u8::try_from((c + a / 2) / a.max(1)).unwrap_or(255);
+    let alpha = u8::try_from((a + count / 2) / count.max(1)).unwrap_or(255);
+    [part(r), part(g), part(b), alpha]
+}
+
 /// A half of it: every second row and column goes into the one before it.
 pub(crate) fn halved(image: &ImageData) -> ImageData {
     let (w, h) = (image.width as usize, image.height as usize);
@@ -133,23 +149,36 @@ pub(crate) fn halved(image: &ImageData) -> ImageData {
     };
     for y in 0..high {
         let (a, b) = (row(2 * y), row((2 * y + 1).min(h - 1)));
-        for (a, b) in a.chunks(8).zip(b.chunks(8)) {
-            let four = [a.get(..4), a.get(4..8), b.get(..4), b.get(4..8)];
-            let mut sum = [0u32; 4];
-            let mut count = 0;
-            for p in four.into_iter().flatten() {
-                let [r, g, b, a] = [0, 1, 2, 3].map(|i| p.get(i).copied().map_or(0, u32::from));
-                // A colour counts for as much as can be seen of it.
-                let part = [r * a, g * a, b * a, a];
-                for (s, v) in sum.iter_mut().zip(part) {
-                    *s += v;
-                }
-                count += 1;
+        let ((a, a_end), (b, b_end)) = (a.as_chunks::<8>(), b.as_chunks::<8>());
+        rgba.extend(a.iter().zip(b).flat_map(|(a, b)| {
+            let [p0, p1, p2, p3, q0, q1, q2, q3] = *a;
+            let [s0, s1, s2, s3, t0, t1, t2, t3] = *b;
+            // Nearly all of nearly every picture hides what is behind it.
+            if p3 & q3 & s3 & t3 == 255 {
+                let mean = |a: u8, b: u8, c: u8, d: u8| {
+                    let sum = u16::from(a) + u16::from(b) + u16::from(c) + u16::from(d);
+                    (sum + 2) >> 2
+                };
+                [
+                    mean(p0, q0, s0, t0),
+                    mean(p1, q1, s1, t1),
+                    mean(p2, q2, s2, t2),
+                    255,
+                ]
+                .map(|v| v as u8)
+            } else if p3 | q3 | s3 | t3 == 0 {
+                [0; 4]
+            } else {
+                mixed(&[
+                    [p0, p1, p2, p3],
+                    [q0, q1, q2, q3],
+                    [s0, s1, s2, s3],
+                    [t0, t1, t2, t3],
+                ])
             }
-            let [r, g, b, a] = sum;
-            let of = |c: u32| u8::try_from((c + a / 2) / a.max(1)).unwrap_or(255);
-            let alpha = u8::try_from((a + count / 2) / count.max(1)).unwrap_or(255);
-            rgba.extend([of(r), of(g), of(b), alpha]);
+        }));
+        if let (Some(a), Some(b)) = (a_end.first_chunk(), b_end.first_chunk()) {
+            rgba.extend(mixed(&[*a, *b]));
         }
     }
     ImageData {

@@ -496,6 +496,7 @@ fn decode_pixels(
     }
     let mut out = budget.zeroed(out_bytes)?;
 
+    let colors = colors(ctx);
     let bpp = (bpp_bits / 8).max(1);
     let mut offset = 0usize;
     let mut prev: Vec<u8> = Vec::new();
@@ -522,7 +523,7 @@ fn decode_pixels(
             let y = y0 + ry * dy;
             if dx == 1
                 && let Some(o) = out.get_mut(y * wu * 4..(y + 1) * wu * 4)
-                && whole_row(ctx, data, o)
+                && whole_row(ctx, &colors, data, o)
             {
                 continue;
             }
@@ -540,9 +541,26 @@ fn decode_pixels(
     Ok(out)
 }
 
-/// A row of the kinds that nearly all pictures are, all at once. Returns whether it is one.
-fn whole_row(ctx: &Ctx, row: &[u8], out: &mut [u8]) -> bool {
-    match (ctx.hdr.colour, ctx.hdr.depth) {
+/// What each sample of up to 8 bits stands for, in the kinds that have one to a pixel. Of a
+/// palette it is as many as there are.
+fn colors(ctx: &Ctx) -> Vec<[u8; 4]> {
+    let depth = ctx.hdr.depth;
+    let count = 1usize.checked_shl(u32::from(depth)).unwrap_or(0);
+    match ctx.hdr.colour {
+        0 | 3 if depth <= 8 => {
+            let row = |i: usize| (i << (8 - depth)) as u8;
+            let all = (0..count).map_while(|i| pixel(ctx, &[row(i)], 0).ok());
+            all.collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// A row of the kinds that nearly all pictures are, all at once. Returns whether it is one,
+/// and everything in it stands for something.
+fn whole_row(ctx: &Ctx, colors: &[[u8; 4]], row: &[u8], out: &mut [u8]) -> bool {
+    let depth = ctx.hdr.depth;
+    match (ctx.hdr.colour, depth) {
         (6, 8) if row.len() == out.len() => out.copy_from_slice(row),
         (2, 8) if ctx.trns.is_empty() => {
             let from = row.as_chunks::<3>().0;
@@ -550,22 +568,47 @@ fn whole_row(ctx: &Ctx, row: &[u8], out: &mut [u8]) -> bool {
                 *o = [*r, *g, *b, 255];
             }
         }
+        (4, 8) => {
+            let from = row.as_chunks::<2>().0;
+            for (o, [g, a]) in out.as_chunks_mut::<4>().0.iter_mut().zip(from) {
+                *o = [*g, *g, *g, *a];
+            }
+        }
+        (0 | 3, 8) => {
+            for (o, i) in out.as_chunks_mut::<4>().0.iter_mut().zip(row) {
+                let Some(c) = colors.get(usize::from(*i)) else {
+                    return false;
+                };
+                *o = *c;
+            }
+        }
+        (0 | 3, 1 | 2 | 4) => {
+            let each = 8 / usize::from(depth);
+            let mask = (1u8 << depth) - 1;
+            let out = out.as_chunks_mut::<4>().0;
+            for (many, byte) in out.chunks_mut(each).zip(row) {
+                let mut shift = 8;
+                for o in many {
+                    shift -= depth;
+                    let Some(c) = colors.get(usize::from((byte >> shift) & mask)) else {
+                        return false;
+                    };
+                    *o = *c;
+                }
+            }
+        }
         _ => return false,
     }
     true
 }
 
+/// The one of the three around a byte that is nearest to where they lead.
 fn paeth(a: u8, b: u8, c: u8) -> u8 {
-    let (ia, ib, ic) = (i32::from(a), i32::from(b), i32::from(c));
-    let p = ia + ib - ic;
-    let (pa, pb, pc) = ((p - ia).abs(), (p - ib).abs(), (p - ic).abs());
-    if pa <= pb && pa <= pc {
-        a
-    } else if pb <= pc {
-        b
-    } else {
-        c
-    }
+    let (ia, ib, ic) = (i16::from(a), i16::from(b), i16::from(c));
+    let (across, down) = (ib - ic, ia - ic);
+    let (pa, pb, pc) = (across.abs(), down.abs(), (across + down).abs());
+    let other = if pb <= pc { b } else { c };
+    if pa <= pb && pa <= pc { a } else { other }
 }
 
 fn unfilter(ft: u8, bpp: usize, cur: &mut [u8], prev: &[u8]) -> Result<(), DecodeError> {
@@ -589,17 +632,24 @@ fn unfilter(ft: u8, bpp: usize, cur: &mut [u8], prev: &[u8]) -> Result<(), Decod
 
 /// The filters that look at the pixel to the left, which has `B` bytes. A row is whole pixels.
 fn unfilter_by<const B: usize>(ft: u8, cur: &mut [u8], prev: &[u8]) {
+    match ft {
+        1 => each_pixel::<B>(cur, prev, |a, _, _| a),
+        3 => each_pixel::<B>(cur, prev, |a, b, _| {
+            u16::midpoint(u16::from(a), u16::from(b)) as u8
+        }),
+        _ => each_pixel::<B>(cur, prev, paeth),
+    }
+}
+
+/// Add to every byte what `of` makes of those to its left, above it and between the two.
+#[inline(always)]
+fn each_pixel<const B: usize>(cur: &mut [u8], prev: &[u8], of: impl Fn(u8, u8, u8) -> u8) {
     let (mut left, mut corner) = ([0u8; B], [0u8; B]);
     let rows = cur.as_chunks_mut::<B>().0.iter_mut();
     for (v, up) in rows.zip(prev.as_chunks::<B>().0) {
         let around = left.iter().zip(up).zip(&corner);
         for (v, ((a, b), c)) in v.iter_mut().zip(around) {
-            let add = match ft {
-                1 => *a,
-                3 => ((u16::from(*a) + u16::from(*b)) / 2) as u8,
-                _ => paeth(*a, *b, *c),
-            };
-            *v = v.wrapping_add(add);
+            *v = v.wrapping_add(of(*a, *b, *c));
         }
         (left, corner) = (*v, *up);
     }
