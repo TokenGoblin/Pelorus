@@ -235,6 +235,10 @@ fn key_of(k: px_ipc::page::Key) -> Key {
         W::PageUp => Key::PageUp,
         W::PageDown => Key::PageDown,
         W::F(n) => Key::F(n),
+        W::Shift => Key::Shift,
+        W::Control => Key::Control,
+        W::Alt => Key::Alt,
+        W::Meta => Key::Meta,
     }
 }
 
@@ -1190,6 +1194,9 @@ impl View {
             self.adrift = None;
         }
         match input {
+            Input::Key(key, mods, stroke) if key_of(key).is_modifier() => {
+                self.tell_key("keydown", key, mods, stroke);
+            }
             Input::Key(key, mods, stroke) => {
                 self.by_hand = stroke.place != 0;
                 if self.tell_key("keydown", key, mods, stroke) {

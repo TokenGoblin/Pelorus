@@ -120,7 +120,7 @@ impl Shell {
                     self.chrome.is_page_point(p.pos)
                 }
             },
-            Event::Key(k) => {
+            Event::Key(k) if !k.key.is_modifier() => {
                 self.end_drift();
                 k.key == px_ui::input::Key::Escape
             }

@@ -23,6 +23,19 @@ pub fn modifiers(state: u16) -> Modifiers {
     }
 }
 
+/// The same for a key that is one of them: the server says what was held before it.
+pub fn held_with(key: Key, state: u16, is_down: bool) -> Modifiers {
+    let mut held = modifiers(state);
+    match key {
+        Key::Shift => held.shift = is_down,
+        Key::Control => held.ctrl = is_down,
+        Key::Alt => held.alt = is_down,
+        Key::Meta => held.meta = is_down,
+        _ => {}
+    }
+    held
+}
+
 /// The keys that hold others in another state, by the numbers of what they are.
 const LEVEL_3: u32 = 0xfe03;
 const MODE_SWITCH: u32 = 0xff7e;
@@ -238,6 +251,10 @@ fn named(sym: u32) -> Option<Key> {
         0xff55 | 0xff9a => Key::PageUp,
         0xff56 | 0xff9b => Key::PageDown,
         0xff57 | 0xff9c => Key::End,
+        0xffe1 | 0xffe2 => Key::Shift,
+        0xffe3 | 0xffe4 => Key::Control,
+        0xffe9 | 0xffea => Key::Alt,
+        0xffe7 | 0xffe8 | 0xffeb | 0xffec => Key::Meta,
         s @ 0xffbe..=0xffc9 => Key::F((s - 0xffbe + 1) as u8),
         _ => return None,
     })
@@ -356,5 +373,16 @@ mod tests {
         let m = modifiers(SHIFT | CONTROL | MOD1 | MOD4);
         assert!(m.shift && m.ctrl && m.alt && m.meta);
         assert_eq!(modifiers(LOCK), Modifiers::NONE);
+    }
+
+    /// The server says what was held before the key went down or up.
+    #[test]
+    fn a_key_that_is_held_with_others_is_held_once_it_is_down() {
+        assert_eq!(named(0xffe2), Some(Key::Shift));
+        assert!(held_with(Key::Shift, 0, true).shift);
+        assert!(!held_with(Key::Shift, SHIFT, false).shift);
+        let both = held_with(Key::Control, SHIFT, true);
+        assert!(both.shift && both.ctrl);
+        assert!(held_with(Key::Char('a'), CONTROL, true).ctrl);
     }
 }

@@ -541,6 +541,37 @@ fn a_page_may_see_to_the_press_itself_but_not_with_shift() {
 }
 
 #[test]
+fn a_page_hears_of_keys_that_are_held_with_others() {
+    use px_ui::input::Stroke;
+    let mut p = open(
+        "held",
+        "<p>aaaa bbbb</p><script>let l=[];for(const t of ['keydown','keypress','keyup'])\
+         addEventListener(t,e=>{l.push([t,e.key,e.code,e.keyCode,e.location,e.shiftKey]);\
+         document.title=l.join(' ')})</script>",
+    );
+    p.drag((5, 10), (45, 10));
+    let shift = Modifiers {
+        shift: true,
+        ..PLAIN
+    };
+    let stroke = |place| Stroke {
+        place,
+        ..Stroke::default()
+    };
+    let down = KeyEvent::with(Key::Shift, shift).by(stroke(54));
+    p.s.handle(&mut p.w, Event::Key(down));
+    let up = KeyEvent::with(Key::Shift, PLAIN).by(stroke(54));
+    p.s.handle(&mut p.w, Event::KeyUp(up));
+    let down = KeyEvent::with(Key::Control, PLAIN).by(stroke(29));
+    p.s.handle(&mut p.w, Event::Key(down));
+    let said = "keydown,Shift,ShiftRight,16,2,true keyup,Shift,ShiftRight,16,2,false \
+                keydown,Control,ControlLeft,17,1,false";
+    assert_eq!(p.s.tab_titles(), [said]);
+    // Nothing else comes of it.
+    assert_eq!(p.chosen(), "aaaa");
+}
+
+#[test]
 fn a_page_that_goes_on_by_itself_goes_on_with_what_was_pressed() {
     let mut p = open(
         "drift",

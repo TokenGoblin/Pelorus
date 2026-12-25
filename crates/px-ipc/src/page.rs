@@ -482,6 +482,11 @@ pub enum Key {
     PageUp,
     PageDown,
     F(u8),
+    /// One that is held with others, by itself.
+    Shift,
+    Control,
+    Alt,
+    Meta,
 }
 
 /// What the pointer did.

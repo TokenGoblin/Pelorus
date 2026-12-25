@@ -88,7 +88,7 @@ fn with_mods(e: Fired, m: Mods) -> Fired {
 
 /// What pages call the keys that type something, by where they are on the keyboard: those that
 /// are in a row each, from this number on.
-const PLACES: [(u8, &str); 8] = [
+const PLACES: [(u8, &str); 12] = [
     (
         2,
         "Digit1 Digit2 Digit3 Digit4 Digit5 Digit6 Digit7 Digit8 Digit9 Digit0 Minus Equal",
@@ -97,15 +97,17 @@ const PLACES: [(u8, &str); 8] = [
         16,
         "KeyQ KeyW KeyE KeyR KeyT KeyY KeyU KeyI KeyO KeyP BracketLeft BracketRight Enter",
     ),
+    (29, "ControlLeft"),
     (
         30,
         "KeyA KeyS KeyD KeyF KeyG KeyH KeyJ KeyK KeyL Semicolon Quote Backquote",
     ),
+    (42, "ShiftLeft"),
     (
         43,
-        "Backslash KeyZ KeyX KeyC KeyV KeyB KeyN KeyM Comma Period Slash",
+        "Backslash KeyZ KeyX KeyC KeyV KeyB KeyN KeyM Comma Period Slash ShiftRight",
     ),
-    (55, "NumpadMultiply"),
+    (55, "NumpadMultiply AltLeft"),
     (
         71,
         "Numpad7 Numpad8 Numpad9 NumpadSubtract Numpad4 Numpad5 Numpad6 NumpadAdd Numpad1 \
@@ -113,6 +115,8 @@ const PLACES: [(u8, &str); 8] = [
     ),
     (86, "IntlBackslash"),
     (96, "NumpadEnter ControlRight NumpadDivide"),
+    (100, "AltRight"),
+    (125, "MetaLeft MetaRight"),
 ];
 
 fn code_at(place: u8) -> Option<&'static str> {
@@ -205,6 +209,10 @@ fn names_of_key(key: Key) -> (String, String, u32) {
         Key::PageUp => named("PageUp", 33),
         Key::PageDown => named("PageDown", 34),
         Key::F(n) => named(&format!("F{n}"), 111 + u32::from(n)),
+        Key::Shift => ("Shift".to_owned(), "ShiftLeft".to_owned(), 16),
+        Key::Control => ("Control".to_owned(), "ControlLeft".to_owned(), 17),
+        Key::Alt => ("Alt".to_owned(), "AltLeft".to_owned(), 18),
+        Key::Meta => ("Meta".to_owned(), "MetaLeft".to_owned(), 91),
     }
 }
 
@@ -1269,7 +1277,14 @@ impl View {
         };
         let (name, code, number) = names_of(key, mods, stroke);
         // Of two that do the same, which one.
-        let which = if code.starts_with("Numpad") { 3.0 } else { 0.0 };
+        let is_held = matches!(key, Key::Shift | Key::Control | Key::Alt | Key::Meta);
+        let which = if code.starts_with("Numpad") {
+            3.0
+        } else if is_held {
+            if code.ends_with("Right") { 2.0 } else { 1.0 }
+        } else {
+            0.0
+        };
         let event = |kind: &str, char_code: u32| {
             with_mods(Fired::of("KeyboardEvent", kind), mods)
                 .with("composed", Member::Flag(true))

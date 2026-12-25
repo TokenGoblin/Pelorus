@@ -537,10 +537,13 @@ impl X11Window {
         if !is_down {
             return self.key_up(e);
         }
-        let repeats = self.held_key.replace(e.detail) == Some(e.detail);
-        if let Some((key, stroke)) = self.keymap.key(e.detail, e.state) {
+        let known = self.keymap.key(e.detail, e.state);
+        // One that is held for the next does not end that this one repeats.
+        let repeats = !known.is_some_and(|(key, _)| key.is_modifier())
+            && self.held_key.replace(e.detail) == Some(e.detail);
+        if let Some((key, stroke)) = known {
             let stroke = Stroke { repeats, ..stroke };
-            let key = KeyEvent::with(key, keys::modifiers(e.state)).by(stroke);
+            let key = KeyEvent::with(key, keys::held_with(key, e.state, true)).by(stroke);
             self.out.push_back(DisplayEvent::Ui(Event::Key(key)));
         }
         let sym = self.keymap.keysym(e.detail, e.state);
@@ -647,9 +650,11 @@ impl X11Window {
     // -- events ----------------------------------------------------------------------
 
     fn key_up(&mut self, e: proto::InputEv) {
-        self.held_key = None;
+        if self.held_key == Some(e.detail) {
+            self.held_key = None;
+        }
         if let Some((key, stroke)) = self.keymap.key(e.detail, e.state) {
-            let key = KeyEvent::with(key, keys::modifiers(e.state)).by(stroke);
+            let key = KeyEvent::with(key, keys::held_with(key, e.state, false)).by(stroke);
             self.out.push_back(DisplayEvent::Ui(Event::KeyUp(key)));
         }
     }

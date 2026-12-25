@@ -2020,7 +2020,8 @@ ones that sites miss most first:
 - The window looks for what a page has to say ten times a second while anything goes on in
   it, and more often while it changes. Waking the window from outside would cost nothing
   while nothing is said; `px-display` has no way to.
-- Windows tells of a key that is let go; neither side tells of modifier keys alone.
+- AltGr is told to a page as Control and Alt on Windows, and not at all on Linux: no page hears
+  of `AltGraph`, nor of Caps Lock.
 - Streams (`px_script::dom::streams`): an answer whose length is not said is handed over as it
   comes, but not one that is kept for the next time. Nothing is sent piece by piece. There is no reading into the caller's own buffer
   (`getReader({mode: 'byob'})`), and a stream cannot be given to another window.
