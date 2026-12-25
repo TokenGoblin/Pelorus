@@ -131,6 +131,15 @@ impl Shell {
                 self.send_beside(by, trip);
                 return;
             }
+            Whom::Called => {
+                match self.called(by) {
+                    Some(nest) => self.send_frame(nest, by, trip),
+                    None => {
+                        self.send_beside(by, trip);
+                    }
+                }
+                return;
+            }
             Whom::Opened(n) => return self.send_opened(by, n, trip),
             Whom::Opener => return self.send_opener(by, trip),
             Whom::Frame(no) => {
@@ -167,7 +176,7 @@ impl Shell {
                 let known = d.known.get(usize::try_from(n).ok()?).copied()?;
                 (self.root_of(known) == self.root_of(by)).then_some(known)
             }
-            Whom::Beside => None,
+            Whom::Beside | Whom::Called => None,
             Whom::Opened(n) => self.page_opened_by(by, n),
             Whom::Opener => self.page_that_opened(by),
         }

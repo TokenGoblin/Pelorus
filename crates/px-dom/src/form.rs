@@ -1144,7 +1144,7 @@ impl Forms {
                 if t >= 0 {
                     stops.push((t, id));
                 }
-            } else if name == "iframe" {
+            } else if matches!(name, "iframe" | "frame") {
                 // Tab goes on in the page that is in it.
                 here.near = Some(id);
                 stops.push((0, id));

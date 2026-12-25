@@ -1085,7 +1085,19 @@ impl View {
             }
             // Shops open an empty one and send a form there.
             let opened = self.with_scripts(|h| h.window_called(name)).flatten();
-            opened.map_or(Whom::Beside, Whom::Opened)
+            if let Some(opened) = opened {
+                return Whom::Opened(opened);
+            }
+            // It may be of a frame beside this one, or in one (`frameset`), which is not known
+            // here.
+            if self.load.within.is_none() && !self.live.frames.has_any() {
+                return Whom::Beside;
+            }
+            self.out.push(FromPage::Calls {
+                page: self.id,
+                name: ShortText::truncated(name.to_owned()),
+            });
+            Whom::Called
         }
     }
 

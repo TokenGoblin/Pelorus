@@ -350,6 +350,9 @@ pub enum Whom {
     Opened(u32),
     /// The one with the script that opened this one ([`Opening::opened`]).
     Opener,
+    /// The one among all in the tab that has the name of the last [`FromPage::Calls`], or a new
+    /// one.
+    Called,
 }
 
 /// What a frame is to have in it.
@@ -1715,6 +1718,13 @@ pub enum FromPage {
         /// How much further down they were.
         by: i16,
     },
+    /// The name that it means with [`Whom::Called`], which is of no frame of its own.
+    Calls {
+        /// The page.
+        page: PageId,
+        /// What it says.
+        name: ShortText,
+    },
 }
 
 /// How a page would have a lock ([`FromPage::Lock`]).
@@ -1797,6 +1807,7 @@ impl FromPage {
             | Self::Go { page, .. }
             | Self::Frame { page, .. }
             | Self::Unframe { page, .. }
+            | Self::Calls { page, .. }
             | Self::Frames { page, .. }
             | Self::Over { page, .. }
             | Self::Unscrolled { page, .. }

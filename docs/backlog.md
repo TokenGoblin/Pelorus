@@ -1895,7 +1895,10 @@ that sites miss most first:
 - The find bar looks in the page at the top only.
 - Round corners of a frame, or around it, do not cut off what is in it.
 - `transform` and filters of a frame's own do not reach what is in it.
-- `<frameset>`, `<object>` and `<embed>` have no page in them, and `srcdoc` and frames do
+- The edges between the frames of a `frameset` cannot be dragged, and a `frame` is an
+  `HTMLIFrameElement` to scripts. `window.open` with the name of a frame beside the page opens
+  a tab.
+- `<object>` and `<embed>` have no page in them, and `srcdoc` and frames do
   nothing in a page that is a file. `data:` and `javascript:` addresses leave a frame empty.
 - `loading=lazy` looks at how far a frame is from the page area only when a picture is made.
 - Everything of a frame is drawn, also what is not in sight, up to 16 384 pixels high.

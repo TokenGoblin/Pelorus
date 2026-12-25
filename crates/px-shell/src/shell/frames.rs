@@ -299,6 +299,28 @@ impl Shell {
         out
     }
 
+    /// The frame in the tab of a page that has the name which the page has said, if it may be
+    /// moved by it: it is in the page, or in one of the page's own origin (HTML, "familiar
+    /// with").
+    pub(super) fn called(&self, by: DocId) -> Option<(DocId, FrameNo)> {
+        let of = |d: DocId| self.docs.get(&d)?.from.as_ref()?.origin();
+        let own = of(by);
+        let up = |d: &DocId| self.docs.get(d)?.inside.map(|(d, _)| d);
+        let may = |around: DocId| {
+            let mut all = std::iter::successors(Some(around), up);
+            all.any(|d| d == by || own.is_some() && of(d) == own)
+        };
+        let name = &self.docs.get(&by)?.calls;
+        if name.as_str().is_empty() {
+            return None;
+        }
+        self.tree_of(self.root_of(by)).into_iter().find_map(|d| {
+            let mut frames = self.docs.get(&d)?.frames.iter();
+            let (no, _) = frames.find(|(_, n)| n.said.name == *name)?;
+            may(d).then_some((d, *no))
+        })
+    }
+
     /// Whether a page is one of those that the reader is looking at.
     pub(super) fn is_in_active(&self, doc: DocId) -> bool {
         self.active_doc_id() == Some(self.root_of(doc))

@@ -1127,3 +1127,65 @@ fn what_is_typed_goes_where_pages_of_one_origin_agree_on() {
     say(&mut r, 150, '6');
     assert_eq!(r.shell.tab_titles(), ["f1,f2,o3,f4,o5,g6"]);
 }
+
+/// As in the pages of older switches, cameras and projectors.
+#[test]
+fn a_frameset_shares_the_window_out_among_pages() {
+    let set = "<title>Device</title><frameset rows='50,*' border=0><frame src=/top scrolling=no>\
+               <frameset cols='100,*'><frame src=/menu name=menu><frame src=/state name=main>\
+               </frameset><noframes><body>No frames</body></noframes></frameset>";
+    let menu = "<body style='margin:0;background:#00f'><a href=/setup target=main \
+                style='display:block;height:100px'>Setup</a><a href=# \
+                onclick='parent.main.document.body.style.background = \"#ff0\"; return false' \
+                style='display:block;height:100px'>Yellow</a><a href=# \
+                onclick='top.frames[2].location = \"/state\"' \
+                style='display:block;height:100px'>State</a>";
+    let (addr, _) = serve(&[
+        ("a.test/", "", set),
+        ("a.test/top", "", "<body bgcolor=red>"),
+        ("a.test/menu", "", menu),
+        ("a.test/state", "", "<body bgcolor=lime>"),
+        ("a.test/setup", "", "<p>words"),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    let v = r.shell.view();
+    assert_eq!(r.colour(1, 1), [255, 0, 0]);
+    assert_eq!(r.colour(v.w - 20, 49), [255, 0, 0]);
+    assert_eq!(r.colour(99, 51), [0, 0, 255]);
+    assert_eq!(r.colour(101, 51), [0, 255, 0]);
+    assert_eq!(r.colour(v.w - 20, v.h - 20), [0, 255, 0]);
+    r.click(50, 100);
+    assert_eq!(r.address(), "http://a.test/");
+    assert_eq!(r.colour(300, 300), [255; 3]);
+    r.click(50, 200);
+    assert_eq!(r.colour(300, 300), [255, 255, 0]);
+    r.click(50, 300);
+    assert_eq!(r.colour(300, 300), [0, 255, 0]);
+}
+
+#[test]
+fn a_stranger_in_a_frame_does_not_move_the_one_beside_it() {
+    let page = "<style>body { margin: 0 } iframe { border: 0; width: 200px; height: 200px }</style>\
+                <iframe src=//b.test/ad></iframe><iframe src=/pay name=pay></iframe>";
+    let (addr, _) = serve(&[
+        ("a.test/", "", page),
+        ("a.test/pay", "", "<body bgcolor=lime>"),
+        (
+            "b.test/ad",
+            "",
+            "<body style='margin:0'><a href=/false target=pay \
+             style='display:block;height:200px;background:red'>x",
+        ),
+        ("b.test/false", "", "<body bgcolor=blue>"),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    assert_eq!(r.colour(300, 100), [0, 255, 0]);
+    r.click(100, 100);
+    // It is a window of its own, as if there were none of that name.
+    assert_eq!(r.shell.tab_titles().len(), 2);
+    assert_eq!(r.address(), "http://b.test/false");
+    let first = r.shell.tab_ids()[0];
+    r.shell.apply(px_ui::input::AppRequest::ActivateTab(first));
+    r.settle();
+    assert_eq!(r.colour(300, 100), [0, 255, 0]);
+}

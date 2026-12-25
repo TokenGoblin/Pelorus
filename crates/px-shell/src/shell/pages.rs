@@ -186,6 +186,8 @@ pub(super) struct Doc {
     pub(super) waiting: Option<Waiting>,
     /// Its server asks who the reader is.
     pub(super) door: Option<Door>,
+    /// The name that it says a window has.
+    pub(super) calls: ShortText,
     pub(super) sayings: Sayings,
     /// It wants to be heard before the reader leaves it, and they have done something in it
     /// that it was not asked about since.
@@ -789,6 +791,7 @@ impl Shell {
             FromPage::Sends { bytes, .. } => {
                 d.sends.more(bytes.as_slice());
             }
+            FromPage::Calls { name, .. } => d.calls = name,
             FromPage::Follow {
                 href, into, save, ..
             } => {
@@ -1226,6 +1229,7 @@ impl Doc {
             wants_paper: false,
             waiting: None,
             door: None,
+            calls: ShortText::truncated(String::new()),
             sayings: Sayings::default(),
             holds: false,
             touched: false,

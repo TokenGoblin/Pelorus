@@ -1020,7 +1020,7 @@ fn layout_inner(
             .collect();
         images.frames = arena
             .descendants(arena.document())
-            .filter(|n| arena.get(*n).is_some_and(|n| n.is_html("iframe")))
+            .filter(|n| arena.get(*n).is_some_and(|n| n.is_frame()))
             .collect();
         let before = kept.as_ref().and_then(|k| {
             Some(Before {

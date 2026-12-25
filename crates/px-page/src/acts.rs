@@ -329,7 +329,7 @@ impl View {
     pub(crate) fn posted(&mut self, by: Whom, of: &str, data: &[u8]) {
         use px_script::Whom as W;
         let by = match by {
-            Whom::Own | Whom::Beside => W::Own,
+            Whom::Own | Whom::Beside | Whom::Called => W::Own,
             Whom::Around(n) => W::Around(n),
             Whom::Known(n) => W::Known(n),
             Whom::Opened(n) => W::Opened(n),

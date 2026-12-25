@@ -87,6 +87,11 @@ impl Frames {
         self.all.get(&no).map(|n| n.node)
     }
 
+    /// Whether there are any.
+    pub fn has_any(&self) -> bool {
+        !self.all.is_empty()
+    }
+
     /// The one that goes by a name.
     pub fn named(&self, name: &str) -> Option<FrameNo> {
         let is = |n: &Nested| n.said.name.as_str() == name;
@@ -142,7 +147,7 @@ impl Live {
         let arena = doc.arena.borrow();
         let now: Vec<NodeId> = arena
             .with_shadows(arena.document())
-            .filter(|n| arena.get(*n).is_some_and(|n| n.is_html("iframe")))
+            .filter(|n| arena.get(*n).is_some_and(|n| n.is_frame()))
             .take(MAX_FRAMES)
             .collect();
         let frames = &mut self.frames;

@@ -153,7 +153,7 @@ impl Page {
     pub(super) fn frame_elements(&self) -> Vec<NodeId> {
         let arena = self.arena.borrow();
         let all = arena.descendants(arena.document());
-        all.filter(|n| arena.get(*n).is_some_and(|n| n.is_html("iframe")))
+        all.filter(|n| arena.get(*n).is_some_and(|n| n.is_frame()))
             .collect()
     }
 

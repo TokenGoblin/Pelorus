@@ -41,6 +41,8 @@ const INTERFACES: &[(&str, &str)] = &[
     ("fieldset", "HTMLFieldSetElement"),
     ("font", "HTMLFontElement"),
     ("form", "HTMLFormElement"),
+    // It has what this one has, and pages ask it for no more.
+    ("frame", "HTMLIFrameElement"),
     ("h1", "HTMLHeadingElement"),
     ("h2", "HTMLHeadingElement"),
     ("h3", "HTMLHeadingElement"),
@@ -493,7 +495,9 @@ impl Page {
         }
         let takes = self.look(id, |n| match html_name(n) {
             Some("a" | "area") => n.attribute("href").is_some(),
-            Some("button" | "input" | "select" | "textarea" | "iframe" | "summary") => true,
+            Some("button" | "input" | "select" | "textarea" | "iframe" | "frame" | "summary") => {
+                true
+            }
             _ => false,
         })?;
         Ok(if takes { 0 } else { -1 })
@@ -683,7 +687,7 @@ pub(crate) fn focus(
         }
         let old = p.outside.focused();
         if to {
-            let frame = p.is_html(id, "iframe").then_some(id);
+            let frame = (p.is_html(id, "iframe") || p.is_html(id, "frame")).then_some(id);
             p.ask(super::Ask::Focus { frame });
             let all = p.takes_focus_for(id, old);
             let Some(new) = all.into_iter().find(|n| p.outside.focus(Some(*n))) else {
