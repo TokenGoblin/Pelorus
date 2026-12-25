@@ -118,16 +118,20 @@ fn net_connects_only_as_many_times_as_it_was_asked_to() {
 /// including on the error path.
 #[test]
 fn net_connects_only_nowhere_when_the_fetch_fails() {
-    let (decoy_port, decoy_hits) = decoy().expect("decoy");
+    let (_, decoy_hits) = decoy().expect("decoy");
     let psl = psl().expect("a valid list");
 
-    // A place where nothing listens: every server of these tests is at 127.0.0.1, and a port that
-    // is free there may be that of the test beside this one a moment later.
-    let origin = Origin::new("http", "127.0.0.2", decoy_port).expect("origin");
+    // One that hangs up on whoever comes. A port where nobody listens would do too, but one that
+    // is free now may be that of another test on this machine a moment later.
+    let rude = TcpListener::bind("127.0.0.1:0").expect("listener");
+    let rude_port = rude.local_addr().expect("address").port();
+    std::thread::spawn(move || rude.incoming().for_each(drop));
+
+    let origin = Origin::new("http", "127.0.0.1", rude_port).expect("origin");
     let key = PartitionKey::new(&psl, "localhost.test", origin).expect("key");
 
     let result = px_net::fetch::fetch(&key, "/r/000");
-    assert!(result.is_err(), "connecting to a closed port must fail");
+    assert!(result.is_err(), "nothing was answered");
     assert_eq!(
         decoy_hits.load(Ordering::SeqCst),
         0,
