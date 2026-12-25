@@ -80,15 +80,21 @@ impl Selection {
         self.by = Some(By::Letter);
     }
 
-    /// Select this, as if letter by letter.
-    pub fn set(&mut self, range: Range<usize>) {
-        self.from = range.start..range.start;
-        self.to = range.end;
+    /// Select from one byte to another, either way, as if letter by letter.
+    pub fn set(&mut self, from: usize, to: usize) {
+        self.from = from..from;
+        self.to = to;
         self.by = Some(By::Letter);
     }
 
     pub fn clear(&mut self) {
         *self = Selection::default();
+    }
+
+    /// Whether there was a press that it can go on from.
+    #[must_use]
+    pub fn is_begun(&self) -> bool {
+        self.by.is_some()
     }
 
     /// From where to where it goes: the second is where the pointer is.

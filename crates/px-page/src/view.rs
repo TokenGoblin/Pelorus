@@ -1295,7 +1295,7 @@ impl View {
                 }
             }
             Key::Escape if self.selected_text().is_some() => self.clear_selection(),
-            _ => return false,
+            _ => return self.extend_by_key(k),
         }
         true
     }
@@ -1597,7 +1597,7 @@ impl View {
     pub(crate) fn find_end(&mut self, select: bool) {
         let shown = self.finding.take().and_then(|f| f.shown().cloned());
         if let Some(r) = shown.filter(|_| select) {
-            self.selection.set(r);
+            self.selection.set(r.start, r.end);
         }
         self.live.dirty = true;
     }

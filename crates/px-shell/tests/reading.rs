@@ -170,6 +170,50 @@ fn text_is_selected_by_letter_word_and_paragraph_and_copied() {
     assert_eq!(p.chosen(), "");
 }
 
+/// Shift with a key that moves a caret takes the end of the selection along. Nothing moves
+/// before there was a press.
+#[test]
+fn the_keys_go_on_with_a_selection() {
+    let mut w = open(
+        "keys",
+        "<p>one two three</p><p>four five six</p><p style='margin-top: 2000px'>seven</p>",
+    );
+    w.key(Key::Right, false, true);
+    assert_eq!(w.chosen(), "");
+    w.click(41, 10);
+    for _ in 0..3 {
+        w.key(Key::Right, false, true);
+    }
+    assert_eq!(w.chosen(), "two");
+    w.key(Key::Left, false, true);
+    assert_eq!(w.chosen(), "tw");
+    w.key(Key::Right, true, true);
+    assert_eq!(w.chosen(), "two");
+    w.key(Key::End, false, true);
+    assert_eq!(w.chosen(), "two three");
+    // Back over where it began.
+    w.key(Key::Home, false, true);
+    assert_eq!(w.chosen(), "one ");
+    // Down keeps to how far from the left it is, also by way of a shorter line.
+    w.key(Key::Down, false, true);
+    assert_eq!(w.chosen(), "two three\n\n");
+    w.key(Key::Up, false, true);
+    assert_eq!(w.chosen(), "one ");
+
+    // A word that is pressed twice goes on by letters.
+    w.click(400, 200);
+    w.click(51, 50);
+    w.click(51, 50);
+    assert_eq!(w.chosen(), "five");
+    w.key(Key::Left, false, true);
+    assert_eq!(w.chosen(), "fiv");
+    // To the end, which comes into sight.
+    let before = w.s.scroll();
+    w.key(Key::End, true, true);
+    assert_eq!(w.chosen(), "five six\n\nseven");
+    assert!(w.s.scroll() > before);
+}
+
 #[test]
 fn a_link_is_followed_when_pressed_and_not_when_dragged_over() {
     let mut p = open("link", TWO);
