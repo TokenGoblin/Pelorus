@@ -198,6 +198,11 @@ pub fn layout_page(
     let ratio_only = &ratio_only;
     let mut controls = controls;
     controls.retain(|node, own| {
+        if let Some(d) = root.data().borrow(*node)
+            && let Some(style) = d.styles.get_primary()
+        {
+            own.settle(style);
+        }
         let bare = |d: style::data::ElementDataRef<'_>| {
             let style = d.styles.get_primary()?;
             Some(style.clone_appearance() == style::values::computed::Appearance::None)

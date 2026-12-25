@@ -1585,6 +1585,15 @@ impl Glance {
 }
 
 impl Laid {
+    /// Whether a control is as large as what is in it.
+    pub(crate) fn fits_text(&self, node: px_dom::NodeId) -> bool {
+        let data = self.kept.root.data();
+        let style = data
+            .borrow(node)
+            .and_then(|d| d.styles.get_primary().cloned());
+        style.is_some_and(|s| px_css::lacking::fits_text(&s))
+    }
+
     /// What it looks like, for whoever draws it while a script runs.
     pub(crate) fn shared(&self) -> Arc<Drawn> {
         self.drawn();

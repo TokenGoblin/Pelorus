@@ -11,7 +11,8 @@
 //! `<button>` is not one of these: its content is the page's, laid out by
 //! [`crate::block`], which centres it.
 //!
-//! What a control holds never changes its size, so typing needs no layout.
+//! What a control holds does not change its size, so typing needs no layout, unless the page
+//! has it be as large as that (`field-sizing: content`).
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -35,11 +36,18 @@ pub const WRAPS: WhiteSpace = WhiteSpace::PreWrap;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Natural {
     /// So many characters wide and lines high.
-    Field { cols: u32, rows: u32 },
-    /// As wide as the widest of these, and so many lines high.
-    /// `beside` is the px next to them for an arrow or a scrollbar.
+    /// `holds` is what shows in it, and whether that may be several lines, where the page has
+    /// it be as large as that.
+    Field {
+        cols: u32,
+        rows: u32,
+        holds: Option<(String, bool)>,
+    },
+    /// As wide as the widest of these, or as the one of them that shows, and so many lines
+    /// high. `beside` is the px next to them for an arrow or a scrollbar.
     Texts {
         texts: Vec<String>,
+        shows: Option<usize>,
         rows: u32,
         beside: i32,
     },
@@ -50,32 +58,63 @@ pub enum Natural {
     Tick,
 }
 
+impl Natural {
+    /// Forget what is in it, if its style doesn't have it go by that.
+    pub(crate) fn settle(&mut self, style: &ComputedValues) {
+        if px_css::lacking::fits_text(style) {
+            return;
+        }
+        match self {
+            Self::Field { holds, .. } => *holds = None,
+            Self::Texts { shows, .. } => *shows = None,
+            Self::Fixed { .. } | Self::Tick => {}
+        }
+    }
+}
+
 /// The px at the end of a menu that its arrow has to itself.
 pub const MENU_ARROW: i32 = 18;
 
 /// The [`Natural`] size of each control in `forms` that is laid out as one.
 #[must_use]
 pub fn naturals(forms: &Forms) -> BTreeMap<NodeId, Natural> {
-    let one = |texts, beside| Natural::Texts {
+    let one = |texts, shows, beside| Natural::Texts {
         texts,
+        shows,
         rows: 1,
         beside,
     };
     forms
         .drawn()
         .filter_map(|c| {
+            let holds = |many| {
+                let text = if c.shows_placeholder() {
+                    &c.placeholder
+                } else {
+                    &c.value
+                };
+                let hidden = c.kind == Kind::Text(TextKind::Password) && !c.shows_placeholder();
+                let dots = hidden.then(|| masked(text, 0).0);
+                Some((dots.unwrap_or_else(|| text.clone()), many))
+            };
             // The text of a `<button>` is the page's own.
             let natural = match c.kind {
                 Kind::Text(_) => Natural::Field {
                     cols: c.size,
                     rows: 1,
+                    holds: holds(false),
                 },
-                Kind::Area { cols, rows } => Natural::Field { cols, rows },
+                Kind::Area { cols, rows } => Natural::Field {
+                    cols,
+                    rows,
+                    holds: holds(true),
+                },
                 Kind::Checkbox | Kind::Radio => Natural::Tick,
                 Kind::Range => Natural::Fixed { w: 129, h: 16 },
                 Kind::Bar(_) => Natural::Fixed { w: 160, h: 16 },
                 Kind::Menu => one(
                     c.choices.iter().map(|o| o.label.clone()).collect(),
+                    c.choices.iter().position(|o| o.selected),
                     MENU_ARROW,
                 ),
                 Kind::List { rows, .. } => Natural::Texts {
@@ -89,13 +128,14 @@ pub fn naturals(forms: &Forms) -> BTreeMap<NodeId, Natural> {
                             Row::Choice(_, o) => o.label.clone(),
                         })
                         .collect(),
+                    shows: None,
                     rows,
                     beside: if c.rows().len() > rows as usize { 8 } else { 0 },
                 },
                 Kind::Submit | Kind::Reset | Kind::Button | Kind::Image | Kind::File
                     if c.is_input =>
                 {
-                    one(vec![c.says()], 0)
+                    one(vec![c.says()], None, 0)
                 }
                 _ => return None,
             };
@@ -155,21 +195,47 @@ fn text_style(style: &ComputedValues, many_lines: bool) -> TextStyle {
     t
 }
 
-fn natural_size(natural: &Natural, style: &ComputedValues) -> (Au, Au) {
+/// The size of the content of a control. One that is as large as what is in it is no wider
+/// than there is `room`, and as high as that makes it if it is not `wide` by somebody's word.
+fn natural_size(
+    natural: &Natural,
+    style: &ComputedValues,
+    wide: Option<Au>,
+    room: impl Fn(Au) -> Au,
+) -> (Au, Au) {
     match natural {
-        Natural::Field { cols, rows } => {
+        Natural::Field {
+            holds: Some((text, many)),
+            ..
+        } => {
+            let t = text_style(style, *many);
+            let whole = Prepared::new(text, t).intrinsic().1;
+            // Room for a caret after it.
+            let own = wide.unwrap_or_else(|| room(whole + Zoom::of(style).px(1)));
+            let high = if *many {
+                FieldText::new(text, t, own).height()
+            } else {
+                t.line_height
+            };
+            (own, high)
+        }
+        Natural::Field { cols, rows, .. } => {
             let t = text_style(style, false);
             let n = |v: u32| i32::try_from(v).unwrap_or(1000);
             (column(&t) * n(*cols), t.line_height * n(*rows))
         }
         Natural::Texts {
             texts,
+            shows,
             rows,
             beside,
         } => {
             let t = text_style(style, false);
             let widest = texts
                 .iter()
+                .enumerate()
+                .filter(|(i, _)| shows.is_none_or(|s| s == *i))
+                .map(|(_, s)| s)
                 .map(|s| Prepared::new(s, t).intrinsic().1)
                 .max()
                 .unwrap_or(Au(0));
@@ -209,12 +275,16 @@ pub(crate) fn used_size(i: &Inputs<'_>) -> Option<(Au, Au)> {
     let basis = (!i.unsized_container).then_some(i.containing);
     let w = stated(&i.style.clone_width(), basis, i.surround.0);
     let h = stated(&i.style.clone_height(), i.containing_block, i.surround.1);
+    let clamp = |v: Au, (min, max): (Au, Option<Au>)| max.map_or(v, |m| v.min(m)).max(min);
     let own = if w.is_some() && h.is_some() {
         (Au(0), Au(0))
     } else {
-        natural_size(&natural, i.style)
+        let wide = i.given.or(w.map(|w| clamp(w, i.width_bounds)));
+        let (beside, _) = i.surround;
+        let left = (i.containing - beside - i.margin).max(Au(0));
+        let room = |v: Au| clamp(basis.map_or(v, |_| v.min(left)), i.width_bounds);
+        natural_size(&natural, i.style, wide, room)
     };
-    let clamp = |v: Au, (min, max): (Au, Option<Au>)| max.map_or(v, |m| v.min(m)).max(min);
     Some((
         clamp(w.unwrap_or(own.0), i.width_bounds),
         clamp(h.unwrap_or(own.1), i.height_bounds),

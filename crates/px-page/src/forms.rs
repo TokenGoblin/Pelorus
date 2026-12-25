@@ -447,6 +447,7 @@ impl Filling {
     /// Run `f`, which changes what is in `node`, and say what it takes to show it.
     fn change(&mut self, node: NodeId, at: At<'_>, f: impl FnOnce(&mut Forms)) -> Did {
         let before = self.traits(node);
+        let grows = at.laid.fits_text(node);
         self.note = None;
         let held = |forms: &Forms| {
             let c = forms.get(node)?;
@@ -464,7 +465,7 @@ impl Filling {
                 self.news.push(News::Change(node));
             }
         }
-        if at.laid.reacts && before != self.traits(node) {
+        if grows || at.laid.reacts && before != self.traits(node) {
             Did::Restyle
         } else {
             Did::Draw
