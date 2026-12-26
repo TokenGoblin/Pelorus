@@ -255,6 +255,7 @@ fn named(sym: u32) -> Option<Key> {
         0xffe3 | 0xffe4 => Key::Control,
         0xffe9 | 0xffea => Key::Alt,
         0xffe7 | 0xffe8 | 0xffeb | 0xffec => Key::Meta,
+        0xff67 => Key::Menu,
         s @ 0xffbe..=0xffc9 => Key::F((s - 0xffbe + 1) as u8),
         _ => return None,
     })

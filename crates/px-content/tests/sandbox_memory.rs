@@ -16,7 +16,8 @@
 //! seconds applies and the timing check is skipped; the high-water mark still
 //! shows the process grew to the cap.
 //!
-//! Linux only: the Windows job-object memory cap is not built (docs/backlog.md).
+//! Linux only: `sandbox_escape_windows.rs` has the like for Windows, where the limit is the
+//! job's.
 
 #![cfg(target_os = "linux")]
 

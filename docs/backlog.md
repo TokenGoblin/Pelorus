@@ -1161,9 +1161,12 @@ built"). Left:
 - **Why deferred:** each needs inline boxes (the box tree has none) or a style-engine change;
   neither fits a unit that replaces the text metric.
 
-## A script memory bomb: contained on Linux (Phase 17), NOT on Windows
+## A script memory bomb: contained on Linux and on Windows (Phase 17)
 
-- **Status, Phase 17 unit 2 (Linux closed, Windows open):** `px_sandbox::spawn` now
+- **On Windows** the job's limit does it: a doubling string and `repeat(2**30)` end the page
+  in under a second and leave the one beside it as it was
+  (`sandbox_escape_windows_a_page_that_takes_ever_more_memory_ends_alone`).
+- **Status, Phase 17 unit 2 (Linux):** `px_sandbox::spawn` now
   applies `RLIMIT_AS` (1 GiB, the specification's figure) between fork and exec and the
   parent confirms it from `/proc/<pid>/limits` (ADR 043). Proven against the real content
   binary by `sandbox_memory_cap_*` (crates/px-content/tests/sandbox_memory.rs, in the
@@ -1171,13 +1174,7 @@ built"). Left:
   was unrunnable on a shared runner) end by allocation failure, the process dies by
   SIGABRT with its address space never past the cap, and the broker, a broker-held frame
   and a second content process are untouched. **What is contained:** a content process
-  cannot map more than 1 GiB on Linux. **What is not:**
-  - **Windows: written, never run (ADR 048).** The job's `JOB_OBJECT_LIMIT_PROCESS_MEMORY`
-    commit cap, kill-on-close, one-process limit and UI restrictions are applied before the
-    process exists and read back by the parent; `memory_limit()` is `Some` only after that.
-    It cross-compiles and has Windows tests, but has not been executed, and the runaway-tab
-    test (`sandbox_memory_*`) is Linux-only. See `docs/research/phase-17-windows-unverified.md`.
-    Phase 17's gate is not met on Windows until CI shows it.
+  cannot map more than 1 GiB. **What is not:**
   - **The cap is address space, not resident memory.** A tab that maps 1 GiB and touches
     little of it is within policy; a host short of RAM can still OOM before the cap. The
     cgroup `memory.max` the spec also names is not done (unprivileged cgroup delegation is
@@ -1705,10 +1702,10 @@ translate-only `transform`, `z-index` on flex/grid items. Still open:
 - Text in form fields is not found by the find bar, and an image's `alt` is not copied.
 - Only plain text is copied. The primary selection of X11 (select, then press the middle
   button) is not set or pasted.
-- Shift with the arrow keys does not extend a selection, and there is no caret browsing.
+- There is no caret browsing.
 - Selected text cannot be dragged elsewhere, nor a link or a picture (ADR 091).
-- No key opens the menu of the second button (ADR 086). A picture that is a background is not offered,
-  nor is a file that a page holds itself (`data:`, `blob:`).
+- A picture that is a background is not offered in the menu (ADR 086), nor is a file that a page
+  holds itself (`data:`, `blob:`).
 - The size chosen for a site is forgotten with the window, and the gap for a menu's arrow
   and the scrollbars stay as they are at every size.
 - What is found in a box that scrolls sideways or is cut off may still be out of sight. Who
@@ -1758,9 +1755,9 @@ What an address answers with is saved when the engine cannot show it or its site
   crate allowed to touch files may make. A new file is not executable. Needs a decision.
 - On Linux the folder of a saved file is shown without the file being marked in it (ADR 119):
   that is asked for over the bus of the desktop (`org.freedesktop.FileManager1`).
-- The list is of this window and is forgotten with it. One that is cut off cannot be
-  taken up again (`Range`). Closing the window gives up on what is still arriving, without
-  asking.
+- The list is of this window and is forgotten with it. One that breaks off is
+  asked for from there for about two minutes, if the server can tell that it is still the same
+  one; after that, or when the reader stopped it, it cannot be taken up again.
 - What is saved from the menu gets no name of the reader's, and a page can be saved as a PDF
   file only (ADR 094). A file that a page makes is held
   whole until it is written, 60 MiB at most (ADR 081).
@@ -2212,8 +2209,8 @@ ones that sites miss most first:
   is around the caret, and a page hears nothing of a key that one has taken (`Process` elsewhere).
 - On Linux the Compose key does nothing without an input method, and of three layouts or more only the first two are known:
   the table that a server gives to programs without XKB has no more.
-- A page hears nothing of Shift, Control, Alt or the Windows key by themselves, nor of an accent
-  that waits for its letter (`key` is `Dead` elsewhere), nor of Insert, Pause and the menu key.
+- A page hears nothing of an accent that waits for its letter (`key` is `Dead` elsewhere), nor of
+  Insert and Pause.
   `getModifierState` knows only the four that are said with each key.
 - `key` is what a key types, and `code` where it is, on both systems. For what a program types by
   the MCP switch there is only the first.

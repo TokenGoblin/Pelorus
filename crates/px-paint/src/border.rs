@@ -265,13 +265,17 @@ fn ring(
             .inner(inner.x0, inner.y0, inner.x1, inner.y1)
             .map(Shape::curved);
         let shape = shape.curved();
+        let whole = shape.small_ring(hole.as_ref());
         for py in vis.y0..vis.y1 {
             let (a, b) = match &hole {
                 Some(i) if py >= inner.y0 && py < inner.y1 => i.solid_span(py),
                 _ => (vis.x1, vis.x1),
             };
             for px in (vis.x0..a.min(vis.x1)).chain(b.max(vis.x0)..vis.x1) {
-                let cov = shape.ring_coverage(hole.as_ref(), px, py);
+                let cov = match &whole {
+                    Some(w) => w.at(px - shape.x0, py - shape.y0),
+                    None => shape.ring_coverage(hole.as_ref(), px, py),
+                };
                 if cov > 0 {
                     put(px, py, cov);
                 }

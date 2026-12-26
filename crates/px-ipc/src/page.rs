@@ -487,6 +487,8 @@ pub enum Key {
     Control,
     Alt,
     Meta,
+    /// The one for a menu.
+    Menu,
 }
 
 /// What the pointer did.
@@ -1791,6 +1793,16 @@ pub enum FromPage {
         /// The page.
         page: PageId,
     },
+    /// As [`FromPage::Menu`], when the reader asked for the menu with the keyboard: only the
+    /// page knows where that is.
+    MenuAt {
+        /// The page.
+        page: PageId,
+        /// Where in the page area what has the keyboard is.
+        at: (i32, i32),
+        /// What is there.
+        what: Box<Beneath>,
+    },
 }
 
 /// How a page would have a lock ([`FromPage::Lock`]).
@@ -1893,6 +1905,7 @@ impl FromPage {
             | Self::Asks { page, .. }
             | Self::Shows { page, .. }
             | Self::Adrift { page }
+            | Self::MenuAt { page, .. }
             | Self::Holds { page, .. }
             | Self::Stays { page, .. }
             | Self::Takes { page, .. }

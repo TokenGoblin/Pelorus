@@ -12,6 +12,7 @@ use px_ui::input::{AppRequest, WindowAction};
 use px_ui::platform::PlatformWindow;
 use px_ui::saying::{Reply, Said, Wanted};
 use px_ui::tabs::TabId;
+use px_ui::text::sanitize;
 
 use super::pages::{DocId, Errand};
 use super::{Shell, Trip};
@@ -197,8 +198,66 @@ impl Shell {
         }
         self.leaving = None;
         let waits = (0..self.tabs.len()).any(|i| self.let_leave(i, Leave::Window).is_none());
+        let waits = waits || self.may_lose_files();
         self.run_errands(window);
         !waits
+    }
+
+    /// Whether the reader has to be asked first because files are not saved yet. Closing
+    /// again while they are asked is a yes.
+    fn may_lose_files(&mut self) -> bool {
+        if self.saves.not_yet().is_empty() {
+            return false;
+        }
+        if let Some((_, since)) = self.closing {
+            return since.is_some_and(|s| s.elapsed() < SETTLE);
+        }
+        self.next_saying += 1;
+        self.closing = Some((self.next_saying, Some(Instant::now())));
+        self.show_saying();
+        true
+    }
+
+    /// What the panel asks then, for as long as there is something to lose.
+    pub(super) fn closing_said(&mut self) -> Option<Said> {
+        use px_brand::ui;
+        let (number, Some(_)) = self.closing? else {
+            return None;
+        };
+        let names = self.saves.not_yet();
+        let Some(first) = names.first() else {
+            self.closing = None;
+            return None;
+        };
+        let (site, text) = match names.len() - 1 {
+            0 => (sanitize(first), ui::LOSES_FILE),
+            n => {
+                let more = [ui::AND_MORE, &n.to_string(), ui::MORE_FILES].concat();
+                (sanitize(first) + &more, ui::LOSES_FILES)
+            }
+        };
+        Some(Said {
+            number,
+            site,
+            text: text.to_string(),
+            wanted: Wanted::Close,
+            again: false,
+        })
+    }
+
+    /// The reader has answered. Returns whether that was the question.
+    pub(super) fn answer_closing(&mut self, reply: &Reply) -> bool {
+        if self.closing_said().is_none() {
+            return false;
+        }
+        if matches!(reply, Reply::Yes(_)) {
+            // It is closed in the way that it was going to be.
+            self.closing = self.closing.map(|(n, _)| (n, None));
+            self.errands.push(Errand::Window(WindowAction::Close));
+        } else {
+            self.closing = None;
+        }
+        true
     }
 
     /// What was to be left is gone.

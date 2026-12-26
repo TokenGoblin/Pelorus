@@ -45,6 +45,14 @@ fn lay(body: &str) -> (BTreeMap<String, Rect>, Vec<Rect>) {
     (boxes, lines)
 }
 
+/// A button is a context of its own whatever its `display`, and its words are in it.
+#[test]
+fn a_button_stands_beside_what_floats() {
+    let button = "<button id=b style='display: block; padding: 0'>bbbb</button>";
+    let (boxes, lines) = lay(&format!("<i></i>{button}"));
+    assert_eq!((boxes["b"], lines[0]), ((100, 0, 40, 10), (100, 0, 40, 10)));
+}
+
 /// Where the lines start, and how far down.
 fn starts(body: &str) -> Vec<(i32, i32)> {
     lay(body).1.iter().map(|l| (l.0, l.1)).collect()

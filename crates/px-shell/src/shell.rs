@@ -306,6 +306,9 @@ pub struct Shell {
     next_saying: u64,
     /// The reader is about to leave a page that may mind.
     leaving: Option<Leaving>,
+    /// The question whether to close although files are not saved yet, by its number, and
+    /// since when it is there; no time once the reader has said yes.
+    closing: Option<(u64, Option<Instant>)>,
     unsent: Option<plain::Unsent>,
     /// The window without a page and panels as it was drawn last, and from what.
     bare: Option<(px_paint::DisplayList, Canvas)>,
@@ -402,6 +405,7 @@ impl Shell {
             saying: None,
             next_saying: 0,
             leaving: None,
+            closing: None,
             unsent: None,
             bare: None,
             clean: None,

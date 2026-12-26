@@ -66,10 +66,10 @@ use windows_sys::Win32::UI::Input::Ime::{
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, GetKeyboardState, MapVirtualKeyW, ReleaseCapture, SetCapture, TME_LEAVE,
-    TRACKMOUSEEVENT, ToUnicode, TrackMouseEvent, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE,
-    VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_F12, VK_HOME, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LWIN,
-    VK_MENU, VK_NEXT, VK_PRIOR, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RWIN, VK_SHIFT,
-    VK_TAB, VK_UP,
+    TRACKMOUSEEVENT, ToUnicode, TrackMouseEvent, VIRTUAL_KEY, VK_APPS, VK_BACK, VK_CONTROL,
+    VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_F12, VK_HOME, VK_LCONTROL, VK_LEFT, VK_LMENU,
+    VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RWIN,
+    VK_SHIFT, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::Shell::{
     DragAcceptFiles, DragFinish, DragQueryFileW, DragQueryPoint, HDROP,
@@ -300,6 +300,7 @@ fn map_key(vk: u32) -> Option<Key> {
         VK_CONTROL => Key::Control,
         VK_MENU => Key::Alt,
         VK_LWIN | VK_RWIN => Key::Meta,
+        VK_APPS => Key::Menu,
         f @ VK_F1..=VK_F12 => Key::F((f - VK_F1 + 1) as u8),
         0x30..=0x39 | 0x41..=0x5a => {
             let c = char::from_u32(vk)?;
@@ -926,7 +927,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 let key = KeyEvent::with(key, modifiers()).by(stroke_of(wp as u32, lp));
                 st.push(DisplayEvent::Ui(Event::Key(key)));
             }
-            if msg == WM_SYSKEYDOWN {
+            // F10 would have the system look for a menu that this window does not have, and
+            // keep the keyboard for it.
+            if msg == WM_SYSKEYDOWN && wp as u32 != u32::from(VK_F1 + 9) {
                 // SAFETY: forwarding the system's own arguments (Alt+F4 etc.).
                 return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
             }
@@ -940,7 +943,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 });
                 st.push(DisplayEvent::Ui(Event::KeyUp(key)));
             }
-            if msg == WM_SYSKEYUP {
+            if msg == WM_SYSKEYUP && wp as u32 != u32::from(VK_F1 + 9) {
                 // SAFETY: forwarding the system's own arguments (F10 and Alt).
                 return unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
             }

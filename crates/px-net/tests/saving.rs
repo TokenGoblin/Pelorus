@@ -231,3 +231,99 @@ fn a_coding_is_undone_and_an_archive_is_left_alone() {
         assert_eq!(b.length.load(Ordering::Relaxed), length, "{head}");
     }
 }
+
+/// A server that sends "0123456789" and breaks off after each few bytes of it, and does what
+/// `how` says when it is asked for the rest. It notes what it was asked for.
+fn breaks_off(how: &'static str) -> (SocketAddr, Arc<Mutex<Vec<String>>>) {
+    const WHOLE: &[u8] = b"0123456789";
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&asked);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { return };
+            let mut got = [0u8; 4096];
+            let n = s.read(&mut got).unwrap_or(0);
+            let got = String::from_utf8_lossy(&got[..n]).into_owned();
+            let says = |name: &str| {
+                let line = got.lines().find_map(|l| l.strip_prefix(name));
+                line.unwrap_or_default().to_owned()
+            };
+            let (range, mark) = (says("Range: bytes="), says("If-Range: "));
+            let times = {
+                let mut log = log.lock().unwrap();
+                log.push(format!("{range} {mark} {}", says("Accept-Encoding: ")));
+                log.len()
+            };
+            let from: usize = range.trim_end_matches('-').parse().unwrap_or(0);
+            let mut head = match (from, how) {
+                (0, _) => "200 OK\r\nContent-Length: 10".to_owned(),
+                (_, "busy") if times == 2 => "503 Busy\r\nContent-Length: 0".to_owned(),
+                (_, "another") => "200 OK\r\nContent-Length: 10".to_owned(),
+                (_, "longer") => format!(
+                    "206 P\r\nContent-Range: bytes {from}-10/11\r\nContent-Length: {}",
+                    11 - from
+                ),
+                (_, "elsewhere") => "206 P\r\nContent-Range: bytes 1-9/10\r\n\
+                     Content-Length: 9"
+                    .to_owned(),
+                _ => format!(
+                    "206 P\r\nContent-Range: bytes {from}-9/10\r\nContent-Length: {}",
+                    10 - from
+                ),
+            };
+            head += match how {
+                "weak" => "\r\nETag: W/\"a\"",
+                "dated" => "\r\nLast-Modified: Fri, 25 Dec 2026 10:00:00 GMT",
+                "never" => "\r\nETag: \"a\"\r\nAccept-Ranges: none",
+                _ => "\r\nETag: \"a\"",
+            };
+            let end = (from + 4).min(10);
+            let _ = write!(s, "HTTP/1.1 {head}\r\nContent-Type: a/b\r\n\r\n");
+            let _ = s.write_all(&WHOLE[from..end]);
+        }
+    });
+    (addr, asked)
+}
+
+/// What broke off is asked for from where it did, if the server can tell that it is the same.
+#[test]
+fn a_file_that_breaks_off_goes_on_where_it_did() {
+    let own = "gzip, deflate, br";
+    for (how, asks, comes) in [
+        ("well", &["4- \"a\"", "8- \"a\""][..], true),
+        ("busy", &["4- \"a\"", "4- \"a\"", "8- \"a\""], true),
+        (
+            "dated",
+            &[
+                "4- Fri, 25 Dec 2026 10:00:00 GMT",
+                "8- Fri, 25 Dec 2026 10:00:00 GMT",
+            ],
+            true,
+        ),
+        ("another", &["4- \"a\""], false),
+        ("longer", &["4- \"a\""], false),
+        ("elsewhere", &["4- \"a\""], false),
+        ("weak", &[], false),
+        ("never", &[], false),
+    ] {
+        let b = Arc::new(Basket::default());
+        let (addr, asked) = breaks_off(how);
+        let got = ask(addr, "/a.bin", &b);
+        let mut all = vec![format!("  {own}")];
+        all.extend(asks.iter().map(|a| format!("{a} identity")));
+        assert_eq!(*asked.lock().unwrap(), all, "{how}");
+        let whole: &[u8] = if comes { b"0123456789" } else { b"0123" };
+        assert_eq!(*b.start.lock().unwrap(), whole, "{how}");
+        // Whoever takes it is asked once, and what is said in the end is why it broke off.
+        assert_eq!(told(&b).len(), 1, "{how}");
+        match got {
+            Ok(doc) => assert!(comes && doc.taken, "{how}"),
+            Err(LoadError::Network(FetchError::Protocol(_) | FetchError::Io(_))) => {
+                assert!(!comes, "{how}");
+            }
+            Err(e) => panic!("{how}: {e:?}"),
+        }
+    }
+}

@@ -1,5 +1,9 @@
 # ADR 090: Before the reader leaves a page
 
+> **Note, 2026-12-25:** closing the window asks once more when files are not saved yet: they are
+> arriving, or wait for the reader to say that they want them (`Shell::may_lose_files`). The panel
+> names the first and counts the rest, and points 3 and 5 hold for it too.
+
 - Status: accepted by the implementer
 - Date: 2026-12-24
 - Phase: 13 (what sites need) and daily driver, step 15

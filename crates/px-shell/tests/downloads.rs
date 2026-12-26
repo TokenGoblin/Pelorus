@@ -19,11 +19,13 @@ use px_ui::input::{
     AppRequest, Button, CursorShape, Event, Key, KeyEvent, Modifiers, PointerEvent, PointerKind,
 };
 use px_ui::platform::{PlatformError, PlatformWindow};
+use px_ui::saying::Wanted;
 use px_ui::theme::Theme;
 
 #[derive(Default)]
 struct Mock {
     redraws: usize,
+    closes: usize,
     cursor: Option<CursorShape>,
 }
 
@@ -44,7 +46,9 @@ impl PlatformWindow for Mock {
     fn set_ime_cursor_area(&mut self, _: Rect) {}
     fn clipboard_write(&mut self, _: &str) {}
     fn clipboard_request_read(&mut self) {}
-    fn window_action(&mut self, _: px_ui::input::WindowAction) {}
+    fn window_action(&mut self, a: px_ui::input::WindowAction) {
+        self.closes += usize::from(a == px_ui::input::WindowAction::Close);
+    }
     fn request_redraw(&mut self) {
         self.redraws += 1;
     }
@@ -433,6 +437,51 @@ fn what_is_not_whole_is_not_there() {
     assert_eq!(t.names(), ["file.zip.part"]);
     t.s.close();
     assert!(t.names().is_empty());
+}
+
+/// A window that is still saving something asks before it goes, and says what is lost.
+#[test]
+fn closing_the_window_asks_while_a_file_is_not_saved_yet() {
+    let mut t = site("closing");
+    assert!(t.s.closing(&mut t.w));
+    t.gate.hold("/file.zip-end");
+    t.go("/file.zip");
+    t.until(|s| s.downloads().len() == 1);
+    let asks = |t: &Site| t.s.chrome().saying().said().cloned();
+    assert!(!t.s.closing(&mut t.w));
+    let said = asks(&t).expect("a question");
+    assert_eq!(
+        (said.site.as_str(), said.wanted),
+        ("file.zip", Wanted::Close)
+    );
+    // At the same moment it is no answer, and no is one.
+    assert!(!t.s.closing(&mut t.w));
+    std::thread::sleep(Duration::from_millis(520));
+    t.key(Key::Escape, false);
+    assert_eq!(asks(&t), None);
+    // Closing again while it is there is a yes.
+    assert!(!t.s.closing(&mut t.w));
+    std::thread::sleep(Duration::from_millis(520));
+    assert!(t.s.closing(&mut t.w));
+    t.key(Key::Escape, false);
+    // So is saying so, and then the window is closed by itself.
+    assert!(!t.s.closing(&mut t.w));
+    std::thread::sleep(Duration::from_millis(520));
+    t.key(Key::Tab, false);
+    t.key(Key::Enter, false);
+    assert_eq!((asks(&t), t.w.closes), (None, 1));
+    assert!(t.s.closing(&mut t.w));
+    // Once all of it is there nobody has to be asked.
+    let mut t = site("closed");
+    t.gate.hold("/file.zip-end");
+    t.go("/file.zip");
+    t.until(|s| s.downloads().len() == 1);
+    assert!(!t.s.closing(&mut t.w));
+    t.gate.release("/file.zip-end");
+    t.until(|s| state(s) == Some(DownloadState::Saved));
+    assert!(t.s.closing(&mut t.w));
+    t.s.frame();
+    assert_eq!(asks(&t), None);
 }
 
 #[test]

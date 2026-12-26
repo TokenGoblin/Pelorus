@@ -239,6 +239,7 @@ fn key_of(k: px_ipc::page::Key) -> Key {
         W::Control => Key::Control,
         W::Alt => Key::Alt,
         W::Meta => Key::Meta,
+        W::Menu => Key::Menu,
     }
 }
 
@@ -1279,6 +1280,9 @@ impl View {
             if over == Some(true) {
                 return;
             }
+        }
+        if k.wants_menu() {
+            return self.menu_by_key();
         }
         if self.write_key(k) {
             return;

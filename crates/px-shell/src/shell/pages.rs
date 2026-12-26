@@ -90,6 +90,8 @@ pub(super) struct Grants {
     pub beside: Option<Side>,
     /// Have a menu at this point of the window.
     pub menu: Option<Point>,
+    /// Have one where the page says that the keyboard is.
+    pub menu_there: bool,
     /// Go on by itself from this point of the window (ADR 125).
     pub drift: Option<Point>,
 }
@@ -870,6 +872,19 @@ impl Shell {
                 if let Some(at) = d.grants.menu.take()
                     && is_attended
                 {
+                    self.open_here(id, *what, at, refers);
+                }
+            }
+            FromPage::MenuAt { at, what, .. } => {
+                if std::mem::take(&mut d.grants.menu_there) && is_attended {
+                    let (v, corner) = (self.view(), self.corner_of(id));
+                    // Wherever the page says that it is, it is in the page.
+                    let x = corner.0.saturating_add(at.0).clamp(0, v.w);
+                    let y = corner.1.saturating_add(at.1).clamp(0, v.h);
+                    let at = Point {
+                        x: v.x + x,
+                        y: v.y + y,
+                    };
                     self.open_here(id, *what, at, refers);
                 }
             }
