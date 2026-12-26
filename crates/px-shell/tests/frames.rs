@@ -1600,6 +1600,28 @@ fn the_window_of_an_empty_frame_is_that_of_what_is_put_into_it() {
     ]);
 }
 
+/// What is in a frame is gone with it, and begins anew where it is put in again, as in a dialog.
+#[test]
+fn a_frame_that_is_moved_begins_anew() {
+    let outer = page(
+        "<iframe id=a></iframe><iframe id=b src=/in></iframe><iframe id=c src=/in></iframe>\
+         <iframe id=d sandbox=allow-scripts src=/in></iframe><div id=t></div><script>const said = [];\
+         const say = (...a) => { said.push(a.join()); document.title = said.sort().join('|') };\
+         onmessage = e => say('ran', e.data); a.contentDocument.body.append('kept');\
+         onload = () => { for (const f of [a, b, c]) f.onload = () => { say(f.id, f.contentDocument.body.textContent.slice(0, 2)); f.onload = null };\
+           const w = b.contentWindow; t.append(a, b); c.removeAttribute('src'); say('now', b.contentDocument.body.textContent, w === b.contentWindow) }</script>",
+    );
+    let inner = page(
+        "in<script>let c; try { c = document.cookie } catch (e) { c = e.name } parent.postMessage(origin + c, '*')</script>",
+    );
+    let (addr, _) = serve(&[("a.test/", "", &outer), ("a.test/in", "", &inner)]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    r.settle_to(&[
+        "a,|b,in|c,|now,,false|ran,http://a.test|ran,http://a.test|ran,http://a.test|\
+                   ran,nullSecurityError",
+    ]);
+}
+
 /// A button beside an editor that is in a frame: what is typed goes on into the editor, and a
 /// page of another origin does not get hold of it.
 #[test]

@@ -41,6 +41,8 @@ enum At {
     Frame(NodeId),
     /// In the window that a script opened by this number.
     Window(u32),
+    /// In a frame that is not in the page any more. Some script may still be running there.
+    Nowhere,
 }
 
 /// An empty page in a frame or a window. What it is, is lent to its scripts until it has a number.
@@ -72,6 +74,7 @@ pub(crate) fn has_frames(kin: &Kin, page: PageId, frames: &Frames) {
         At::Frame(node) if m.early => frames.is_fresh(node),
         At::Frame(node) => frames.is_own(node),
         At::Window(_) => true,
+        At::Nowhere => false,
     };
     let gone = |m: &Made| m.of == page && !stays(m);
     let gone: Vec<Made> = kin.made.extract_if(.., |m| gone(m)).collect();
@@ -79,6 +82,16 @@ pub(crate) fn has_frames(kin: &Kin, page: PageId, frames: &Frames) {
     drop(kin);
     // Their scripts let go of what they have here.
     drop(gone);
+}
+
+/// These frames of a page are not in it any more: what was made for them is for nothing.
+pub(crate) fn has_left(kin: &Kin, page: PageId, frames: &[NodeId]) {
+    let mut kin = kin.borrow_mut();
+    let is =
+        |m: &&mut Made| m.of == page && matches!(m.at, At::Frame(node) if frames.contains(&node));
+    for m in kin.made.iter_mut().filter(is) {
+        m.at = At::Nowhere;
+    }
 }
 
 pub(crate) fn is_gone(kin: &Kin, page: PageId) {

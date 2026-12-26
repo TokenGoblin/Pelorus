@@ -1287,6 +1287,17 @@ impl host::DOMTokenListHost for Page {
     fn supports(&mut self, this: H<host::DOMTokenList>, token: String) -> R<bool> {
         let known: &[&str] = match self.token_attribute(this)?.1 {
             "rel" => &["noreferrer", "noopener", "stylesheet", "icon"],
+            "sandbox" => &[
+                "allow-downloads",
+                "allow-forms",
+                "allow-modals",
+                "allow-popups",
+                "allow-popups-to-escape-sandbox",
+                "allow-same-origin",
+                "allow-scripts",
+                "allow-top-navigation",
+                "allow-top-navigation-by-user-activation",
+            ],
             _ => {
                 return Err(rt::HostError::Type(
                     "the list does not say which words it knows".to_owned(),

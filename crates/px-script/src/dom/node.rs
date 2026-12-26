@@ -405,6 +405,11 @@ impl Page {
         self.leaving(id);
         self.watch_on(id, parent);
         let was_shown = self.is_shown(id);
+        if was_shown {
+            for frame in self.outside.leaves(id) {
+                self.frame_is_empty(frame);
+            }
+        }
         let document = self.document_of(id);
         let (previous, next) = self.look(id, |n| (n.prev_sibling(), n.next_sibling()))?;
         self.arena.borrow_mut().detach(id).map_err(refused)?;

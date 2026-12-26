@@ -527,6 +527,10 @@ pub trait Outside: Easel {
     ) -> Option<(NodeId, usize)> {
         None
     }
+    /// An element is taken out of the page now. Returns the frames in it.
+    fn leaves(&mut self, _top: NodeId) -> Vec<NodeId> {
+        Vec::new()
+    }
     /// Whether it matches this element.
     fn matches(&mut self, node: NodeId, selector: &str) -> Option<bool>;
     /// The document has changed since it was last asked.

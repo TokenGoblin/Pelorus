@@ -50,6 +50,8 @@ pub(crate) struct Frames {
     own: HashSet<NodeId>,
     /// Those with nothing in them that have been told so already.
     told: HashSet<NodeId>,
+    /// Those that were taken out of the page, though what they were for may be in it again.
+    gone: Vec<FrameNo>,
 }
 
 impl Frames {
@@ -167,6 +169,32 @@ impl Live {
         new
     }
 
+    /// An element is taken out of the page, and with it what is in the frames in it: one that
+    /// is put in again begins anew (HTML, "destroy a child navigable"). Returns which they are.
+    pub fn leaves(&mut self, top: NodeId) -> Vec<NodeId> {
+        let frames = &mut self.frames;
+        if frames.all.is_empty() && frames.own.is_empty() && frames.told.is_empty() {
+            return Vec::new();
+        }
+        let Some(doc) = &self.doc else {
+            return Vec::new();
+        };
+        let arena = doc.arena.borrow();
+        let goes = |n: &NodeId| *n == top || arena.on_the_way(*n).any(|up| up == top);
+        let of_all = frames.all.values().filter(|n| !n.works).map(|n| n.node);
+        let all = of_all.chain(frames.own.iter().chain(&frames.told).copied());
+        let out: HashSet<NodeId> = all.filter(goes).collect();
+        drop(arena);
+        let of_these = |_: &FrameNo, n: &mut Nested| !n.works && out.contains(&n.node);
+        let gone = frames.all.extract_if(.., of_these);
+        let gone: Vec<FrameNo> = gone.map(|(no, _)| no).collect();
+        frames.gone.extend(gone);
+        frames.own.retain(|n| !out.contains(n));
+        frames.told.retain(|n| !out.contains(n));
+        self.frames_old |= !out.is_empty();
+        out.into_iter().collect()
+    }
+
     /// See which frames there are now, and say what is another than before. Those that have
     /// nothing in them are there at once: they are returned, to be told so.
     pub fn renew_frames(&mut self, page: PageId, out: &mut Vec<FromPage>) -> Vec<NodeId> {
@@ -184,6 +212,9 @@ impl Live {
             .take(MAX_FRAMES)
             .collect();
         let frames = &mut self.frames;
+        for frame in std::mem::take(&mut frames.gone) {
+            out.push(FromPage::Unframe { page, frame });
+        }
         frames.all.retain(|frame, n| {
             let stays = n.works || now.contains(&n.node);
             if !stays {
@@ -297,6 +328,8 @@ impl View {
         let empty = self.live.renew_frames(self.id, &mut self.out);
         crate::kin::has_frames(&self.means.kin, self.id, &self.live.frames);
         for node in empty {
+            // What was in it until now is not what it has.
+            self.with_scripts(|h| h.frame_is_empty(node));
             self.with_scripts(|h| h.fire(Target::Node(node), &Fired::plain("load")));
         }
     }

@@ -177,6 +177,13 @@ impl Page {
         Some((around, window.index(), window.generation()))
     }
 
+    /// What was in a frame is not in it any more.
+    pub(super) fn frame_is_empty(&mut self, frame: NodeId) {
+        self.kin.frames.remove(&frame);
+        self.kin.early.remove(&frame);
+        self.kin.empty.remove(&frame);
+    }
+
     /// How many frames this page knows of in the one so many around it.
     pub(super) fn frames_around(&self, around: u8) -> usize {
         self.kin.beside.get(&around).map_or(0, Vec::len)
@@ -714,6 +721,13 @@ impl crate::Host {
     /// page around it, which knows of no other loading of this one.
     pub fn is_written(&mut self) {
         self.task((), tell_around);
+    }
+
+    /// Nothing is in this frame from now on.
+    pub fn frame_is_empty(&mut self, frame: NodeId) {
+        if let Some(p) = self.page() {
+            p.borrow_mut().frame_is_empty(frame);
+        }
     }
 
     /// This page has nothing in it and is all there: no script of its own could be told.

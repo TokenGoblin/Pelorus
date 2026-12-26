@@ -1163,6 +1163,17 @@ impl Outside for Around {
         self.1.entropy.is_some_and(|fill| fill(bytes))
     }
 
+    fn leaves(&mut self, top: NodeId) -> Vec<NodeId> {
+        let kin = &self.1.kin;
+        self.page(Vec::new(), |p| {
+            let out = p.leaves(top);
+            if let Some(page) = p.page.filter(|_| !out.is_empty()) {
+                kin::has_left(kin, page, &out);
+            }
+            out
+        })
+    }
+
     fn is_at_once(&mut self, frame: NodeId) -> bool {
         self.page(false, |p| p.is_at_once(frame))
     }

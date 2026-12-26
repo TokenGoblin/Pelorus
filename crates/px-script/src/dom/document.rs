@@ -105,6 +105,15 @@ impl Page {
         self.in_root(document, &["body", "frameset"])
     }
 
+    /// A page that was sent and is kept apart from its site has no cookies, and is told so
+    /// (HTML, "document.cookie").
+    fn may_have_cookies(&self) -> R<()> {
+        if self.origin.is_none() && !self.address.starts_with("file:") {
+            return dom("SecurityError", "a page like this one has no cookies");
+        }
+        Ok(())
+    }
+
     /// The element seen at a point, the shapes of drawings included.
     pub(super) fn seen_at(&mut self, x: f64, y: f64) -> Option<NodeId> {
         let seen = self.outside.at_point(x, y)?;
@@ -523,11 +532,13 @@ impl host::DocumentHost for Page {
         if id != self.document_node() {
             return Ok(String::new());
         }
+        self.may_have_cookies()?;
         Ok(self.outside.cookies())
     }
 
     fn set_cookie(&mut self, this: H<Document>, value: String) -> R<()> {
         if self.node(this)? == self.document_node() {
+            self.may_have_cookies()?;
             self.outside.set_cookie(&value);
         }
         Ok(())
