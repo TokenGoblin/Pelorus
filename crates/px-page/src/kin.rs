@@ -35,10 +35,18 @@ struct Known {
     frames: HashMap<FrameNo, NodeId>,
 }
 
-/// An empty page in a frame. What it is, is lent to its scripts until it has a number.
+/// Where an empty page is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum At {
+    Frame(NodeId),
+    /// In the window that a script opened by this number.
+    Window(u32),
+}
+
+/// An empty page in a frame or a window. What it is, is lent to its scripts until it has a number.
 pub(crate) struct Made {
     of: PageId,
-    frame: NodeId,
+    at: At,
     /// Something is on its way into the frame, and this is there until that comes.
     early: bool,
     scripts: Scripts,
@@ -60,9 +68,10 @@ pub(crate) fn has_scripts(kin: &Kin, page: PageId, around: Vec<Option<u32>>) {
 pub(crate) fn has_frames(kin: &Kin, page: PageId, frames: &Frames) {
     let mut kin = kin.borrow_mut();
     // What was made for a frame that is gone, or that something else goes into now.
-    let stays = |m: &Made| match m.early {
-        true => frames.is_fresh(m.frame),
-        false => frames.is_own(m.frame),
+    let stays = |m: &Made| match m.at {
+        At::Frame(node) if m.early => frames.is_fresh(node),
+        At::Frame(node) => frames.is_own(node),
+        At::Window(_) => true,
     };
     let gone = |m: &Made| m.of == page && !stays(m);
     let gone: Vec<Made> = kin.made.extract_if(.., |m| gone(m)).collect();
@@ -94,11 +103,19 @@ pub(crate) fn around(
 pub(crate) fn taken(kin: &Kin, (page, frame): (PageId, FrameNo)) -> Option<Scripts> {
     let mut kin = kin.borrow_mut();
     let node = *kin.pages.get(&page)?.frames.get(&frame)?;
-    let is = |m: &Made| m.of == page && m.frame == node;
+    let is = |m: &Made| m.of == page && m.at == At::Frame(node);
     let at = kin.made.iter().position(is)?;
     let made = kin.made.remove(at);
     drop(kin);
     Some(made).filter(|m| !m.early).map(|m| m.scripts)
+}
+
+/// The scripts of the page that was made for this window, which is there now or never will be.
+pub(crate) fn taken_window(kin: &Kin, page: PageId, number: u32) -> Option<Scripts> {
+    let mut kin = kin.borrow_mut();
+    let is = |m: &Made| m.of == page && m.at == At::Window(number);
+    let at = kin.made.iter().position(is)?;
+    Some(kin.made.remove(at).scripts)
 }
 
 /// Whether whoever looks into this frame may have all of what it begins with.
@@ -128,6 +145,58 @@ fn is_empty(live: &Live, frame: NodeId) -> bool {
     arena.attribute(frame, "srcdoc").is_none() && arena.attribute(frame, "src").is_none_or(blank)
 }
 
+/// A page with nothing in it. It is as free as the one that wants it, and no more so.
+fn nothing_for(live: &Live, means: &Means) -> Live {
+    let mut inner = Live::default();
+    inner.ahead = means.ahead.clone();
+    inner.res.rules.clone_from(&live.res.rules);
+    inner.res.base.clone_from(&live.res.base);
+    inner.res.at.clone_from(&live.res.at);
+    inner.cookies.clone_from(&live.cookies);
+    inner.read(crate::page::Document::read(
+        "<html><head></head><body></body></html>",
+        true,
+    ));
+    inner.ready = true;
+    inner.asked = true;
+    inner
+}
+
+/// Make the empty page of a window that a script has opened, which `own` is the page of. The
+/// window will say that it is there ([`ToPage::Near`](px_ipc::page::ToPage::Near)).
+pub(crate) fn blank_window(
+    live: &Live,
+    own: &Whose,
+    means: &Means,
+    (number, name): (u32, &str),
+    by: u32,
+) -> Option<u32> {
+    let origin = own.origin.clone()?;
+    let of = live.page?;
+    let mut inner = nothing_for(live, means);
+    inner.is_like(live);
+    let place = Place {
+        address: "about:blank",
+        base: Some(live.res.base.as_ref().unwrap_or(&own.address)),
+        origin: Some(&origin),
+        within: None,
+        opened: Some(name),
+        is_worker: false,
+    };
+    let mut scripts = Scripts::new(&mut inner, &place, "UTF-8", means)?;
+    let made = scripts.host().number();
+    scripts.host_mut().is_blank();
+    scripts.host_mut().is_opened_by(by);
+    scripts.lend(&mut inner);
+    means.kin.borrow_mut().made.push(Made {
+        of,
+        at: At::Window(number),
+        early: false,
+        scripts,
+    });
+    Some(made)
+}
+
 /// Make an empty page in a frame of the page that `own` is, where nothing is in it, or, if
 /// that will do, nothing has come yet.
 pub(crate) fn blank(
@@ -142,19 +211,7 @@ pub(crate) fn blank(
     if !is_open(live, frame) || early && !(may_be_early && live.frames.is_fresh(frame)) {
         return None;
     }
-    let mut inner = Live::default();
-    inner.ahead = means.ahead.clone();
-    // It is as free as the page that it is in, and no more so.
-    inner.res.rules.clone_from(&live.res.rules);
-    inner.res.base.clone_from(&live.res.base);
-    inner.res.at.clone_from(&live.res.at);
-    inner.cookies.clone_from(&live.cookies);
-    inner.read(crate::page::Document::read(
-        "<html><head></head><body></body></html>",
-        true,
-    ));
-    inner.ready = true;
-    inner.asked = true;
+    let mut inner = nothing_for(live, means);
     let depth = u8::try_from(around.len()).unwrap_or(u8::MAX);
     let (name, still) = live.doc.as_ref().map_or((None, false), |d| {
         let arena = d.arena.borrow();
@@ -193,7 +250,7 @@ pub(crate) fn blank(
     let of = live.page?;
     means.kin.borrow_mut().made.push(Made {
         of,
-        frame,
+        at: At::Frame(frame),
         early,
         scripts,
     });

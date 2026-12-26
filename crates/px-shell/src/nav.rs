@@ -176,6 +176,10 @@ impl Target {
         if let Location::Web(own) = &self.loc {
             return px_net::browse::resolve(base.unwrap_or(own), h).map(|u| Target::web(&u));
         }
+        // The empty page of a window that a script opened is relative to that script's page.
+        if let (Location::About(_), Some(base)) = (&self.loc, base) {
+            return px_net::browse::resolve(base, h).map(|u| Target::web(&u));
+        }
         let (h, fragment) = split_fragment(h);
         let h = h.split('?').next().unwrap_or("");
         if h.is_empty() {

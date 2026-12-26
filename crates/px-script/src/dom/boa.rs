@@ -7609,7 +7609,7 @@ fn framedwindow_get_opener<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx:
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedwindow_get_opener::<H>, this, args); }
     let this = this_handle::<H, FramedWindow>(ctx, this, FramedWindow::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as FramedWindowHost>::opener(h, this))?;
-    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, FramedWindow::NAME, x0)? };
+    let r = match r { None => JsValue::null(), Some(x0) => match x0 { WindowOrFramedWindow::Window(x1) => wrap::<H, _>(ctx, Window::NAME, x1)?, WindowOrFramedWindow::FramedWindow(x1) => wrap::<H, _>(ctx, FramedWindow::NAME, x1)?, } };
     Ok(r)
 }
 fn framedwindow_get_closed<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {

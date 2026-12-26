@@ -349,6 +349,18 @@ impl Source {
         !coop::needs_group_switch(&by, &of, true)
     }
 
+    /// The empty document that its scripts have opened a window for. It is of this origin, with
+    /// the same rules, and keeps what it keeps where this one does.
+    #[must_use]
+    pub fn emptied(&self) -> Arc<Source> {
+        Arc::new(Source {
+            url: self.url.clone(),
+            facts: self.facts.clone(),
+            within: self.within.clone(),
+            said: Mutex::default(),
+        })
+    }
+
     /// The address of the page at the top.
     fn top(&self) -> &str {
         self.within.last().map_or(&self.url, |t| &t.url)

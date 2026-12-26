@@ -187,6 +187,8 @@ struct Trip {
     behind: bool,
     /// What the link says about how much of the page's address goes along.
     refers: Option<ReferrerPolicy>,
+    /// It is here already.
+    own: Option<Box<Arrived>>,
 }
 
 impl Trip {
@@ -212,6 +214,7 @@ impl Trip {
             replace: false,
             behind: false,
             refers: None,
+            own: None,
         }
     }
 }
@@ -830,7 +833,7 @@ impl Shell {
                 }),
                 _ => None,
             };
-            let own = entry.at.loc.open();
+            let own = trip.own.map(|p| *p).or_else(|| entry.at.loc.open());
             let goal = Goal::Go {
                 entry: Box::new(entry),
                 replace,
@@ -849,7 +852,12 @@ impl Shell {
         self.give_up(tab);
         let cancel = Cancel::default();
         let how = self.how(tab);
-        let id = ask.map(|ask| self.loads.start(ask, how, &cancel));
+        let made = own.as_ref().and_then(|p| p.from.clone());
+        let id = match (ask, made) {
+            (Some(ask), _) => Some(self.loads.start(ask, how, &cancel)),
+            (None, Some(source)) => Some(self.loads.stand_in(source, how, &cancel)),
+            (None, None) => None,
+        };
         if let Some(t) = self.tabs.get_mut(tab) {
             t.loading = Some(Loading {
                 id,

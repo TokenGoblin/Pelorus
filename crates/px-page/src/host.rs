@@ -31,6 +31,8 @@ pub struct Host {
     entropy: Option<Entropy>,
     asker: Option<Asker>,
     ahead: Ahead,
+    /// Who made the page that is opened next, which that is, and for which window.
+    near: Option<(PageId, PageId, u32)>,
     /// Whether the window is in another process, and what the reader does comes from there.
     apart: bool,
     /// When the pages began with a press that is not over yet.
@@ -158,6 +160,10 @@ impl Host {
             let means = self.means(page);
             let of = opening.within.as_ref().and_then(|w| w.of);
             let made = of.and_then(|of| crate::kin::taken(&self.kin, of));
+            let made = made.or_else(|| {
+                let (by, _, number) = self.near.take().filter(|n| n.1 == page)?;
+                crate::kin::taken_window(&self.kin, by, number)
+            });
             if let Some(of) = of {
                 // One that has none needs its scripts now that somebody may ask for them.
                 together(&mut self.pages, of.0, &mut View::has_kin);
@@ -207,6 +213,11 @@ impl Host {
             ToPage::Head { page, need, head } => on(page, &mut |v| v.head(need, *head.clone())),
             ToPage::Missing { page, need } => on(page, &mut |v| v.missing(need)),
             ToPage::Framed { page, frame } => on(page, &mut |v| v.frame_came(frame)),
+            ToPage::Near {
+                page,
+                opens,
+                number,
+            } => self.near = Some((page, opens, number)),
             ToPage::Closed { page, whom } => on(page, &mut |v| v.window_closed(whom)),
             ToPage::Posted {
                 page,

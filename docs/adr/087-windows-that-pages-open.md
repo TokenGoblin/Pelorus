@@ -34,7 +34,7 @@ its place while the reader looks at the other tab.
    for good. A link never tells a page who opened it.
 6. **Nothing that is kept is shared by it.** The page in the window is at the top of its own
    tab, so what it keeps is that of its own site (invariant 2), as if the reader had gone
-   there.
+   there. An empty window is the page's that opened it, until something comes into it (ADR 130).
 
 Pages have numbers for windows and not more: which tab one is, and whether there is one, is
 the window's to know.

@@ -139,6 +139,9 @@ pub(super) struct Doc {
     pub(super) inside: Option<(DocId, FrameNo)>,
     /// Which process it is in, but for the tab.
     pub(super) site: String,
+    /// The tab that its process is of: another than its own for a page that is in one with
+    /// whoever opened its window.
+    pub(super) group: u64,
     /// Where it is, if it is in a frame: the history of the tab knows only the page at the
     /// top.
     pub(super) at: Option<Target>,
@@ -450,7 +453,9 @@ impl Shell {
         let Some(t) = self.tabs.get_mut(tab) else {
             return;
         };
-        let home = page.home(t.id.0);
+        let near = page.near;
+        let group = near.map_or(t.id.0, |n| n.group);
+        let home = page.home(group);
         let of = t.id;
         let Some(loading) = &mut t.loading else {
             return;
@@ -487,9 +492,18 @@ impl Shell {
         }
         opening.opened = self.still_opened(tab, page.from.as_deref());
         let (asks, more) = (page.asks, page.more);
-        self.docs.insert(id, Doc::new(of, page, load));
+        let mut doc = Doc::new(of, page, load);
+        doc.group = group;
+        self.docs.insert(id, doc);
         if let Some(asks) = asks {
             self.asks_who(id, asks);
+        }
+        if let Some(n) = near {
+            self.pages.tell(ToPage::Near {
+                page: n.by,
+                opens: id.page(),
+                number: n.number,
+            });
         }
         self.pages.open(id.page(), &home, opening);
         // Its scripts ask how large the window is as soon as they run.
@@ -1318,6 +1332,7 @@ impl Doc {
             },
             own: page.site.is_empty(),
             site: page.site,
+            group: tab.0,
             keeps: false,
             may_keep: !page.failed && !page.no_store,
             ended: page.final_url.map(|u| (u, page.posted)),

@@ -151,9 +151,13 @@ fn a_page_does_not_wait_for_what_was_not_asked_for() {
         std::thread::sleep(std::time::Duration::from_millis(5));
         common::settle(&mut s);
     }
+    // Two of them let the page be seen, each when it is there.
+    let title = s.active_title();
+    let (seen_by, log): (Vec<&str>, Vec<&str>) = title.split(',').partition(|w| *w == "seen");
+    assert_eq!(seen_by.len(), 2, "{title}");
     assert_eq!(
-        s.active_title(),
-        "seen,seen,early,queued,link,click,buy,undefined,function,undefined,hit"
+        log.join(","),
+        "early,queued,link,click,buy,undefined,function,undefined,hit"
     );
     assert_eq!(s.tracker_count(), 3);
     assert_eq!(hosts(&seen), ["www.site.test"]);

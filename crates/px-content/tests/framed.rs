@@ -262,3 +262,48 @@ fn sandbox_framed_only_the_site_that_shows_asks_the_reader() {
         s.tab_titles()[0] == "boxed false,own true,theirs false"
     });
 }
+
+/// The empty window that a page opens is in the process of that page, which writes into it, and
+/// what comes there later from another site is not.
+#[test]
+fn sandbox_framed_an_opened_window_is_its_pages_until_it_goes_elsewhere() {
+    if !can_sandbox() {
+        return;
+    }
+    let bank = site(move |_| "<script>document.title = 'bank ' + !!opener</script>".into());
+    let shop = site(move |_| {
+        format!(
+            "<!doctype html><title>shop</title><body style='margin:0'>\
+             <a style='display:block;height:50px' onclick='go()'>pay</a>\
+             <a style='display:block;height:50px' onclick=\"w.location = '{bank}'\">on</a>\
+             <script>let w; const go = () => {{ w = window.open('', 'till');\
+               w.document.write('<title>wait</title><body style=\"margin:0;background:lime\">');\
+               w.document.close() }}</script>"
+        )
+    });
+    let (mut s, pages) = open(&shop);
+    until(&mut s, "the shop", |s| s.tab_titles() == ["shop"]);
+    click(&mut s, 10, 10);
+    until(&mut s, "its window", |s| s.tab_titles() == ["shop", "wait"]);
+    assert_eq!(colour(&mut s, 100, 100), [0, 255, 0]);
+    assert_eq!(pages.get().process_ids().len(), 1);
+    let first = s.tab_ids()[0];
+    s.apply(px_ui::input::AppRequest::ActivateTab(first));
+    click(&mut s, 10, 60);
+    until(&mut s, "the bank", |s| {
+        s.tab_titles() == ["shop", "bank true"]
+    });
+    assert_eq!(pages.get().process_ids().len(), 2);
+}
+
+fn click(s: &mut Shell, x: i32, y: i32) {
+    let v = s.view();
+    for kind in [
+        PointerKind::Move,
+        PointerKind::Down(Button::Primary),
+        PointerKind::Up(Button::Primary),
+    ] {
+        let at = PointerEvent::new(v.x + x, v.y + y, kind);
+        s.handle(&mut Nobody, Event::Pointer(at));
+    }
+}

@@ -1020,6 +1020,14 @@ pub enum ToPage {
         top: i32,
         high: i32,
     },
+    /// The page that is opened next with the number `opens` is the empty one that this page made
+    /// for the window that it opened ([`FromPage::Open`]), by the number it gave that.
+    Near {
+        /// The page.
+        page: PageId,
+        opens: PageId,
+        number: u32,
+    },
 }
 
 /// How much of an answer a script may see. The other side has taken the rest away.
@@ -1988,6 +1996,7 @@ impl ToPage {
             | Self::Framed { page, .. }
             | Self::Posted { page, .. }
             | Self::Closed { page, .. }
+            | Self::Near { page, .. }
             | Self::Stop { page }
             | Self::Show { page, .. }
             | Self::Place { page, .. }

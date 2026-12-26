@@ -219,6 +219,11 @@ impl Live {
         self.seen = Some(Look { size, ..look });
     }
 
+    /// It is as large as that one: until the window says otherwise.
+    pub fn is_like(&mut self, other: &Live) {
+        self.seen = Some(other.sight());
+    }
+
     /// The page area that scripts are told of.
     pub fn sight_size(&self) -> P {
         let l = self.sight();

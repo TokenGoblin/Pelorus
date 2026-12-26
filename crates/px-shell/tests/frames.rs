@@ -1030,7 +1030,7 @@ fn a_window_that_a_page_opened_tells_it_when_it_is_done() {
     // Nobody has pressed anything yet.
     assert_eq!(r.tabs(), (vec!["null".into()], "http://a.test/".into()));
     r.click(5, 5);
-    let first = "null false,true,,true";
+    let first = "null false,true,[object Window],true";
     let till = "till,amount,true,false,true";
     let shop = format!("{first} hellotrueb.test");
     assert_eq!(r.tabs().0, [shop.clone(), till.into()]);
@@ -1159,6 +1159,53 @@ fn a_form_that_is_gone_at_once_goes_to_a_frame_that_was_just_made() {
         "a.test/back?code=5",
     ];
     assert_eq!(*log.lock().unwrap(), asked);
+}
+
+/// Ways to pay open a window with nothing in it, write "please wait" there and send it on once
+/// they know where to.
+#[test]
+fn a_page_fills_the_window_that_it_has_opened_and_sends_it_on() {
+    let shop = "<title>shop</title><a id=go>pay</a><a id=paper style='position:absolute;top:100px'>\
+        bill</a><script>const at = w => { try { return w.location.href } catch (e) { return e.name } };\
+        go.onclick = () => {\
+          const w = window.open('', 'till', 'width=400,height=500');\
+          w.document.write('<title>wait</title><body style=\"margin:0;background:lime\"><p id=p>wait');\
+          w.document.close();\
+          const p = w.document.getElementById('p');\
+          p.textContent = [p.textContent, w.opener === window, w.closed, at(w), w.name,\
+            w.document.defaultView.opener === window, w.document.URL].join();\
+          w.document.title += '/' + p.textContent;\
+          setTimeout(() => { w.location = '//b.test/pay';\
+            const t = setInterval(() => { if (at(w) == 'SecurityError') { clearInterval(t);\
+              document.title = 'away ' + w.closed } }, 5) }, 50) };\
+        paper.onclick = () => { const w = window.open(); w.document.title = 'bill';\
+          w.document.body.innerHTML = '<a href=/thanks style=\"position:absolute;top:0;left:0\">on</a>\
+            <button style=\"position:absolute;top:50px;left:0\" onclick=\"opener.heard(document.title)\">b';\
+          w.heard = 1 };\
+        window.heard = t => document.title = 'heard ' + t</script>";
+    let (addr, _) = serve(&[
+        ("a.test/", "", &page(shop)),
+        ("a.test/thanks", "", "<title>thanks</title>"),
+        (
+            "b.test/pay",
+            "",
+            "<script>document.title = name + !!opener</script>",
+        ),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    r.click(5, 5);
+    let first = r.shell.tab_ids()[0];
+    r.shell.apply(px_ui::input::AppRequest::ActivateTab(first));
+    r.settle();
+    assert_eq!(r.tabs().0, ["away false", "tilltrue"]);
+    // One that stays: it is the reader's to use, and its script the page's to hear.
+    r.click(5, 105);
+    assert_eq!(r.tabs().0, ["away false", "bill", "tilltrue"]);
+    r.click(5, 55);
+    assert_eq!(r.tabs().0, ["heard bill", "bill", "tilltrue"]);
+    r.click(5, 5);
+    assert_eq!(r.tabs().0, ["heard bill", "thanks", "tilltrue"]);
+    assert_eq!(r.address(), "http://a.test/thanks");
 }
 
 #[test]

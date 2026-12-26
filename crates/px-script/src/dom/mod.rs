@@ -546,6 +546,13 @@ pub trait Outside: Easel {
         let _ = (frame, around, early);
         None
     }
+    /// Put an empty page of the page's own origin into the window that its script has just
+    /// opened by this number, with this name. `by` is the number of that script's page, and
+    /// what comes back is that of the new one's.
+    fn blank_window(&mut self, number: u32, name: &str, by: u32) -> Option<u32> {
+        let _ = (number, name, by);
+        None
+    }
     /// What the page is now was read in this mode.
     fn reads_as(&mut self, quirks: bool) {
         let _ = quirks;

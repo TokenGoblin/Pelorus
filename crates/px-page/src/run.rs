@@ -1110,6 +1110,11 @@ impl Outside for Around {
         self.page(None, |p| kin::blank(p, &self.2, &self.1, of, around))
     }
 
+    fn blank_window(&mut self, number: u32, name: &str, by: u32) -> Option<u32> {
+        let of = (number, name);
+        self.page(None, |p| kin::blank_window(p, &self.2, &self.1, of, by))
+    }
+
     fn reads_as(&mut self, quirks: bool) {
         self.page((), |p| {
             if let Some(doc) = &mut p.doc {

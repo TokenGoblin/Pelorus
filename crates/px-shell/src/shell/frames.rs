@@ -684,7 +684,7 @@ impl Shell {
     fn arrive_in(&mut self, page: DocId, frame: FrameNo, arrived: Arrived) {
         let id = self.new_doc_id();
         let top = self.root_of(page);
-        let Some((home, tab)) = self.docs.get(&top).map(|t| {
+        let Some((home, tab, group)) = self.docs.get(&top).map(|t| {
             let of = |s: Option<&Arc<Source>>| s.and_then(|s| s.origin());
             let (own, whole) = (of(arrived.from.as_ref()), of(t.from.as_ref()));
             let works = matches!(arrived.opening.shown, Shown::Work { .. });
@@ -697,7 +697,7 @@ impl Shell {
                 // Of an origin that is nobody else's.
                 None => format!("{}|#{}", t.site, id.0),
             };
-            (site, t.tab)
+            (site, t.tab, t.group)
         }) else {
             return;
         };
@@ -749,10 +749,11 @@ impl Shell {
             fragment: fragment.clone(),
             ..Target::web(&u)
         });
-        let home = arrived.home(tab.0);
+        let home = arrived.home(group);
         let (body, more) = (arrived.body.clone(), arrived.more);
         let mut doc = Doc::new(tab, arrived, load);
         doc.inside = Some((page, frame));
+        doc.group = group;
         doc.at = at;
         doc.ended = None;
         self.docs.insert(id, doc);

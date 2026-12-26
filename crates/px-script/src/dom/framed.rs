@@ -226,11 +226,15 @@ impl Page {
                 self.windows.close(Whom::Opened(number));
                 return Ok(None);
             }
+            let is_empty = address == "about:blank";
             self.ask(Ask::Open {
                 number,
                 address,
                 name: name.to_owned(),
             });
+            if is_empty {
+                self.fill_window(number, name);
+            }
             return Ok(Some(self.window_for(Whom::Opened(number))));
         }
         if !address.is_empty() || to == Whom::Beside {
@@ -320,8 +324,10 @@ impl host::FramedWindowHost for Page {
         }))
     }
 
-    fn opener(&mut self, _: H<FramedWindow>) -> R<Option<H<FramedWindow>>> {
-        Ok(None)
+    fn opener(&mut self, this: H<FramedWindow>) -> R<Option<WindowOrFramedWindow>> {
+        // Of others it is not known.
+        let is_ours = matches!(whom(this)?, Whom::Opened(_));
+        Ok(is_ours.then(|| WindowOrFramedWindow::Window(self.own_window())))
     }
 
     fn closed(&mut self, this: H<FramedWindow>) -> R<bool> {
@@ -379,7 +385,12 @@ impl host::FramedWindowHost for Page {
 }
 
 impl host::FramedLocationHost for Page {
-    fn href(&mut self, _: H<FramedLocation>) -> R<String> {
+    fn href(&mut self, this: H<FramedLocation>) -> R<String> {
+        // Scripts wait for the window to be somewhere else by looking at this.
+        let is_opened = Kind::of(this.index()) == Some(Kind::OpenedPlace);
+        if is_opened && self.is_empty_window(this.index() & super::NUMBER) {
+            return Ok("about:blank".to_owned());
+        }
         not_ours()
     }
 
