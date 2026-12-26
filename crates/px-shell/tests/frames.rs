@@ -141,6 +141,19 @@ impl Reader {
         self.shell.frame();
     }
 
+    /// Go on until the tabs are called this. A page of its own that waits for a moment may take
+    /// many on a computer that has much to do.
+    fn settle_to(&mut self, titles: &[&str]) {
+        for _ in 0..1000 {
+            self.settle();
+            if self.shell.tab_titles() == titles {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(self.shell.tab_titles(), titles);
+    }
+
     /// The colour at a point of the page area.
     fn colour(&mut self, x: i32, y: i32) -> [u8; 3] {
         let v = self.shell.view();
@@ -1080,9 +1093,7 @@ fn pages_that_want_to_be_apart_are_and_a_tab_of_the_readers_is_not_a_pages_to_cl
     assert_eq!(r.tabs().0, ["nulltrue", "null", "null"]);
     back(&mut r);
     r.click(5, 45);
-    std::thread::sleep(Duration::from_millis(40));
-    r.settle();
-    assert_eq!(r.tabs().0, ["still true", "null", "null"]);
+    r.settle_to(&["still true", "null", "null"]);
     // The page that opened one goes, and the other hears of it.
     let ids = r.shell.tab_ids();
     r.shell.apply(px_ui::input::AppRequest::CloseTab(ids[1]));
@@ -1254,9 +1265,7 @@ fn a_page_of_the_same_site_in_an_opened_window_is_reached_and_reaches_back() {
         r.settle();
     };
     r.click(5, 5);
-    std::thread::sleep(Duration::from_millis(60));
-    r.settle();
-    assert_eq!(r.tabs().0, ["#t=1true", "thanks#t=1true/"]);
+    r.settle_to(&["#t=1true", "thanks#t=1true/"]);
     to_first(&mut r);
     r.click(5, 105);
     for _ in 0..200 {
@@ -1314,12 +1323,9 @@ fn frames_of_one_site_find_each_other_in_a_page_of_another() {
         ("d.test/other", "", &other),
     ]);
     let mut r = Reader::at(addr, "http://a.test/");
-    std::thread::sleep(Duration::from_millis(80));
-    r.settle();
-    assert_eq!(
-        r.tabs().0,
-        ["number 2,true,true,false,true,true,false,true,true,to 7,8 \
-          other 1,true,false,false,false,false,false"]
+    r.settle_to(
+        &["number 2,true,true,false,true,true,false,true,true,to 7,8 \
+          other 1,true,false,false,false,false,false"],
     );
 }
 
@@ -1381,12 +1387,8 @@ fn a_frame_that_was_drawn_empty_shows_what_is_written_into_it_later() {
     );
     let (addr, _) = serve(&[("a.test/", "", &outer)]);
     let mut r = Reader::at(addr, "http://a.test/");
-    std::thread::sleep(Duration::from_millis(60));
-    r.settle();
-    std::thread::sleep(Duration::from_millis(30));
-    r.settle();
+    r.settle_to(&["200,100,200"]);
     assert_eq!(r.colour(10, 10), RED);
-    assert_eq!(r.shell.tab_titles(), ["200,100,200"]);
 }
 
 /// An editor of the older kind, whose page is written into its frame.

@@ -34,8 +34,14 @@ jobs:
         run: |
           $root = 'CABD2A79A1076A31F21D253635CB039D4329A5E8'
           reg delete HKLM\SOFTWARE\Policies\Microsoft\SystemCertificates\AuthRoot /v DisableRootAutoUpdate /f
-          foreach ($store in 'Root', 'AuthRoot') { certutil -delstore $store $root }
-          cargo test --locked -p px-sandbox --test roots_windows -- --include-ignored --nocapture --test-threads=1
+          # Whatever else runs on the machine may have Windows get it again. So it is taken out
+          # right before the test, and once more if somebody was quicker.
+          cargo test --locked -p px-sandbox --test roots_windows --no-run
+          foreach ($try in 1..3) {
+            foreach ($store in 'Root', 'AuthRoot') { certutil -delstore $store $root }
+            cargo test --locked -p px-sandbox --test roots_windows -- --include-ignored --nocapture --test-threads=1
+            if ($LASTEXITCODE -eq 0) { break }
+          }
           exit $LASTEXITCODE
       - name: Keep what was on the screen
         if: always()

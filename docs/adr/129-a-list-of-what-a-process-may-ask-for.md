@@ -66,6 +66,9 @@ page needs, and every call that a future kernel brings. Among them:
   processor. A driver would need a list of its own.
 - How many threads a process starts is not limited, and what the kernel needs for each does not
   count against its memory. A filter cannot count. It takes a cgroup (`pids.max`), which is open.
+- A confined process cannot be looked into by the reader's other programs either, nor written to
+  the disk when it dies (`PR_SET_DUMPABLE`), and so not by a test: what one has open is only
+  looked at by an administrator.
 - The sanitizers' own calls are refused as well. No test runs a confined process under one.
 
 ## Verification
