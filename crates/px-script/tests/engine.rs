@@ -1087,3 +1087,19 @@ fn what_is_made_with_new_has_the_prototype_it_should() {
         "true,a,b,c,d,e,f,,1,true,true",
     );
 }
+
+/// Without `u` a pattern is of units, also where it is written with escapes, as what looks for
+/// emojis is.
+#[test]
+fn a_pair_of_escapes_is_two_units_unless_told_otherwise() {
+    check(
+        r"[/\ud83d\ude00/.test('\u{1f600}'), /^\ud83d\ude00$/.exec('\u{1f600}')[0].length,
+           /\ud83d[\ude00-\ude4f]/.test('\u{1f600}'),
+           new RegExp('[\\ud83c\\udffb-\\udfff]').test('\udffc'),
+           /(?:\ud83c[\udffb-\udfff])?x/.exec('\u{1f3fb}x')[0].length,
+           /[\ud83d\ude00]/.exec('\u{1f600}')[0].length, /[\ud83d\ude00]/u.exec('\u{1f600}')[0].length,
+           /\\ud83d/.test('\\ud83d'), /\ud83d/.test('\u{1f600}'), /\ud83d/u.test('\u{1f600}'),
+           /(?<a>\ud83d\ude00)\k<a>/.test('\u{1f600}\u{1f600}'), /\ud83d+/.source].join()",
+        r"true,2,true,true,3,1,2,true,true,false,true,\ud83d+",
+    );
+}

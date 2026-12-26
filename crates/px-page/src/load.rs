@@ -56,15 +56,15 @@ use crate::policy::Rules;
 use crate::run::{Means, Place, Scripts};
 
 /// The longest stylesheet.
-pub const MAX_SHEET_BYTES: usize = 2 << 20;
+pub const MAX_SHEET_BYTES: usize = 16 << 20;
 /// The longest picture, as it is sent.
-pub const MAX_PICTURE_BYTES: usize = 8 << 20;
+pub const MAX_PICTURE_BYTES: usize = 32 << 20;
 /// The longest font file.
 pub const MAX_FONT_BYTES: usize = 8 << 20;
 /// The longest answer to a script.
 pub const MAX_DATA_BYTES: usize = 32 << 20;
 /// The longest script.
-pub const MAX_SCRIPT_BYTES: usize = 8 << 20;
+pub const MAX_SCRIPT_BYTES: usize = 32 << 20;
 /// The longest page.
 pub const MAX_PAGE_BYTES: usize = 64 << 20;
 /// The most stylesheets of one page, imported ones included.

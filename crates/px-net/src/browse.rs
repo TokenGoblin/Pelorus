@@ -59,11 +59,11 @@ pub use px_websec::reference::resolve;
 use px_websec::reference::starts_with_scheme;
 
 /// The largest stylesheet the loader hands back.
-pub const MAX_STYLESHEET_BYTES: usize = 2 << 20;
+pub const MAX_STYLESHEET_BYTES: usize = 16 << 20;
 
 /// The largest image body the loader hands back (compressed bytes; the decoder
 /// has its own pixel and memory caps).
-pub const MAX_IMAGE_BYTES: usize = 8 << 20;
+pub const MAX_IMAGE_BYTES: usize = 32 << 20;
 
 /// The largest web font body the loader hands back (the container as sent,
 /// compressed for WOFF/WOFF2; the font reader has its own caps on what it
@@ -71,7 +71,7 @@ pub const MAX_IMAGE_BYTES: usize = 8 << 20;
 pub const MAX_FONT_BYTES: usize = 8 << 20;
 
 /// The largest script the loader hands back.
-pub const MAX_SCRIPT_BYTES: usize = 8 << 20;
+pub const MAX_SCRIPT_BYTES: usize = 32 << 20;
 
 /// What kind of picture a body is, by its first bytes (never by its name or by
 /// the server's say-so alone).
