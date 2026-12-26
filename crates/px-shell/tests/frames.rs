@@ -1306,12 +1306,14 @@ fn frames_of_one_site_find_each_other_in_a_page_of_another() {
         'code' in f, !!f.nothing].join()";
     let number = format!(
         "<script>window.kept = 7; onmessage = e => {{ {look};\
+           e.source.postMessage('heard', '*'); onmessage = null;\
            top.postMessage('number ' + [seen, f[0] === window, f.code === e.source, e.data, f.code.kept], '*') }}\
          </script>"
     );
-    // It tells everybody, as those do that do not know who is who.
-    let code = "<script>window.kept = 8; const t = setInterval(() => { if (!parent.frames.number) return;\
-        clearInterval(t); for (let i = 0, w; w = parent.frames[i]; i++) if (w !== window)\
+    // It tells everybody, as those do that do not know who is who, until somebody has heard: the
+    // page in a frame may still be on its way.
+    let code = "<script>window.kept = 8; onmessage = () => clearInterval(t);\
+        const t = setInterval(() => { for (let i = 0, w; w = parent.frames[i]; i++) if (w !== window)\
           w.postMessage('to ' + w.kept, '*') }, 5)</script>";
     let other = format!(
         "<script>setTimeout(() => {{ {look}; top.postMessage('other ' + seen, '*') }}, 60)</script>"
