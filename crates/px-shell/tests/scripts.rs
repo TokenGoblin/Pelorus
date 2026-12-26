@@ -686,6 +686,93 @@ fn what_a_page_makes_before_it_is_shown_is_in_the_history_as_well() {
     assert_eq!(w.title(), "start", "the reader made none of them");
 }
 
+/// "See reviews" goes there and then up a little, for the header that covers the top.
+#[test]
+fn a_part_of_the_page_is_in_sight_as_soon_as_it_is_gone_to() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<title>x</title><body style='margin:0'><a id=a href=#two>x</a>\
+             <div style='height:900px'></div><p id=one style='margin:0'>1</p>\
+             <div style='height:900px'></div><p id=two style='margin:0'>2</p>\
+             <div style='height:900px'></div><script>onload = () => { const said = [];\
+             const say = () => said.push(Math.round(scrollY), location.hash,\
+               document.querySelector(':target').id);\
+             location.hash = 'one'; say(); a.click(); say(); scrollBy(0, -80);\
+             setTimeout(() => { say(); document.title = said.join() }, 50) }</script>",
+        )],
+        "/",
+    );
+    w.s.frame();
+    let said = w.title();
+    let at: Vec<&str> = said.split(',').collect();
+    let (one, two): (i32, i32) = (at[0].parse().unwrap(), at[3].parse().unwrap());
+    assert!(one >= 900 && two > one + 900, "{said}");
+    let rest = format!("{one},#one,one,{two},#two,two,{},#two,two", two - 80);
+    assert_eq!(said, rest);
+}
+
+/// Also while the page is still being read, and parts are named as text or as it is written in
+/// an address, by an id or by an old-fashioned name.
+#[test]
+fn a_script_goes_to_a_part_while_the_page_is_read() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<title>x</title><body style='margin:0'><a id=a href='#Gr%C3%B6%C3%9Fe'>x</a>\
+             <div style='height:900px'></div><p id=Gr&ouml;&szlig;e style='margin:0'>1</p>\
+             <div style='height:900px'></div><a name=old><b id=b>2</b></a><p id='&#xFFFD;x'>3</p>\
+             <div style='height:900px'></div><script>const said = [];\
+             const say = e => said.push(Math.abs(e.getBoundingClientRect().top) < 25,\
+               document.querySelector(':target') == e);\
+             a.click(); say(document.querySelector('p')); location.hash = 'old';\
+             say(document.getElementsByName('old')[0]); location.hash = '%FFx';\
+             say(document.querySelectorAll('p')[1]); location.hash = 'top'; said.push(scrollY);\
+             document.title = said.join()</script><div style='height:900px'></div>",
+        )],
+        "/",
+    );
+    w.s.frame();
+    assert_eq!(w.title(), "true,true,true,true,true,true,0");
+}
+
+/// "Skip to content" is for those who go by the keyboard, and goes past the menu for them. Who
+/// presses some words goes on from those.
+#[test]
+fn tab_goes_on_from_the_part_that_was_gone_to_or_pressed() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<title>x</title><body style='margin:0'><style>a, p { display: block; margin: 0;\
+             height: 20px } #main { height: 40px }</style><a id=skip href=#main>skip</a><a id=menu href=/m>menu</a>\
+             <p id=main><a id=first href=/f>first</a><a id=second href=/s>second</a></p>\
+             <p id=words>words</p><a id=last href=/l>last</a><p id=box tabindex=-1>box</p>\
+             <script>onfocus = 0; addEventListener('focusin', e => document.title = e.target.id)\
+             </script>",
+        )],
+        "/",
+    );
+    w.click(5, 10);
+    w.key(Key::Tab);
+    assert_eq!(w.title(), "first", "and not the menu");
+    w.click(5, 90);
+    w.key(Key::Tab);
+    assert_eq!(w.title(), "last");
+}
+
+/// A dialog has a place of its own in the history, and goes back when it is closed, each time.
+#[test]
+fn a_page_that_makes_a_place_when_it_is_told_of_one_hears_of_the_next() {
+    const PAGE: &str = "<title>x</title><script>let n = 0; onpopstate = () => {\
+        document.title = ++n; if (n < 3) { history.pushState(n, ''); history.back() } };\
+        onload = () => { history.pushState(0, ''); history.back() }</script>";
+    let w = open(&[("/", "", PAGE)], "/");
+    assert_eq!(w.title(), "3");
+}
+
 #[test]
 fn a_page_cannot_keep_the_reader_from_going_back() {
     let mut w = open(
@@ -2845,7 +2932,8 @@ fn what_tab_does_not_stop_at_can_have_the_keyboard() {
     w.click(20, 135);
     assert_eq!(w.title(), "out c,in l|l", "a link too");
     w.click(20, 300);
-    assert_eq!(w.title(), "out l|");
+    // It had led to the button.
+    assert_eq!(w.title(), "out l,in c,out c|");
 }
 
 /// A drawer that is put away with `inert` is there to be looked at only, and what the

@@ -7,9 +7,9 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use boa_engine::builtins::promise::{OperationType, Promise, PromiseState};
+use boa_engine::object::JsObject;
 use boa_engine::object::builtins::JsPromise;
-use boa_engine::object::{FunctionObjectBuilder, JsObject};
-use boa_engine::{Context, JsResult, JsValue, NativeFunction};
+use boa_engine::{Context, JsResult, JsValue};
 
 use super::events::{self, Event};
 use super::host::{EventTarget, rt};
@@ -74,18 +74,10 @@ pub(crate) fn track(ctx: &mut Context, promise: &JsObject<Promise>, what: Operat
         }
     };
     if late {
-        let f = NativeFunction::from_copy_closure(move |_, _, ctx| {
-            let page = boa::host_of::<Page>(ctx)?;
-            say(ctx, &page, id, "rejectionhandled")?;
-            Ok(JsValue::undefined())
+        crate::runtime::as_a_task(ctx, &page, move |ctx, page| {
+            say(ctx, page, id, "rejectionhandled").map(|_| ())
         });
-        soon(ctx, &page, f);
     }
-}
-
-fn soon(ctx: &mut Context, page: &Rc<RefCell<Page>>, f: NativeFunction) {
-    let f = FunctionObjectBuilder::new(ctx.realm(), f).build();
-    crate::runtime::after(page, 0, f.into());
 }
 
 /// Scripts have let go: "notify about rejected promises".
@@ -100,12 +92,7 @@ pub(crate) fn notify(ctx: &mut Context, page: &Rc<RefCell<Page>>) {
         let new = std::mem::take(&mut p.refused.new);
         p.refused.due.push_back(new);
     }
-    let f = NativeFunction::from_copy_closure(|_, _, ctx| {
-        let page = boa::host_of::<Page>(ctx)?;
-        tell(ctx, &page)?;
-        Ok(JsValue::undefined())
-    });
-    soon(ctx, page, f);
+    crate::runtime::as_a_task(ctx, page, tell);
 }
 
 fn tell(ctx: &mut Context, page: &Rc<RefCell<Page>>) -> JsResult<()> {

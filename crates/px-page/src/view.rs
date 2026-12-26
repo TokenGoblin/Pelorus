@@ -520,14 +520,16 @@ impl View {
     /// The reader came back to a place in the history that is this page.
     pub(crate) fn travel(&mut self, address: String, mark: Option<u32>) {
         // Coming back from elsewhere to the place it was left at is nothing to it.
-        if (&self.load.address, self.mark) != (&address, mark) {
-            self.with_scripts(|h| h.travel(&address, mark, true));
-        }
+        let is_other = (&self.load.address, self.mark) != (&address, mark);
         self.mark = mark;
         let fragment = address.split_once('#').map(|(_, f)| f.to_owned());
         self.live.aim_at(fragment);
         self.live.goes_by(&address);
-        self.load.address = address;
+        self.load.address.clone_from(&address);
+        // Last, since a page may go on to another place when it hears of it.
+        if is_other {
+            self.with_scripts(|h| h.travel(&address, mark, true));
+        }
     }
 
     /// Put it aside as it is, or go on with it.

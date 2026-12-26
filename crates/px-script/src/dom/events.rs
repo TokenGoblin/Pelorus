@@ -152,7 +152,10 @@ impl Fired {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Handler {
     Function(u64),
-    /// Script took it away. Without one of these it is what the content attribute says.
+    /// What the content attribute says: of the element itself, or for the window of this one.
+    Text(Option<NodeId>, String),
+    /// Script took it away. Without one of these it is what the content attribute said when
+    /// the page was read.
     Nothing,
 }
 
@@ -294,9 +297,15 @@ impl Listening {
         self.by.entry(at).or_default().push(listener);
     }
 
+    /// What was taken away gives up its place among the listeners.
     pub fn set_handler(&mut self, at: Key, event: &str, handler: Handler) {
+        if handler == Handler::Nothing {
+            let all = self.by.entry(at).or_default();
+            all.retain(|l| l.callee != Callee::Handler || l.kind != kind_of(event));
+        } else {
+            self.listen_with_handler(at, event);
+        }
         self.handlers.insert((at, event.to_owned()), handler);
-        self.listen_with_handler(at, event);
     }
 
     /// Everybody who listens to `at`, who does so no longer.
@@ -407,8 +416,11 @@ impl Page {
             return;
         };
         let at = self.home(Page::target_of(id), event);
-        self.events.handlers.remove(&(at, event.to_owned()));
-        self.events.listen_with_handler(at, event);
+        let handler = match self.attribute_of(id, name) {
+            Some(text) => Handler::Text((at != Page::target_of(id)).then_some(id), text),
+            None => Handler::Nothing,
+        };
+        self.events.set_handler(at, event, handler);
     }
 
     /// The element whose attributes are the handlers of a target, and the text of that for
@@ -899,14 +911,30 @@ pub(crate) fn handler_of(
         let p = page.borrow();
         let slot = (p.home(at, event), event.to_owned());
         let handler = p.events.handlers.get(&slot).cloned();
-        let text = p.handler_text(slot.0, event);
+        let text = match &handler {
+            Some(Handler::Text(id, text)) => {
+                let own = || p.node(H::<EventTarget>::new(slot.0.0, slot.0.1)).ok();
+                let of = id.filter(|id| p.arena.borrow().contains(*id)).or_else(own);
+                of.map(|id| (id, text.clone()))
+            }
+            Some(_) => None,
+            None => p.handler_text(slot.0, event),
+        };
         (slot, handler, text)
     };
     let (element, text) = match (handler, text) {
         (Some(Handler::Function(id)), _) => return boa::kept_value(ctx, id),
-        (Some(Handler::Nothing), _) | (None, None) => return Ok(JsValue::null()),
-        (None, Some(found)) => found,
+        (_, Some(found)) => found,
+        (_, None) => return Ok(JsValue::null()),
     };
+    // In a document that is in no window nothing runs.
+    let is_seen = {
+        let p = page.borrow();
+        p.document_of(element) == p.document_node()
+    };
+    if !is_seen {
+        return Ok(JsValue::null());
+    }
     let made = if page.borrow_mut().outside.allows_handler(&text) {
         compile(ctx, page, element, slot.0, event, &text)
     } else {
@@ -936,7 +964,8 @@ fn compile(
     let scopes = {
         let p = page.borrow();
         let document = p.document_of(element);
-        [Some(document), p.form_of(element), Some(element)]
+        let form = p.form_of(element).filter(|_| p.can_have_form(element));
+        [Some(document), form, Some(element)]
     };
     let empty = JsValue::from(JsObject::with_null_proto());
     let mut given = Vec::new();
@@ -982,13 +1011,12 @@ fn call_handler(
         return Ok(JsValue::undefined());
     };
     let of_error = kind == "error" && Kind::of(here.0) == Some(Kind::Window);
-    let args = if of_error {
-        let members = {
-            let mut p = page.borrow_mut();
-            p.event(event)
-                .map(|e| e.members.clone())
-                .unwrap_or_default()
-        };
+    let members = match page.borrow_mut().event(event) {
+        Ok(e) if of_error && e.interface == "ErrorEvent" => Some(e.members.clone()),
+        _ => None,
+    };
+    let of_error = members.is_some();
+    let args = if let Some(members) = members {
         let mut args = Vec::new();
         for name in ["message", "filename", "lineno", "colno", "error"] {
             let v = members.iter().find(|m| m.0 == name).map(|m| m.1.clone());

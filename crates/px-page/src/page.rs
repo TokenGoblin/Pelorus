@@ -43,7 +43,7 @@ use px_paint::fonts::LayoutFonts;
 use px_paint::frame::Area;
 use px_websec::csp::RequestKind;
 use px_websec::data_url::DataUrl;
-use px_websec::reference::{drive_path, file_url, percent_decode};
+use px_websec::reference::{drive_path, file_url, percent_decode, percent_text};
 use px_websec::referrer::ReferrerPolicy;
 
 const AU_PER_PX: i64 = 60;
@@ -785,6 +785,13 @@ fn links_of(arena: &px_dom::Arena) -> HashMap<px_dom::NodeId, Arc<Link>> {
 /// where each node that made a box or text starts. A rendered element that made
 /// neither (an empty `<a id=x></a>` is the common one) starts where the next
 /// thing in the document does.
+/// The part of a page that an address names, as it is written there or as it is meant (HTML,
+/// "find a potential indicated element"). `find` looks for an id, or for the name of an `a`.
+pub fn part_named<T>(fragment: &str, find: impl Fn(&str, bool) -> Option<T>) -> Option<T> {
+    let any = |name: &str| find(name, true).or_else(|| find(name, false));
+    any(fragment).or_else(|| any(&percent_text(fragment)))
+}
+
 fn anchors_of(
     arena: &px_dom::Arena,
     root: &StyleRoot,
@@ -2328,21 +2335,15 @@ impl Laid {
         if fragment.is_empty() {
             return Some(top);
         }
-        let find = |name: &str| {
-            let named = |by_id: bool| {
-                self.drawn()
-                    .anchors
-                    .iter()
-                    .find(|a| a.by_id == by_id && a.name == name)
-            };
-            named(true).or_else(|| named(false))
+        let named = |name: &str, by_id: bool| {
+            let mut all = self.drawn().anchors.iter();
+            all.find(|a| a.by_id == by_id && a.name == name)
         };
-        let decoded = percent_decode(fragment);
-        if let Some(a) = find(fragment).or_else(|| find(decoded.as_deref()?)) {
+        if let Some(a) = part_named(fragment, named) {
             return a.at;
         }
-        decoded
-            .is_some_and(|d| d.eq_ignore_ascii_case("top"))
+        percent_text(fragment)
+            .eq_ignore_ascii_case("top")
             .then_some(top)
     }
 

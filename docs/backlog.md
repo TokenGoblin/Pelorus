@@ -139,16 +139,6 @@ Format: one entry per defect.
   suite green on all forty sites") has nowhere to execute.
 - **Why deferred:** it depends on the site list, which is the user's to write.
 
-## No test asserts the content process's environment is empty
-
-- **Found in:** phase 1, audit 001 finding 10
-- **Belongs to:** phase 2
-- **What:** `env_clear()` appears exactly once — at the call site. Nothing
-  asserts the child sees an empty environment, and it is currently the *only*
-  enforcement of invariant 1's "no ambient authority" before the sandbox
-  exists.
-- **Why deferred:** phase 2 is building the spawn path and will own this.
-
 ## px-css cannot be forbid(unsafe_code) — a hard rule will have to bend
 
 - **Found in:** phase 1, `docs/research/stylo-requirements.md`

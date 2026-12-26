@@ -17,7 +17,7 @@ use px_ipc::page::{
 use px_layout::scroll::Positions;
 use px_script::{Ask, Fired, Member, Target, Writing};
 use px_ui::input::Modifiers;
-use px_websec::reference::percent_decode;
+use px_websec::reference::percent_text;
 use px_websec::storage;
 
 use crate::forms::{Did, News};
@@ -503,12 +503,8 @@ impl View {
                     replace,
                     mark,
                 });
-                if let Some(old) = old {
-                    let fragment = address.split_once('#').map(|(_, f)| f.to_owned());
-                    self.live.go_to(Some(fragment.unwrap_or_default()));
-                    if old != address {
-                        self.with_scripts(|h| h.hash_changed(&old, &address));
-                    }
+                if let Some(old) = old.filter(|o| *o != address) {
+                    self.with_scripts(|h| h.hash_changed(&old, &address));
                 }
             }
             Ask::Fire { node, event } => {
@@ -752,7 +748,7 @@ impl View {
     /// Run what a `javascript:` address says.
     pub(crate) fn run_address(&mut self, href: &str) {
         let text = href.split_once(':').map_or("", |(_, t)| t);
-        let text = percent_decode(text).unwrap_or_else(|| text.to_owned());
+        let text = percent_text(text);
         if self.live.res.rules.allows_address(&text) {
             self.with_scripts(|h| h.eval(&text));
         }

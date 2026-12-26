@@ -232,6 +232,19 @@ const INPUT_TYPES: &[&str] = &[
 // ---- forms and what is in them ----------------------------------------------
 
 impl Page {
+    /// Whether an element is one of those that belong to a form (HTML, "form-associated
+    /// element").
+    pub fn can_have_form(&self, id: NodeId) -> bool {
+        const ALL: [&str; 8] = [
+            "button", "fieldset", "img", "input", "object", "output", "select", "textarea",
+        ];
+        let arena = self.arena.borrow();
+        let name = arena.get(id).and_then(px_dom::Node::element_name);
+        name.is_some_and(|n| {
+            *n.ns == *px_dom::HTML && (ALL.contains(&&*n.local) || n.local.contains('-'))
+        })
+    }
+
     /// The form an element belongs to.
     pub fn form_of(&self, id: NodeId) -> Option<NodeId> {
         if self.is_connected_node(id)
@@ -734,9 +747,36 @@ pub(crate) fn activate(ctx: &mut Context, page: &Rc<RefCell<Page>>, node: NodeId
     match form {
         Some(form) => send_filled_in(ctx, page, form, Some(node)),
         None => {
-            page.borrow_mut().ask(Ask::Activate { node });
+            let mut p = page.borrow_mut();
+            // To another part of the page a link leads at once.
+            match p.part_that_links(node) {
+                Some(to) => p.go_to(to, false),
+                None => p.ask(Ask::Activate { node }),
+            }
             Ok(())
         }
+    }
+}
+
+impl Page {
+    /// Where a link leads that is within the page.
+    fn part_that_links(&self, node: NodeId) -> Option<url::Url> {
+        let is_link = self.is_html(node, "a") || self.is_html(node, "area");
+        let says = |name: &str| self.attribute_of(node, name);
+        let is_plain = says("target").is_none_or(|t| t.is_empty()) && says("download").is_none();
+        let href = says("href").filter(|_| is_link && is_plain)?;
+        let arena = self.arena.borrow();
+        let elsewhere = |n: NodeId| {
+            let is_base = arena.get(n).is_some_and(|n| n.is_html("base"));
+            is_base && arena.attribute(n, "target").is_some()
+        };
+        if arena.descendants(arena.document()).any(elsewhere) {
+            return None;
+        }
+        let to = self.resolve_url(&href)?;
+        to.fragment()?;
+        let whole = to.as_str().split('#').next();
+        (whole == Some(&*self.without_fragment())).then_some(to)
     }
 }
 

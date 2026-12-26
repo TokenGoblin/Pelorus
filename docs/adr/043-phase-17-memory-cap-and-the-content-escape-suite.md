@@ -83,3 +83,11 @@ syscall audit, and "memory cap kills a runaway tab and only that tab". Going in:
   out of RAM before a tab reaches the cap can still OOM.
 - Array-heavy scripts grow slowly enough that the watchdog ends them before the
   cap on an unoptimised build; the cap is still a hard ceiling.
+
+## Added on 2026-12-26: one heap
+
+A process with a page of nothing in it mapped 370 MiB, and up to 440: four threads with a heap of the C
+library's own, 64 MiB of addresses each, and nothing in them. Under a cap that counts addresses that
+is a third of what a page may have. So the process is started with `MALLOC_ARENA_MAX=1`, which is
+all that is in its environment: every thread allocates from one heap. `RLIMIT_AS` and the figure stay
+as they are. `sandbox_pages_sites_do_not_share_a_process_and_a_closed_one_leaves_none` looks at both.

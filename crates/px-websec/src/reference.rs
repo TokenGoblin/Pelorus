@@ -33,22 +33,36 @@ pub fn starts_with_scheme(s: &str) -> bool {
 /// `None`).
 #[must_use]
 pub fn percent_decode(s: &str) -> Option<String> {
+    String::from_utf8(percent_bytes(s)).ok()
+}
+
+/// The same with U+FFFD for what is no text, as the parts of a page are named by an address
+/// (HTML, "the indicated part of the document").
+#[must_use]
+pub fn percent_text(s: &str) -> String {
+    String::from_utf8_lossy(&percent_bytes(s)).into_owned()
+}
+
+/// The bytes that `s` stands for (URL, "percent-decode").
+#[must_use]
+pub fn percent_bytes(s: &str) -> Vec<u8> {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b.get(i) == Some(&b'%')
-            && let Some(h) = s.get(i + 1..i + 3)
-            && let Ok(v) = u8::from_str_radix(h, 16)
-        {
-            out.push(v);
-            i += 3;
-        } else {
-            out.push(*b.get(i)?);
-            i += 1;
+    let mut i = 0usize;
+    while let Some(&c) = b.get(i) {
+        if c == b'%' {
+            let hi = b.get(i + 1).and_then(|&h| (h as char).to_digit(16));
+            let lo = b.get(i + 2).and_then(|&l| (l as char).to_digit(16));
+            if let (Some(hi), Some(lo)) = (hi, lo) {
+                out.push((hi * 16 + lo) as u8);
+                i += 3;
+                continue;
+            }
         }
+        out.push(c);
+        i += 1;
     }
-    String::from_utf8(out).ok()
+    out
 }
 
 /// `file://` + an absolute path, as a URL a CSS engine can resolve against.

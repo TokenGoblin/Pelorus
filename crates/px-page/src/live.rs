@@ -17,7 +17,7 @@ use px_dom::form::Forms;
 use px_ipc::page::{CookieText, FromPage, Look, PageId, Scrolled};
 use px_layout::scroll::Positions;
 use px_script::Pace;
-use px_websec::reference::percent_decode;
+use px_websec::reference::percent_text;
 
 use crate::ahead::Ahead;
 use crate::boards::Boards;
@@ -65,6 +65,8 @@ pub(crate) struct Live {
     pub place: Option<Scrolled>,
     /// The fragment to scroll to then.
     pub seek: Option<String>,
+    /// A script went there, which is not to wait until all of the page is there.
+    by_script: bool,
     /// The one that the address names, which stays that.
     aim: Option<String>,
     /// It is to be painted again.
@@ -337,7 +339,14 @@ impl Live {
     pub fn go_to(&mut self, fragment: Option<String>) {
         self.aim_at(fragment.clone());
         self.seek = fragment;
+        self.by_script = false;
         self.dirty = true;
+    }
+
+    /// The same by a script, which finds the page there at once.
+    pub fn goes_to(&mut self, fragment: &str) {
+        self.go_to(Some(fragment.to_owned()));
+        self.by_script = true;
     }
 
     /// The address names this now, or nothing.
@@ -349,15 +358,17 @@ impl Live {
         }
     }
 
-    /// The element with the id that the address names, as it is written there or as it is
-    /// meant.
+    /// The element that the address names.
     fn target(&self, arena: &px_dom::Arena) -> Option<NodeId> {
         let name = self.aim.as_deref()?;
-        let find = |name: &str| {
+        page::part_named(name, |name, by_id| {
             let mut all = arena.descendants(arena.document());
-            all.find(|n| arena.attribute(*n, "id") == Some(name))
-        };
-        find(name).or_else(|| find(&percent_decode(name).filter(|n| n != name)?))
+            let has = |n: &NodeId, what: &str| arena.attribute(*n, what) == Some(name);
+            all.find(|n| match by_id {
+                true => has(n, "id"),
+                false => arena.get(*n).is_some_and(|e| e.is_html("a")) && has(n, "name"),
+            })
+        })
     }
 
     /// The pointer is on this element now, or on none, and pressed on this one.
@@ -491,7 +502,7 @@ impl Live {
         let (Some(name), Some(filling)) = (&self.seek, &mut self.filling) else {
             return false;
         };
-        let any = filling.reveal(name) || percent_decode(name).is_some_and(|n| filling.reveal(&n));
+        let any = filling.reveal(name) || filling.reveal(&percent_text(name));
         if any {
             self.fold();
         }
@@ -796,6 +807,10 @@ impl Live {
     fn arrange(&mut self) {
         // Not before there is all of it.
         if !self.ready {
+            let is_there = |f: &String| self.laid.as_ref().is_some_and(|l| l.anchor(f).is_some());
+            if self.by_script && self.seek.as_ref().is_some_and(is_there) {
+                self.come_to_part(Pace::Auto);
+            }
             return;
         }
         let view = self.sight_size();
@@ -815,18 +830,29 @@ impl Live {
             laid.clamp(&mut self.scroll, view);
             self.dirty = true;
         }
-        if let Some(fragment) = self.seek.take() {
-            let pace = if self.arranged {
-                Pace::Auto
-            } else {
-                Pace::Instant
-            };
-            self.scroll_at(pace, None, |laid, at, view| {
-                laid.seek(&fragment, at, view);
-            });
-            self.dirty = true;
-        }
+        self.come_to_part(if self.arranged {
+            Pace::Auto
+        } else {
+            Pace::Instant
+        });
         self.arranged = true;
+    }
+
+    /// Bring the part that is waited for into sight.
+    fn come_to_part(&mut self, pace: Pace) {
+        let Some(fragment) = self.seek.take() else {
+            return;
+        };
+        self.scroll_at(pace, None, |laid, at, view| {
+            laid.seek(&fragment, at, view);
+        });
+        let to = self.doc.as_ref().map(|d| self.target(&d.arena.borrow()));
+        if let (Some(Some(to)), Some(filling)) = (to, &mut self.filling)
+            && filling.go_on_from(to)
+        {
+            self.restyle();
+        }
+        self.dirty = true;
     }
 
     // -- scrolling ------------------------------------------------------------------

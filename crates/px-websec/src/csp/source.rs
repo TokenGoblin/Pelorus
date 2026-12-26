@@ -12,6 +12,7 @@
 
 use super::sha2;
 use super::url::{CspUrl, Origin, default_port, is_ip_literal};
+use crate::reference::percent_bytes;
 
 /// A hash algorithm CSP allows in hash-source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -333,26 +334,6 @@ fn is_network_scheme(s: &str) -> bool {
     matches!(s, "ftp" | "http" | "https" | "ws" | "wss")
 }
 
-fn percent_decode(s: &str) -> Vec<u8> {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0usize;
-    while let Some(&c) = b.get(i) {
-        if c == b'%' {
-            let hi = b.get(i + 1).and_then(|&h| (h as char).to_digit(16));
-            let lo = b.get(i + 2).and_then(|&l| (l as char).to_digit(16));
-            if let (Some(hi), Some(lo)) = (hi, lo) {
-                out.push((hi * 16 + lo) as u8);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(c);
-        i += 1;
-    }
-    out
-}
-
 /// CSP3 §6.7.2.12 path-part matching. A policy path ending in `/` is a
 /// prefix match on whole segments; otherwise it is exact. Segments are
 /// compared after percent-decoding (the split happens first, so `%2F` does
@@ -377,7 +358,7 @@ pub fn path_part_matches(policy_path: &str, url_path: &str) -> bool {
     }
     a.iter()
         .zip(b.iter())
-        .all(|(x, y)| percent_decode(x) == percent_decode(y))
+        .all(|(x, y)| percent_bytes(x) == percent_bytes(y))
 }
 
 /// CSP3 §6.7.2.9 host-part matching. A wildcard never matches an IP

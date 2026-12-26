@@ -143,6 +143,9 @@ pub struct Problem {
 pub struct Filling {
     forms: Forms,
     focus: Option<Focus>,
+    /// Where Tab goes on from while nothing has the keyboard: what was pressed last, or the
+    /// part of the page that was gone to (HTML, "sequential focus navigation starting point").
+    from: Option<NodeId>,
     /// The text of the field that has the keyboard.
     edit: TextEdit,
     /// What is chosen in the others, in bytes: from its start to where the caret is.
@@ -178,6 +181,7 @@ impl Filling {
         Filling {
             forms,
             focus: None,
+            from: None,
             edit: TextEdit::default(),
             chosen: BTreeMap::new(),
             scrolls: BTreeMap::new(),
@@ -378,6 +382,7 @@ impl Filling {
 
     /// Go in with Tab, at the beginning or the end.
     pub fn come_in(&mut self, back: bool, at: At<'_>) -> Did {
+        self.from = None;
         self.focus_on(None, false);
         match self.tab(back, at) {
             Did::Taken => Did::Restyle,
@@ -457,6 +462,11 @@ impl Filling {
             let (before, after) = self.forms.stops_around(f.node, &stops);
             next = if back { before } else { after };
         }
+        if let (None, None, Some(from)) = (here, self.focus, self.from) {
+            let [before, after] = Self::stops_beside(from, &stops, at.laid);
+            next = if back { before } else { after };
+        }
+        self.from = None;
         // Out of a dialog that has to be answered there is only the way around in it.
         if at.laid.has_modal() {
             let end = if back { stops.last() } else { stops.first() };
@@ -470,6 +480,32 @@ impl Filling {
     }
 
     // -- changes ------------------------------------------------------------------
+
+    /// A part of the page has been gone to: it has the keyboard if it can, and Tab goes on from
+    /// there in any case.
+    /// Whether what has the keyboard is another than before.
+    pub fn go_on_from(&mut self, node: NodeId) -> bool {
+        let it = Some(node).filter(|n| self.takes_focus(*n));
+        self.from = Some(node);
+        self.give_focus(it, None)
+    }
+
+    /// The stops before and after a node in the document.
+    fn stops_beside(node: NodeId, stops: &[NodeId], laid: &Laid) -> [Option<NodeId>; 2] {
+        let arena = &laid.kept.arena;
+        let (mut before, mut is_past) = (None, false);
+        for n in arena.descendants(arena.document()) {
+            is_past |= n == node;
+            if !stops.contains(&n) {
+                continue;
+            }
+            if is_past {
+                return [before, Some(n)];
+            }
+            before = Some(n);
+        }
+        [before, None]
+    }
 
     /// What was changed since this was last asked.
     pub fn take_news(&mut self) -> Vec<News> {
@@ -1095,6 +1131,7 @@ impl Filling {
                 };
             }
             let had = self.note.take().is_some();
+            self.from = node;
             // What is pressed has the keyboard, or whatever around it can. A press on nothing
             // in particular takes it back to the page.
             let near = match node {

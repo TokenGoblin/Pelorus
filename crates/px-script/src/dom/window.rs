@@ -45,6 +45,7 @@ impl Page {
                 self.goes_on();
             }
             self.history_state = rt::ScriptValue::Null;
+            self.outside.goes_to(to.fragment().unwrap_or_default());
             let mark = self.mark_place();
             // That it is another place it hears at once, and what is another later.
             self.later(super::Due::Popped);

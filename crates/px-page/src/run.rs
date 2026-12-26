@@ -974,10 +974,14 @@ impl Outside for Around {
         })
     }
 
+    fn goes_to(&mut self, fragment: &str) {
+        self.page((), |p| p.goes_to(fragment));
+    }
+
     fn scrolled(&mut self) -> (f64, f64) {
         // At its beginning it stays there.
         self.page((), |p| {
-            if p.scroll.document != (0, 0) {
+            if p.scroll.document != (0, 0) || p.seek.is_some() {
                 p.lay_out();
             }
         });

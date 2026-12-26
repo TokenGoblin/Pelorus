@@ -643,6 +643,10 @@ pub trait Outside: Easel {
         let _ = (x, y);
         None
     }
+    /// The address names this part of the page from now on, which is to be in sight.
+    fn goes_to(&mut self, fragment: &str) {
+        let _ = fragment;
+    }
     fn sight(&mut self) -> Sight;
     /// How far the page is scrolled, once what has changed above what is seen has moved it.
     fn scrolled(&mut self) -> (f64, f64) {

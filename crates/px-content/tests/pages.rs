@@ -276,6 +276,12 @@ fn sandbox_pages_sites_do_not_share_a_process_and_a_closed_one_leaves_none() {
         };
         says("NoNewPrivs:", "1");
         says("Seccomp:", "2");
+        // What a page of nothing maps is not there for one that needs it.
+        let peak = status.lines().find_map(|l| l.strip_prefix("VmPeak:"));
+        let peak = peak.unwrap().trim().trim_end_matches(" kB");
+        assert!(peak.parse::<u32>().unwrap() < 256 << 10, "{peak}");
+        let own = std::fs::read(format!("/proc/{id}/environ")).unwrap();
+        assert_eq!(own, b"MALLOC_ARENA_MAX=1\0", "nothing of the window's own");
     }
     key(&mut s, &mut w, Key::Char('w'), true);
     s.frame();

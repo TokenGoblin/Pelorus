@@ -346,6 +346,28 @@ fn handler_attributes_are_functions_of_the_page() {
     );
 }
 
+/// A page hears of a press in the order in which it began to listen, whether it did so in the
+/// markup or from a script. What it takes away has no place any more.
+#[test]
+fn handlers_have_the_place_they_were_given_last() {
+    const PAGE: &str = "<button id=b onclick='said.push(1)'></button><template id=t><a onclick='said.push(9)'></a></template>\
+         <form id=f><div id=d onclick='said.push(typeof elements)'></div><input id=i onclick='said.push(typeof elements)'></form>";
+    const JS: &str = "var said = []; const hear = n => b.addEventListener('click', () => said.push(n));\
+         hear(2); b.onclick = null; hear(3); b.onclick = () => said.push(4); hear(5);\
+         b.setAttribute('onclick', 'said.push(6)'); b.click();\
+         b.removeAttribute('onclick'); hear(7); b.setAttribute('onclick', 'said.push(8)'); b.click();\
+         d.click(); i.click();\
+         const other = document.createElement('body'); other.setAttribute('onerror', 'x');\
+         said.push(onerror == other.onerror, String(onerror));\
+         let n = 0; onerror = function() { n = arguments.length; return true };\
+         const e = new Event('error', { cancelable: true }); dispatchEvent(e); said.push(n, e.defaultPrevented);\
+         const doc = new DOMParser().parseFromString('<p onclick=\"said.push(9)\">', 'text/html');\
+         doc.querySelector('p').click(); said.push(doc.querySelector('p').onclick); said.join()";
+    let expected = "2,3,6,5,2,3,5,7,8,undefined,object,true,\
+         function onerror(event, source, lineno, colno, error) {\nx\n},1,false,";
+    check(PAGE, JS, expected);
+}
+
 #[test]
 fn an_error_in_one_listener_is_reported_and_the_next_one_runs() {
     let mut p = Page::new("<p id=x>");

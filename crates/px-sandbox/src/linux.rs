@@ -290,6 +290,9 @@ pub(crate) fn spawn(executable: &std::path::Path, policy: &Policy) -> Result<Spa
         // a broker's environment routinely carries tokens on a developer or CI
         // machine.
         .env_clear()
+        // The C library's allocator maps 64 MiB ahead for every thread, which count under the
+        // cap whether or not they are used. One heap for all of them leaves that to the page.
+        .env("MALLOC_ARENA_MAX", "1")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         // stderr is inherited on purpose: a content process's diagnostics
