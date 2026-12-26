@@ -85,7 +85,7 @@ impl Reader {
     fn new(addr: SocketAddr, start: &[&str], size: Size, theme: Theme) -> Reader {
         let mut net = Net::default();
         net.connect_to = Some(addr);
-        let start: Vec<_> = start.iter().map(|u| Target::web(*u)).collect();
+        let start: Vec<_> = start.iter().map(|u| Target::web(u)).collect();
         let pages = Box::new(Local::default());
         let shell = Shell::new(size, PlatformConfig::desktop(), theme, &start, net, pages);
         let screen = Screen(size);

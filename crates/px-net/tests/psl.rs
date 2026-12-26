@@ -317,3 +317,15 @@ fn sha256_hex(input: &[u8]) -> String {
 
     h.iter().map(|word| format!("{word:08x}")).collect()
 }
+
+/// The list has some suffixes in their own letters, and hosts never are.
+#[test]
+fn a_suffix_in_other_letters_is_one() {
+    let psl = PublicSuffixList::shipped().expect("the list");
+    let of = |host: &str| psl.registrable_domain(host);
+    // Two companies under what is Chinese for that, in China.
+    let (one, two) = ("a.xn--55qx5d.cn", "b.xn--55qx5d.cn");
+    assert_eq!(of("www.a.xn--55qx5d.cn").as_deref(), Some(one));
+    assert_eq!(of(two).as_deref(), Some(two));
+    assert_eq!(of("xn--55qx5d.cn"), None);
+}

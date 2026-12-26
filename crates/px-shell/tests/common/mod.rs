@@ -1,7 +1,7 @@
 //! What the tests of the window share: a page as it is once all of it is here.
 #![allow(dead_code)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use px_page::Local;
@@ -95,4 +95,17 @@ pub fn file(path: PathBuf) -> Page {
 /// A page from the web.
 pub fn web(net: Net, url: &str) -> Page {
     load(net, Target::web(url))
+}
+
+/// Close a window, and wait until its profile is nobody's: a load that nobody wants any more has
+/// it until it is done.
+pub fn close(s: Shell, profile: &Path) {
+    drop(s);
+    let end = Instant::now() + Duration::from_secs(20);
+    while let Err(px_store::profile::ProfileError::InUse) =
+        px_store::profile::Profile::open(profile)
+    {
+        assert!(Instant::now() < end, "somebody keeps the profile");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }

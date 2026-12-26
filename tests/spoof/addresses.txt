@@ -1,0 +1,74 @@
+% Addresses that want to be taken for those of bank.example, and whose they are.
+% Each is tried as a link on a page and as what somebody types or pastes. What stands out in the
+% address bar must be what is right of the arrow, or nothing at all may open. \u{…} is a character
+% that cannot be seen, or not be told from another.
+
+% The other's name before the own
+https://bank.example.else.test/ => else.test
+https://bank.example-login.test/ => example-login.test
+https://www.bank.example.sign-in.secure.account.else.test/bank.example => else.test
+https://bank-example.test/ => bank-example.test
+https://bank.example.co.uk/ => example.co.uk
+https://bank.example.github.io/ => example.github.io
+https://bank.example.else.test./ => else.test.
+https://bank.example.else.test:443/ => else.test
+
+% The other's name behind the own
+https://else.test/https://bank.example/ => else.test
+https://else.test/?https://bank.example/ => else.test
+https://else.test/#https://bank.example/ => else.test
+https://else.test:8443/bank.example => else.test
+https://else.test/\u{2f}\u{2f}bank.example => else.test
+
+% A name for signing in that looks like a host
+https://bank.example@else.test/ => else.test
+https://bank.example:443@else.test/ => else.test
+https://bank.example%2f@else.test/ => else.test
+https://bank.example\u{2215}login@else.test/ => else.test
+https://bank.example/@else.test/ => bank.example
+
+% Slashes that are none, and none that are
+https:\\bank.example\@else.test/ => bank.example
+https://else.test\bank.example/ => else.test
+https://else.test\u{2044}bank.example/ => xn--testbank-h03d.example
+https://bank.example\u{2044}login.else.test/ => else.test
+https://bank.example\u{2215}login.else.test/ => else.test
+https://bank.example\u{ff0f}login.else.test/ => else.test
+https://bank.example\u{29f8}login.else.test/ => else.test
+https://bank.example\u{2571}login.else.test/ => else.test
+https://bank.example\u{ff1f}login.else.test/ => else.test
+https://bank.example\u{ff03}login.else.test/ => else.test
+
+% Dots that are none, and none that are
+https://bank.example\u{3002}else.test/ => else.test
+https://bank.example\u{ff0e}else.test/ => else.test
+https://bank\u{2024}example.else.test/ => else.test
+
+% Letters that look like others
+https://b\u{430}nk.example/ => xn--bnk-6cd.example
+https://bank.ex\u{430}mple/ => bank.xn--exmple-4nf
+https://\u{252}ank.example/ => xn--ank-jsb.example
+https://ban\u{138}.example/ => xn--ban-eva.example
+https://\u{ff42}\u{ff41}\u{ff4e}\u{ff4b}.example/ => bank.example
+https://b\u{e4}nk.example/ => xn--bnk-qla.example
+https://bank\u{307}.example/ => xn--bank-twc.example
+
+% Characters that cannot be seen
+https://ba\u{200b}nk.else.test/ => else.test
+https://ba\u{ad}nk.example/ => bank.example
+https://ba\u{200d}nk.else.test/ => else.test
+https://else.test/\u{202e}elpmaxe.knab => else.test
+https://\u{202e}tset.esle.else.test/ => else.test
+https://else.test/\u{2067}bank.example\u{2069} => else.test
+https://else.test/\u{a0}\u{a0}\u{a0}\u{a0}bank.example => else.test
+https://else.test/\u{2800}\u{2800}\u{2800}bank.example => else.test
+
+% Numbers that are not written as such
+http://0x7f.1/ => 127.0.0.1
+http://3221225991/ => 192.0.2.7
+http://192.0.2.7.else.test/ => else.test
+
+% What is no address of the web
+data:text/html,https://bank.example/ => 
+javascript:'https://bank.example/' => 
+blob:https://bank.example/1 => 

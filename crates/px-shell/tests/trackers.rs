@@ -176,7 +176,7 @@ fn the_switch_is_on_until_it_is_turned_off_and_stays_where_it_is_put() {
     s.apply(AppRequest::Reload);
     common::settle(&mut s);
     assert_eq!(hosts(&seen), ALL);
-    drop(s);
+    common::close(s, &dir);
     let mut s = open(addr, Some(&dir), "http://www.site.test/p");
     assert_eq!(hosts(&seen), ALL);
     set(&mut s, true);

@@ -593,7 +593,7 @@ fn paint_places(p: &mut Painter, chrome: &Chrome) {
         under(p, r.row, go);
         let title = text::fit(p.shaper, place.name(), size * k, r.title.w * k);
         p.text(&title, size, r.title.x, r.title, rgb(c.text, 255));
-        let url = text::fit(p.shaper, shown(&place.url), small * k, r.address.w * k);
+        let url = text::fit_address(p.shaper, shown(&place.url), small * k, r.address.w * k);
         p.text(&url, small, r.address.x, r.address, rgb(c.muted, 255));
         if on(go) || on(change) || on(forget) {
             if !r.change.is_empty() {
@@ -766,7 +766,7 @@ fn paint_question(p: &mut Painter, chrome: &Chrome) {
     for (at, line) in &l.ask {
         p.text(line, size, at.x, *at, text);
     }
-    let site = text::fit(p.shaper, &q.site, lay::TEXT_ADDRESS * k, l.site.w * k);
+    let site = text::fit_end(p.shaper, &q.site, lay::TEXT_ADDRESS * k, l.site.w * k);
     p.text(&site, lay::TEXT_ADDRESS, l.site.x, l.site, rgb(c.blue, 255));
     if !l.quote.is_empty() {
         p.squircle(l.quote, 9, rgb(c.surfaces.hairline, 130));
@@ -809,7 +809,7 @@ fn paint_saying(p: &mut Painter, chrome: &Chrome) {
     let (size, text) = (lay::TEXT_CHROME, rgb(c.text, 255));
     let [head, yes, no] = said.wanted.words();
     p.text(head, size, l.head.x, l.head, rgb(c.muted, 255));
-    let site = text::fit(p.shaper, &said.site, lay::TEXT_ADDRESS * k, l.site.w * k);
+    let site = text::fit_end(p.shaper, &said.site, lay::TEXT_ADDRESS * k, l.site.w * k);
     p.text(&site, lay::TEXT_ADDRESS, l.site.x, l.site, rgb(c.blue, 255));
     if !l.quote.is_empty() {
         // In a box are the page's words only.
@@ -885,7 +885,7 @@ fn paint_offers(p: &mut Painter, chrome: &Chrome) {
         let title = text::fit(p.shaper, place.name(), size * k, half * k);
         let w = p.text(&title, size, r.x + 9, *r, rgb(c.text, 255));
         if !place.title.is_empty() {
-            let url = text::fit(p.shaper, shown(&place.url), small * k, half * k);
+            let url = text::fit_address(p.shaper, shown(&place.url), small * k, half * k);
             p.text(&url, small, r.x + 9 + w + 14, *r, rgb(c.muted, 255));
         }
     }
@@ -1263,7 +1263,12 @@ fn paint_address(p: &mut Painter, chrome: &Chrome, layout: &Layout) {
         let base = text::baseline_in(p.shaper, lay::TEXT_ADDRESS * k, f.y * k, f.h * k);
         let shown = a.display();
         let note = (!shown.note.is_empty()).then(|| (format!("{}  ", shown.note), c.muted));
-        let parts = shown.segments.iter().map(|seg| {
+        let noted = note.as_ref().map_or(0, |(words, _)| {
+            text::width_px(p.shaper, words, lay::TEXT_ADDRESS * k)
+        });
+        let room = band.w * k - noted;
+        let parts = shown.fitted(p.shaper, lay::TEXT_ADDRESS * k, room);
+        let parts = parts.iter().map(|seg| {
             let col = match seg.emphasis {
                 Emphasis::Strong => c.text,
                 Emphasis::Muted => c.muted,

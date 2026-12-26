@@ -33,11 +33,12 @@
 //!
 //! # What this does not do
 //!
-//! It does not handle Unicode. Hosts arrive here already in Punycode, because
-//! comparing a Unicode host against an ASCII list is a source of confusable
-//! mismatches, and `idna` is where that conversion belongs.
+//! It does not take hosts in Unicode. They arrive here already in Punycode, and
+//! the rules that are written in other letters are put in it when the list is
+//! read, by what does it for hosts too.
 
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
 /// The list, parsed into a form that can answer questions about a host.
 #[derive(Debug, Default)]
@@ -76,7 +77,30 @@ impl std::fmt::Display for PslError {
 
 impl std::error::Error for PslError {}
 
+/// A rule as hosts are written that it is compared with. One that cannot be written so has no
+/// host that it is for.
+fn over_the_wire(rule: &str) -> String {
+    if !rule.is_ascii() {
+        let url = px_websec::origin::Url::parse(&format!("http://{rule}/"));
+        let host = url.as_ref().and_then(px_websec::origin::Url::host);
+        if let Some(host) = host {
+            return host.serialize();
+        }
+    }
+    rule.to_ascii_lowercase()
+}
+
 impl PublicSuffixList {
+    /// The list that comes with the browser. It is read once, by whoever asks first.
+    #[must_use]
+    pub fn shipped() -> Option<&'static Self> {
+        static SHIPPED: LazyLock<Option<PublicSuffixList>> = LazyLock::new(|| {
+            let text = include_str!("../../../data/public_suffix_list.dat");
+            PublicSuffixList::parse(text).ok()
+        });
+        SHIPPED.as_ref()
+    }
+
     /// Parse the list from its published text form.
     ///
     /// Refuses an empty result rather than returning one. A list that parsed
@@ -107,7 +131,7 @@ impl PublicSuffixList {
             if body.is_empty() {
                 continue;
             }
-            rules.insert(body.to_ascii_lowercase(), kind);
+            rules.insert(over_the_wire(body), kind);
         }
 
         if rules.is_empty() {
