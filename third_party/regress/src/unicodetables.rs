@@ -25389,19 +25389,17 @@ pub(crate) fn script_extensions_value_ranges(
     }
 }
 
-pub(crate) const TO_UPPERCASE: [FoldRange; 202] = [
+pub(crate) const TO_UPPERCASE: [FoldRange; 200] = [
     FoldRange::from(0x61, 26, -32, 1),
     FoldRange::from(0xB5, 1, 743, 1),
     FoldRange::from(0xE0, 23, -32, 1),
     FoldRange::from(0xF8, 7, -32, 1),
     FoldRange::from(0xFF, 1, 121, 1),
     FoldRange::from(0x101, 47, -1, 2),
-    FoldRange::from(0x131, 1, -232, 1),
     FoldRange::from(0x133, 5, -1, 2),
     FoldRange::from(0x13A, 15, -1, 2),
     FoldRange::from(0x14B, 45, -1, 2),
     FoldRange::from(0x17A, 5, -1, 2),
-    FoldRange::from(0x17F, 1, -300, 1),
     FoldRange::from(0x180, 1, 195, 1),
     FoldRange::from(0x183, 3, -1, 2),
     FoldRange::from(0x188, 5, -1, 4),

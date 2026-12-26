@@ -1078,7 +1078,7 @@ impl<'a> DateParser<'a> {
     #[allow(clippy::as_conversions)]
     fn parse_timezone(&mut self) -> Option<()> {
         match self.input.next() {
-            Some(b'Z') => return Some(()),
+            Some(b'Z' | b'z') => return Some(()),
             Some(sign @ (b'+' | b'-')) => {
                 let neg = *sign == b'-';
                 let offset_hour = self.parse_n_ascii_digits::<2>()? as i64;

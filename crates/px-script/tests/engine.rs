@@ -1103,3 +1103,78 @@ fn a_pair_of_escapes_is_two_units_unless_told_otherwise() {
         r"true,2,true,true,3,1,2,true,true,false,true,\ud83d+",
     );
 }
+
+/// A search that is through with a loop inside a loop goes back into it. What the inner one had
+/// counted was lost then, and patterns like these never came to an end.
+#[test]
+fn a_loop_in_a_loop_that_matches_nothing_ends() {
+    check(
+        r"[/((.*)*)*0/s.exec('2'), /((|()){2}){2}Z/m.exec('A'), /((a*)*)*b/.exec('aaab')[0],
+           /(?:(?:x*)+y*)+z/.test('xxyyxx')].map(String).join()",
+        "null,null,aaab,false",
+    );
+}
+
+/// `\W` has the sign for kelvin in it, whose small letter is `k`. That is no reason to take a
+/// `k` for a sign, as what makes an address of a title (`/[\W_]+/gi`) shows.
+#[test]
+fn a_class_without_letters_has_none_when_capitals_do_not_count() {
+    check(
+        r"['Kids Socks & Sacks'.replace(/[\W_]+/gi, '-'), /[^\W]/i.test('s'), /[\W]/iu.test('K'),
+           /[^\W_]+/iu.exec('sKs')[0], /[^a-z]/i.test('K'), /[a-z]/i.test('\u212a'),
+           /[a-z]/iu.test('\u212a'), /\w/i.test('\u017f'), /\w/iu.test('\u017f'),
+           /i/i.test('\u0131'), /[à-ý]+/i.exec('ÀÉ')[0]].join()",
+        "Kids-Socks-Sacks,true,false,sKs,false,false,true,false,true,false,ÀÉ",
+    );
+}
+
+/// Half a pair of units in a pattern, before something else that is written with an escape, and
+/// in a text that can have no such half.
+#[test]
+fn half_a_pair_in_a_pattern_leaves_the_rest_as_it_is() {
+    check(
+        r"[/[\ud800-\udbff\u0000-\u00ff]/u.test('/'), /[\ud800-\udbff\u0000-\u00ff]/u.test('\u0101'),
+           /[\ud800-\udbff.]/u.test('\xdf'), /\ude00*a/.exec('_a').index, /\ud83d?a/u.exec('_a').index,
+           /\ude00*?a/.exec('_a').index, /\ud83d+/.test('_')].join()",
+        "true,false,false,1,1,1,false",
+    );
+}
+
+/// A group is open again for what is in it when a search goes back into it.
+#[test]
+fn a_group_that_names_itself_is_empty_there() {
+    check(
+        r"['__K1c'.split(/([\Wb1]{0,2}\1[^A]|A)\B/i).join('|'), /(a*\1b|c)+/.exec('aabc')[0],
+           /[^A-Z*]+(?<n>[^-][\w-]*\1|é){2}/i.exec('\u0131\ncbB2c')[0].length].join()",
+        "|_||_||K||1|c,aabc,7",
+    );
+}
+
+/// Numbers that were compared with what another engine makes of them.
+#[test]
+fn numbers_come_out_as_they_do_elsewhere() {
+    // Of two that are as near the greater one, also where 100 places are not enough.
+    check(
+        "[2.5.toExponential(0), (-2.5).toExponential(0), 1.005.toPrecision(50), \
+          5e-324.toPrecision(2), 1e-200.toPrecision(3), 25..toPrecision(1)].join()",
+        "3e+0,-3e+0,1.0049999999999998934185896359849721193313598632813,4.9e-324,1.00e-200,3e+1",
+    );
+    // The low bits of numbers that no integer type holds.
+    check(
+        "[new Int8Array([1e20, 257, -129]), new Uint8Array([1e21, -1]), \
+          new Int16Array([1e21, 65535]), new Uint16Array([1e21, -1])].join('|')",
+        "0,1,127|0,255|0,-1|0,65535",
+    );
+    check(
+        "[1 ** NaN, (-1) ** Infinity, 2 ** 0.5, 10 ** 25, 10 ** -5].join()",
+        "NaN,NaN,1.4142135623730951,1e+25,0.00001",
+    );
+    check(
+        "['1_000', '+-1', '0x-5', '-', ' -12 ', '0b101', ''].map(t => { try { return BigInt(t) } catch (e) { return e.name } }).join()",
+        "SyntaxError,SyntaxError,SyntaxError,SyntaxError,-12,5,0",
+    );
+    check(
+        "new Date('2020-01-01T00:00:00z').getTime()",
+        "1577836800000",
+    );
+}

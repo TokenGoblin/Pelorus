@@ -7,7 +7,8 @@
 - **Invariants touched:** none. 6 (no JIT) stays as it is.
 - **Dependencies:** none that is new. Four crates that we had (`boa_ast`, `boa_engine`,
   `boa_gc`, `boa_parser` 0.22.0) now come from `third_party/` and not from crates.io. The
-  other three crates of Boa are the published ones.
+  other three crates of Boa are the published ones. Since 2026-12-26 `regress` 0.12.0, the
+  library that Boa looks through texts with, is a fifth (decision 6).
 
 ## Context
 
@@ -73,7 +74,30 @@ Nothing on our side of the engine can put these right.
    `tests/engine.rs` passes with the published crates and pages are not slower for it, the
    folder and the patch go, and we use theirs again. The test stays.
 
-The mistakes are not reported to the makers of Boa yet. That speaks for the owner in public,
+6. **The library of patterns** (2026-12-26). `regress` is not by the makers of Boa, though
+   nothing else here uses it. 45,000 made-up patterns were put to it and to another engine,
+   and four mistakes came out that nothing on our side can put right:
+   - A loop inside a loop that matched nothing never came to an end, and took ever more
+     memory: `/((.*)*)*0/s` on any text without a `0`. A page that has one stands still
+     until its script is stopped.
+   - `[\W]` with `i` took `k` and `s` for signs, by way of the sign for kelvin and the long
+     s. `/[\W_]+/gi` is how many pages make an address of a title.
+   - `[\ud800-\udbff\u0000-\u00ff]` lost what comes after the half of a pair, and an
+     optional half of a pair could not be left out in a text of ASCII.
+   - A group that names itself (`(a*\1b)`) had what it held in a turn that was given up.
+
+   Of the patterns that still differ, all but one are a mistake of the other engine, which
+   finds a place in the middle of a pair with `u`. The one that is left is a reference with
+   `u` that ends in the middle of a pair. Everything above goes for this copy too: the
+   published version is in `third_party/published`, and it goes when its makers have put the
+   same right. Again no feature is added, and no `unsafe`.
+
+   24,000 made-up calls of what texts, numbers, dates and lists have were compared in the same
+   way. What came out of that is in Boa itself: numbers past 2^63 in lists of 8 and 16 bits,
+   `1 ** NaN`, `10 ** 25`, rounding of two that are as near in `toPrecision` and
+   `toExponential`, and `BigInt("1_000")`.
+
+The mistakes are not reported to the makers of Boa or of `regress` yet. That speaks for the owner in public,
 so it waits for the owner's word.
 
 ## Alternatives rejected

@@ -243,7 +243,11 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
     ) -> Option<(Input::Position, Input::Position)> {
         match re.insns.iat(ip + 1) {
             &Insn::Char(c) => {
-                let c = <<Input as InputIndexer>::Element as ElementType>::try_from(c)?;
+                let Some(c) = <<Input as InputIndexer>::Element as ElementType>::try_from(c)
+                else {
+                    // This text cannot hold the character: no turn of the loop matches.
+                    return (min == 0).then_some((pos, pos));
+                };
                 Self::run_scm_loop_impl(input, pos, min, max, dir, scm::Char { c })
             }
             &Insn::Bracket(idx) => {
@@ -316,7 +320,10 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
     ) -> Option<Input::Position> {
         let result = match re.insns.iat(ip + 1) {
             &Insn::Char(c) => {
-                let c = <<Input as InputIndexer>::Element as ElementType>::try_from(c)?;
+                let Some(c) = <<Input as InputIndexer>::Element as ElementType>::try_from(c)
+                else {
+                    return Some(pos);
+                };
                 Self::compute_max_pos(input, pos, limit, dir, scm::Char { c })
             }
             &Insn::Bracket(idx) => {
@@ -824,6 +831,12 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
 
                     &Insn::EndCaptureGroup(cg_idx) => {
                         let cg = self.s.groups.mat(cg_idx as usize);
+                        // Going back into the group leaves it open again, which a reference
+                        // to it from within can tell.
+                        self.bts.push(BacktrackInsn::SetCaptureGroup {
+                            id: cg_idx,
+                            data: *cg,
+                        });
                         if Dir::FORWARD {
                             debug_assert!(
                                 cg.start_matched(),
@@ -925,6 +938,12 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
 
                     Insn::EnterLoop(fields) => {
                         // Entering a loop, not re-entering it.
+                        // What it was may still be wanted, by an earlier turn of a loop around it.
+                        let data = *self.s.loops.mat(fields.loop_id as usize);
+                        self.push_backtrack(BacktrackInsn::SetLoopData {
+                            id: fields.loop_id,
+                            data,
+                        });
                         self.s.loops.mat(fields.loop_id as usize).iters = 0;
                         match self.run_loop(fields, pos, ip) {
                             Some(next_ip) => {
