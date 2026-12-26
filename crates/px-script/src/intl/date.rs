@@ -63,8 +63,17 @@ impl Where {
         }
     }
 
-    fn name(self, at: i64, how: Name) -> String {
+    fn name(self, at: i64, how: Name, english: English) -> String {
+        // The short names of zones in America are only used there.
+        let there = matches!(english, English::Us | English::Canada);
+        let summer = |z: &Zone| z.name == "Europe/London" && z.offset_at(at) == 60;
         match self {
+            Where::Zone(z) if how == Name::Short && english == English::Britain && summer(z) => {
+                "BST".to_owned()
+            }
+            Where::Zone(z) if how == Name::Short && !there && z.name != "UTC" => {
+                z.name_at(at, Name::ShortOffset)
+            }
             Where::Zone(z) => z.name_at(at, how),
             Where::Offset(0) => "GMT".to_owned(),
             Where::Offset(_) => format!("GMT{}", self.id()),
@@ -163,6 +172,9 @@ fn word(all: &[&'static str], at: i64, long: Length) -> String {
 pub(crate) fn month_name(month: i64, long: Length, english: English) -> String {
     if month == 9 && long == Length::Short && english != English::Us && english != English::Canada {
         return "Sept".to_owned();
+    }
+    if matches!(month, 6 | 7) && long == Length::Short && english == English::Australia {
+        return word(&MONTHS, month - 1, Length::Long);
     }
     word(&MONTHS, month - 1, long)
 }
@@ -278,7 +290,13 @@ impl DateFormat {
                 Some(s) => matches!(s, Style::Full | Style::Long),
                 None => self.month == Some(Month::Word(Length::Long)),
             };
-            out.push(("literal", if long { " at " } else { ", " }.to_owned()));
+            let gap = match out.as_slice() {
+                _ if long => " at ",
+                // `Fri 5 PM`
+                [(kind, _)] if *kind == "weekday" => " ",
+                _ => ", ",
+            };
+            out.push(("literal", gap.to_owned()));
         }
         out.extend(time);
         out
@@ -306,6 +324,18 @@ impl DateFormat {
             }
         };
         let us = matches!(self.english, English::Us | English::Canada);
+        // Whether the day of the week is kept off by a comma.
+        let words = matches!(self.month, Some(Month::Word(_)));
+        let comma = match self.english {
+            English::Us | English::Canada => true,
+            English::Britain => year.is_some(),
+            English::Australia if self.styles.0.is_some() || !words => true,
+            English::Australia => {
+                let short = |l| l == Some(Length::Short);
+                short(self.weekday) && self.month == Some(Month::Word(Length::Short))
+            }
+        };
+        let off = if comma { ", " } else { " " };
         match self.month {
             Some(Month::Word(long)) => {
                 let month = Some(("month", month_name(m.month, long, self.english)));
@@ -316,37 +346,35 @@ impl DateFormat {
                     put(day, " ");
                     put(year, if has_day { ", " } else { " " });
                 } else {
-                    let gap = if self.weekday == Some(Length::Long) {
-                        " "
-                    } else {
-                        ", "
-                    };
                     put(weekday, "");
-                    put(day, gap);
+                    put(day, off);
                     put(month, " ");
                     put(year, " ");
                 }
             }
             Some(Month::Number(w)) => {
-                let full = year.is_some() && day.is_some();
-                // Where the day comes first both have two digits, but in Australia's short.
-                let wide = !us && !(self.english == English::Australia && self.styles.0.is_some())
-                    || self.english == English::Canada && full;
+                let whole = self.year == Some(Width::Numeric);
+                let wide = match self.english {
+                    English::Us => false,
+                    English::Canada | English::Britain => true,
+                    English::Australia => whole && self.styles.0.is_none(),
+                };
                 let two = |w: Width| if wide { Width::Two } else { w };
                 let month = Some(("month", number(m.month, two(w))));
                 let day = self.day.map(|w| ("day", number(m.day, two(w))));
                 put(weekday, "");
-                if self.english == English::Canada && full {
+                if self.english == English::Canada {
+                    let first = if year.is_some() { "-" } else { ", " };
                     put(year, ", ");
-                    put(month, "-");
+                    put(month, first);
                     put(day, "-");
                 } else if us {
                     put(month, ", ");
                     put(day, "/");
                     put(year, "/");
                 } else {
-                    let first = if day.is_some() { "/" } else { ", " };
-                    put(day, ", ");
+                    let first = if day.is_some() { "/" } else { off };
+                    put(day, off);
                     put(month, first);
                     put(year, "/");
                 }
@@ -392,7 +420,8 @@ impl DateFormat {
                 Cycle::H23 => m.hour,
                 Cycle::H24 => (m.hour + 23) % 24 + 1,
             };
-            let w = if half { w } else { Width::Two };
+            let asked = self.styles.1.is_none() && self.weekday.is_some() && self.day.is_some();
+            let w = if half || asked { w } else { Width::Two };
             clock(&mut out, ("hour", number(hour, w)));
         }
         if let Some(w) = self.minute {
@@ -429,7 +458,7 @@ impl DateFormat {
             (
                 "timeZoneName",
                 self.zone_name
-                    .map(|how| self.at.name(ms.div_euclid(1000), how)),
+                    .map(|how| self.at.name(ms.div_euclid(1000), how, self.english)),
             ),
         ] {
             let Some(text) = text else { continue };
@@ -441,46 +470,71 @@ impl DateFormat {
         out
     }
 
-    /// From one moment to another: what both share is said once when it is at the end.
+    /// From one moment to another: what both share is said once.
     pub fn range(&self, from: i64, to: i64) -> Vec<(Part, &'static str)> {
+        let (m, n) = (Moment::new(from, self.at), Moment::new(to, self.at));
+        let same_day = (m.year, m.month, m.day) == (n.year, n.month, n.day);
+        // What makes them two, though nobody asked for it: `9:15 AM` of two days.
+        if !same_day && self.lacks().0 {
+            let mut more = self.clone();
+            more.ask_date();
+            return more.range(from, to);
+        }
+        if m.year != n.year && self.year.is_none() && self.day.is_some() {
+            let mut more = self.clone();
+            more.year = Some(Width::Numeric);
+            return more.range(from, to);
+        }
         let (a, b) = (self.parts(from), self.parts(to));
         if a == b {
             return a.into_iter().map(|p| (p, "shared")).collect();
         }
-        let (m, n) = (Moment::new(from, self.at), Moment::new(to, self.at));
-        let dash = || ("literal", "\u{2009}–\u{2009}".to_owned());
+        let tight = match self.english {
+            English::Us | English::Australia => false,
+            English::Canada => true,
+            English::Britain => same_day,
+        };
+        let dash = if tight { "–" } else { "\u{2009}–\u{2009}" };
+        let dash = || (("literal", dash.to_owned()), "shared");
         let tag = |all: Vec<Part>, by| all.into_iter().map(move |p| (p, by));
-        let same_day = (m.year, m.month, m.day) == (n.year, n.month, n.day);
         let mut out: Vec<(Part, &'static str)> = Vec::new();
-        let date = self.date(&m);
-        if same_day && !date.is_empty() {
+        if same_day {
             // `Dec 23, 5:00 – 6:00 PM`
-            out.extend(tag(date, "shared"));
-            out.push((("literal", ", ".to_owned()), "shared"));
             let (mut first, last) = (self.time(&m, from), self.time(&n, to));
-            if (m.hour < 12) == (n.hour < 12) {
-                first.retain(|p| p.0 != "dayPeriod" && p.0 != "timeZoneName");
-                while first.last().is_some_and(|p| p.0 == "literal") {
-                    first.pop();
-                }
+            let date = self.date(&m);
+            let before = a.len().saturating_sub(first.len());
+            if !date.is_empty() {
+                out.extend(tag(a.into_iter().take(before).collect(), "shared"));
+            }
+            let half = (m.hour < 12) == (n.hour < 12);
+            first.retain(|p| p.0 != "timeZoneName" && !(half && p.0 == "dayPeriod"));
+            while first.last().is_some_and(|p| p.0 == "literal") {
+                first.pop();
             }
             out.extend(tag(first, "startRange"));
-            out.push((dash(), "shared"));
+            out.push(dash());
             out.extend(tag(last, "endRange"));
             return out;
         }
         let words = matches!(self.month, Some(Month::Word(_)));
         let us = matches!(self.english, English::Us | English::Canada);
         let bare = self.lacks().1 && self.weekday.is_none() && self.era.is_none();
-        if words && us && bare && m.year == n.year {
+        if words && bare && m.year == n.year {
             let without = |year: bool, month: bool| DateFormat {
                 year: self.year.filter(|_| year),
                 month: self.month.filter(|_| month),
                 ..self.clone()
             };
             let day_only = m.month == n.month && self.day.is_some();
+            if !us {
+                // `5 – 6 Feb 2024`
+                out.extend(tag(without(false, !day_only).date(&m), "startRange"));
+                out.push(dash());
+                out.extend(tag(self.date(&n), "endRange"));
+                return out;
+            }
             out.extend(tag(without(false, true).date(&m), "startRange"));
-            out.push((dash(), "shared"));
+            out.push(dash());
             if day_only {
                 out.extend(tag(without(false, false).date(&n), "endRange"));
                 if self.year.is_some() {
@@ -493,7 +547,7 @@ impl DateFormat {
             return out;
         }
         out.extend(tag(a, "startRange"));
-        out.push((dash(), "shared"));
+        out.push(dash());
         out.extend(tag(b, "endRange"));
         out
     }
@@ -558,7 +612,7 @@ mod tests {
             (Us, None, Some(Long), "11:07:09 PM UTC"),
             (Us, Some(Medium), Some(Short), "Dec 23, 2026, 11:07 PM"),
             (Us, Some(Long), Some(Short), "December 23, 2026 at 11:07 PM"),
-            (Britain, Some(Full), None, "Wednesday 23 December 2026"),
+            (Britain, Some(Full), None, "Wednesday, 23 December 2026"),
             (Britain, Some(Short), Some(Short), "23/12/2026, 23:07"),
             (
                 Australia,
@@ -588,7 +642,7 @@ mod tests {
             f.day = Some(Width::Numeric);
         };
         assert_eq!(with(English::Us, short).format(THEN), "Wed, Dec 23");
-        assert_eq!(with(English::Britain, short).format(THEN), "Wed, 23 Dec");
+        assert_eq!(with(English::Britain, short).format(THEN), "Wed 23 Dec");
         let f = with(English::Us, |f| {
             f.month = Some(Month::Word(Length::Long));
             f.year = Some(Width::Numeric);
@@ -636,6 +690,14 @@ mod tests {
         let f = with(English::Us, |f| {
             f.hour = Some(Width::Numeric);
         });
-        assert_eq!(text(f.range(THEN - day / 24, THEN)), "10 PM – 11 PM");
+        assert_eq!(text(f.range(THEN - day / 24, THEN)), "10 – 11 PM");
+        let two = text(f.range(THEN, THEN + day));
+        assert_eq!(two, "12/23/2026, 11 PM – 12/24/2026, 11 PM");
+        let f = with(English::Britain, |f| {
+            f.month = Some(Month::Word(Length::Short));
+            f.day = Some(Width::Numeric);
+        });
+        assert_eq!(text(f.range(THEN, THEN + 2 * day)), "23 – 25 Dec");
+        assert_eq!(text(f.range(THEN - 30 * day, THEN)), "23 Nov – 23 Dec");
     }
 }

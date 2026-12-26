@@ -300,7 +300,10 @@ fn digits(
         "trailingZeroDisplay",
         &[("auto", false), ("stripIfInteger", true)],
     )?;
+    let counted = first.is_some() || last.is_some();
     let fraction = match (from, to) {
+        // Where digits are counted from the first one on, these say nothing.
+        _ if counted && priority.flatten().is_none() => (least, most),
         (None, None) => (least, most),
         (Some(a), None) => (a, most.max(a)),
         (None, Some(b)) => (least.min(b), b),
@@ -309,7 +312,6 @@ fn digits(
         }
         (Some(a), Some(b)) => (a, b),
     };
-    let counted = first.is_some() || last.is_some();
     let by = match priority.flatten() {
         Some(p) => p,
         None if counted => Precision::Significant,
@@ -782,8 +784,7 @@ fn write(ctx: &mut Context, m: &Made, args: &[JsValue], how: Out) -> JsResult<Js
                     all.push(s.to_std_string_lossy());
                 }
             }
-            let us = matches!(english, English::Us | English::Canada);
-            let all = phrases::list(all, *join, *long, us);
+            let all = phrases::list(all, *join, *long, *english == English::Us);
             if how == Out::Text {
                 return Ok(text(&all.into_iter().map(|p| p.1).collect::<String>()));
             }
@@ -1012,12 +1013,7 @@ fn name_of(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsVa
                 return bad(&code);
             }
             let code = code.to_ascii_uppercase();
-            // By itself it is a title: `Euro`.
-            let name = words::currency(&code).map(|c| {
-                let mut all = c.one.chars();
-                let first = all.next().map(|c| c.to_uppercase().collect::<String>());
-                first.unwrap_or_default() + all.as_str()
-            });
+            let name = words::currency_title(&code);
             (code, name)
         }
         "script" => {

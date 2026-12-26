@@ -333,9 +333,13 @@ impl NumberFormat {
             (Show::Code, _) | (_, None) => None,
             (Show::Narrow, Some(c)) => Some(c.narrow),
             (_, Some(c)) if own == Some(code) => Some(c.narrow),
-            (_, Some(c)) if code == "USD" && own.is_some_and(|o| o != "USD") => {
-                Some(if c.symbol == "$" { "US$" } else { c.symbol })
-            }
+            // In Australia all others are written out.
+            (_, Some(_)) if self.english == English::Australia => match code {
+                "XPF" => Some("CFP"),
+                _ => None,
+            },
+            (_, Some(_)) if own != Some("USD") && code == "USD" => Some("US$"),
+            (_, Some(_)) if own != Some("USD") && code == "JPY" => Some("JP¥"),
             (_, Some(c)) => Some(c.symbol),
         };
         found.filter(|s| !s.is_empty()).unwrap_or(code).to_owned()
@@ -419,25 +423,82 @@ impl NumberFormat {
             let all = from.into_iter().map(|p| (p, "shared"));
             return std::iter::once(about).chain(all).collect();
         }
-        // `$3 – $5` but `3–5 kg`: what goes behind both is said once.
-        let behind = |p: &Part| matches!(p.0, "unit" | "percentSign" | "compact");
-        let tail = |all: &[Part]| all.last().filter(|p| behind(p)).cloned();
-        let once = matches!(self.style, Style::Unit { .. }) && tail(&from) == tail(&to);
-        let first: Vec<Part> = if once {
-            let numeric = |p: &&Part| !behind(p) && p.0 != "literal";
-            from.iter().filter(numeric).cloned().collect()
-        } else {
-            from
+        // `$3 – $5` but `3–5 kg` and `CHF 3–5`: what goes around both is said once when it is a
+        // unit, or longer than one letter.
+        let (mut a, mut b) = (Around::of(self, from), Around::of(self, to));
+        let same = a.before == b.before && a.after == b.after;
+        let letters = |a: &Around| -> usize {
+            let both = a.before.iter().chain(&a.after);
+            both.map(|p| p.1.chars().count()).sum()
         };
-        let bare = |p: Option<&Part>| p.is_some_and(|p| matches!(p.0, "integer" | "fraction"));
-        let tight = bare(first.last()) && bare(to.first());
-        let dash = if tight { "–" } else { " – " };
+        let once = same && letters(&a) > 1;
+        let power = a.number.iter().any(|p| p.0 == "exponentInteger");
+        let wide = power || !once && letters(&a) > 0;
+        let dash = if wide { " – " } else { "–" };
         let mut out: Vec<(Part, &'static str)> = Vec::new();
-        out.extend(first.into_iter().map(|p| (p, "startRange")));
-        out.push((("literal", dash.to_owned()), "shared"));
-        out.extend(to.into_iter().map(|p| (p, "endRange")));
+        let mut put = |all: &mut Vec<Part>, source| {
+            out.extend(all.drain(..).map(|p| (p, source)));
+        };
+        put(&mut a.before, if once { "shared" } else { "startRange" });
+        put(&mut a.number, "startRange");
+        if !once {
+            put(&mut a.after, "startRange");
+        }
+        put(&mut vec![("literal", dash.to_owned())], "shared");
+        if !once {
+            put(&mut b.before, "endRange");
+        }
+        put(&mut b.number, "endRange");
+        put(&mut b.after, if once { "shared" } else { "endRange" });
+        put(&mut b.unit, "shared");
         out
     }
+}
+
+/// A number that was written, and what is around it.
+#[derive(Default)]
+struct Around {
+    before: Vec<Part>,
+    number: Vec<Part>,
+    after: Vec<Part>,
+    /// A unit, or the name of a currency, and what keeps it off.
+    unit: Vec<Part>,
+}
+
+impl Around {
+    fn of(f: &NumberFormat, parts: Vec<Part>) -> Around {
+        let outside = match f.style {
+            Style::Unit { .. } => true,
+            Style::Currency { show, .. } => show == Show::Name,
+            Style::Percent => matches!(f.notation, Notation::Compact { .. }),
+            Style::Decimal => false,
+        };
+        let mut all = Around::default();
+        for p in parts {
+            let of_number = matches!(
+                p.0,
+                "integer" | "group" | "decimal" | "fraction" | "nan" | "infinity"
+            ) || p.0.starts_with("exponent");
+            if of_number {
+                all.number.push(p);
+            } else if all.number.is_empty() {
+                all.before.push(p);
+            } else if outside && (p.0 != "compact" && !all.unit.is_empty() || is_unit(p.0)) {
+                all.unit.push(p);
+            } else {
+                all.after.push(p);
+            }
+        }
+        // The gap before a unit goes with it.
+        if !all.unit.is_empty() && all.after.last().is_some_and(|p| p.0 == "literal") {
+            all.unit.splice(0..0, all.after.pop());
+        }
+        all
+    }
+}
+
+fn is_unit(kind: &str) -> bool {
+    matches!(kind, "unit" | "currency" | "percentSign")
 }
 
 /// What is between a number and its unit, and the unit.
@@ -472,8 +533,18 @@ fn unit_text(name: &str, long: Length, one: bool) -> (&'static str, String) {
         out.push_str(if long == Length::Long { " per " } else { "/" });
         out.push_str(match long {
             Length::Long => p.one,
-            Length::Short => p.short,
-            Length::Narrow => p.narrow,
+            // `km/h`, though an hour by itself is `hr`.
+            Length::Short | Length::Narrow => match p.name {
+                "second" => "s",
+                "minute" => "min",
+                "hour" => "h",
+                "day" => "d",
+                "week" => "w",
+                "month" => "m",
+                "year" => "y",
+                _ if long == Length::Short => p.short,
+                _ => p.narrow,
+            },
         });
     }
     let touching = out.starts_with(['%', '°', '′', '″']);
@@ -664,6 +735,23 @@ mod tests {
         assert_eq!(range(&f, 3.0, 5.0), "$3.00 – $5.00");
         assert_eq!(range(&f, 3.0, 3.0), "~$3.00");
         assert_eq!(range(&NumberFormat::plain(English::Us), 3.0, 5.0), "3–5");
+        // What is longer than a letter is said once, and so is a unit.
+        let of = |style| NumberFormat {
+            style,
+            ..NumberFormat::plain(English::Us)
+        };
+        let francs = of(Style::Currency {
+            code: "CHF".to_owned(),
+            show: Show::Symbol,
+            accounting: false,
+        });
+        assert_eq!(range(&francs, 3.0, 5.0), "CHF\u{A0}3–5");
+        assert_eq!(range(&of(Style::Percent), 0.1, 0.25), "10% – 25%");
+        let miles = of(Style::Unit {
+            name: "mile".to_owned(),
+            long: Length::Long,
+        });
+        assert_eq!(range(&miles, 1.0, 5.0), "1–5 miles");
     }
 
     #[test]
