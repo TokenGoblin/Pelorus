@@ -221,7 +221,7 @@ fn a_page_that_is_gone_is_nobodys() {
     assert_eq!(p.run("try { fn() } catch (e) { e.name }"), "TypeError");
     assert_eq!(
         p.run("x.isConnected + '' + (f.contentWindow === w)"),
-        "truefalse"
+        "truetrue"
     );
 }
 

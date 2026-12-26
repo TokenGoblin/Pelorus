@@ -153,6 +153,11 @@ fn type_error(said: String) -> JsError {
 }
 
 impl Modules {
+    /// Whether the engine is only asked what there is to import.
+    pub fn is_finding(&self) -> bool {
+        self.finding.try_borrow().map_or(true, |f| f.is_some())
+    }
+
     /// Let go of everything.
     pub fn discard(&self) {
         self.entries.take();

@@ -238,12 +238,31 @@ fn loop_extension_zero_is_forever_and_missing_is_once() {
 }
 
 #[test]
-fn frame_outside_the_screen_is_rejected() {
-    let g = gif(2, 2, &[image(1, 1, 2, 2, false, &[0, 0, 0, 0])]);
-    assert_eq!(
-        dec(&g, &Limits::default()),
-        Err(DecodeError::Malformed("frame outside logical screen"))
-    );
+fn frame_outside_the_screen() {
+    // The first makes it larger.
+    let g = gif(2, 2, &[image(1, 1, 2, 2, false, &[1, 1, 1, 1])]);
+    let d = dec(&g, &Limits::default()).unwrap();
+    let i = d.first_image().unwrap();
+    assert_eq!((i.width, i.height), (3, 3));
+    assert_eq!(i.rgba[4 * 4..5 * 4], px(1));
+    // A later one is cut off.
+    let first = image(0, 0, 2, 1, false, &[0, 0]);
+    let g = gif(2, 1, &[first, image(1, 0, 2, 2, false, &[1, 2, 3, 3])]);
+    let f = frames_of(&dec(&g, &Limits::default()).unwrap());
+    assert_eq!(f, vec![[px(0), px(0)].concat(), [px(0), px(1)].concat()]);
+}
+
+#[test]
+fn a_file_that_is_cut_off_has_what_came_of_it() {
+    let first = image(0, 0, 2, 1, false, &[1, 1]);
+    let g = gif(2, 1, &[first.clone(), image(0, 0, 2, 1, false, &[2, 2])]);
+    let one = gif(2, 1, &[first]).len() - 1;
+    let l = Limits::default();
+    // In the head of the second, and at the end of the first.
+    for n in [one + 4, one, one - 1] {
+        let d = dec(&g[..n], &l).unwrap();
+        assert_eq!(frames_of(&d), vec![[px(1), px(1)].concat()], "{n}");
+    }
 }
 
 #[test]
@@ -256,10 +275,12 @@ fn invalid_lzw_streams_are_rejected() {
     let l = Limits::default();
     // First code after clear is the EOI/clear range (a non-literal).
     assert!(dec(&img(&[4, 6, 0]), &l).is_err());
-    // Code beyond next free entry (7 when next is 6).
-    assert!(dec(&img(&[4, 0, 7]), &l).is_err());
-    // EOI before the frame is full.
-    assert!(dec(&img(&[4, 0, 5]), &l).is_err());
+    // Code beyond next free entry (7 when next is 6), and EOI before the frame is full: what
+    // came before is there.
+    for codes in [[4, 0, 7], [4, 0, 5]] {
+        let d = dec(&img(&codes), &l).unwrap();
+        assert_eq!(frames_of(&d), vec![[px(0), [0; 4]].concat()]);
+    }
     // No data at all.
     assert!(dec(&img(&[]), &l).is_err());
     // Control: a valid 2-pixel stream works.
@@ -329,8 +350,9 @@ fn huge_canvas_is_refused_before_allocating() {
         max_total_bytes: 1 << 20,
     };
     assert_eq!(dec(&g, &l2), Err(DecodeError::LimitExceeded("bytes")));
-    // Zero canvas.
-    assert!(dec(&gif(0, 5, &[image(0, 0, 1, 1, false, &[0])]), &l).is_err());
+    // Zero canvas: as large as the first frame.
+    let d = dec(&gif(0, 0, &[image(0, 0, 1, 1, false, &[0])]), &l).unwrap();
+    assert_eq!(frames_of(&d), vec![px(0).to_vec()]);
 }
 
 #[test]

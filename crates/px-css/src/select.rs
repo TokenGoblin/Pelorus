@@ -106,12 +106,13 @@ pub(crate) mod facts {
             .map(|a| &*a.value)
     }
 
-    /// An `<a>`, `<area>` or `<link>` with an `href`, which is what makes it a link.
+    /// An `<a>` or `<area>` with an `href`, which is what makes it a link (HTML, ":link": a
+    /// `<link>` is none).
     pub fn is_link(node: &Node) -> bool {
         is_html(node)
             && node
                 .element_name()
-                .is_some_and(|n| matches!(&*n.local, "a" | "area" | "link"))
+                .is_some_and(|n| matches!(&*n.local, "a" | "area"))
             && attr(node, &html5ever::local_name!("href")).is_some()
     }
 
@@ -140,6 +141,15 @@ pub(crate) mod facts {
             // splits on the wrong whitespace.
             ns_ok && operation.eval_str(&attr.value)
         })
+    }
+
+    /// Whether a language is one that `:lang()` asks for, or a kind of it (RFC 4647, "basic
+    /// filtering"). `en` is not `english`.
+    pub fn is_language(lang: &str, wanted: &str) -> bool {
+        let (lang, wanted) = (lang.as_bytes(), wanted.as_bytes());
+        let begins = lang.get(..wanted.len());
+        begins.is_some_and(|b| b.eq_ignore_ascii_case(wanted))
+            && matches!(lang.get(wanted.len()), None | Some(b'-'))
     }
 
     /// Pseudo-classes that need more than the selector engine can see.
@@ -342,6 +352,16 @@ impl selectors::Element for Plain<'_> {
     ) -> bool {
         if let NonTSPseudoClass::CustomState(name) = pc {
             return selectors::Element::has_custom_state(self, &name.0);
+        }
+        if let NonTSPseudoClass::Lang(wanted) = pc {
+            let mut at = Some(*self);
+            while let Some(el) = at {
+                if let Some(lang) = el.node.attribute("lang") {
+                    return facts::is_language(lang, wanted);
+                }
+                at = selectors::Element::parent_element(&el);
+            }
+            return false;
         }
         facts::pseudo_class(self.node, self.states.get(self.id), pc)
     }

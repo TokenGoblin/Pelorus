@@ -4,12 +4,16 @@
 //! interlacing, `PLTE`, `tRNS` (palette, grey and RGB colour key), APNG
 //! (`acTL`, `fcTL`, `fdAT`, dispose ops none/background/previous, blend ops
 //! source/over). Ancillary chunks (`gAMA`, `cHRM`, `sRGB`, `iCCP`, text, ...)
-//! are CRC-checked and ignored: no colour management is applied.
+//! are ignored: no colour management is applied.
 //!
 //! Choices, all deterministic:
 //! * 16-bit samples become 8-bit by taking the high byte.
-//! * Every chunk CRC and the zlib Adler-32 are verified; a mismatch is an error.
-//! * A palette index beyond the palette is an error.
+//! * The checksums are not looked at: what a file holds is shown, also where a program
+//!   that changed it left them as they were.
+//! * A file that is cut off or damaged is as far as it can be read, once some of the
+//!   picture was: rows that did not come are transparent. An animation that is not as
+//!   the file says it is, is its default image.
+//! * A palette index beyond the palette is opaque black.
 //! * APNG compositing is in straight alpha with integer arithmetic (see
 //!   [`blend_over`]). A file with `acTL` and one frame is returned as a still.
 //!   If the first `fcTL` comes after the first `IDAT`, the default image is not
@@ -21,7 +25,7 @@
 
 use crate::limits::{Budget, mul};
 use crate::{Animation, DecodeError, Decoded, Frame, Image, Limits, at, be32};
-use px_compress::inflate::{crc32, zlib_decompress};
+use px_compress::inflate::zlib_so_far;
 
 const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 
@@ -75,6 +79,8 @@ const ADAM7: [(usize, usize, usize, usize); 7] = [
     (0, 1, 1, 2),
 ];
 const SINGLE: [(usize, usize, usize, usize); 1] = [(0, 0, 1, 1)];
+/// How wide and high a pixel of each pass is until the next ones come.
+const BLOCKS: [(usize, usize); 7] = [(8, 8), (4, 8), (4, 4), (2, 4), (2, 2), (1, 2), (1, 1)];
 
 fn pass_dim(total: usize, start: usize, step: usize) -> usize {
     if total <= start {
@@ -84,30 +90,27 @@ fn pass_dim(total: usize, start: usize, step: usize) -> usize {
     }
 }
 
-/// Decode a PNG or APNG.
-pub fn decode(data: &[u8], limits: &Limits) -> Result<Decoded, DecodeError> {
-    if data.len() < 8 {
-        return Err(DecodeError::Truncated);
-    }
-    if data.get(..8) != Some(&SIGNATURE[..]) {
-        return Err(DecodeError::Malformed("bad signature"));
-    }
-    let mut budget = Budget::new(limits);
+/// What the chunks of a file have said.
+#[derive(Default)]
+struct Said<'a> {
+    hdr: Option<Header>,
+    palette: Vec<[u8; 3]>,
+    trns: Vec<u8>,
+    idat: Vec<&'a [u8]>,
+    // APNG
+    actl: Option<(u32, u32)>,
+    default_ctl: Option<FrameCtl>,
+    frames: Vec<FrameData<'a>>,
+}
 
-    let mut pos = 8usize;
-    let mut hdr: Option<Header> = None;
-    let mut palette: Vec<[u8; 3]> = Vec::new();
-    let mut trns: Vec<u8> = Vec::new();
-    let mut idat: Vec<&[u8]> = Vec::new();
+/// Read all chunks, up to the first that cannot be. Of one that is cut off, what came of it
+/// counts if it is a part of the picture.
+fn read<'a>(data: &'a [u8], said: &mut Said<'a>, budget: &mut Budget) -> Result<(), DecodeError> {
+    let mut pos = SIGNATURE.len();
     let mut seen_idat = false;
     let mut idat_ended = false;
-    let mut seen_end = false;
-    // APNG
-    let mut actl: Option<(u32, u32)> = None;
     let mut next_seq: u32 = 0;
     let mut pending_ctl: Option<FrameCtl> = None;
-    let mut default_ctl: Option<FrameCtl> = None;
-    let mut frames: Vec<FrameData> = Vec::new();
 
     while pos < data.len() {
         let head = data.get(pos..pos + 8).ok_or(DecodeError::Truncated)?;
@@ -115,24 +118,18 @@ pub fn decode(data: &[u8], limits: &Limits) -> Result<Decoded, DecodeError> {
         let kind = [at(head, 4), at(head, 5), at(head, 6), at(head, 7)];
         let body_start = pos + 8;
         let body_end = body_start.checked_add(len).ok_or(DecodeError::Truncated)?;
-        let end = body_end.checked_add(4).ok_or(DecodeError::Truncated)?;
-        if end > data.len() {
-            return Err(DecodeError::Truncated);
-        }
-        let body = data
-            .get(body_start..body_end)
-            .ok_or(DecodeError::Truncated)?;
-        let crc_covered = data.get(pos + 4..body_end).ok_or(DecodeError::Truncated)?;
-        if crc32(crc_covered) != be32(data, body_end) {
-            return Err(DecodeError::Malformed("chunk CRC mismatch"));
-        }
-        pos = end;
-        if hdr.is_none() && &kind != b"IHDR" {
+        let body = match (data.get(body_start..body_end), &kind) {
+            (Some(body), _) => body,
+            (None, b"IDAT" | b"fdAT") => data.get(body_start..).unwrap_or(&[]),
+            (None, _) => return Err(DecodeError::Truncated),
+        };
+        pos = body_end.checked_add(4).ok_or(DecodeError::Truncated)?;
+        if said.hdr.is_none() && &kind != b"IHDR" {
             return Err(DecodeError::Malformed("IHDR must be first"));
         }
         match &kind {
             b"IHDR" => {
-                if hdr.is_some() || body.len() != 13 {
+                if said.hdr.is_some() || body.len() != 13 {
                     return Err(DecodeError::Malformed("bad IHDR"));
                 }
                 let (w, h) = (be32(body, 0), be32(body, 4));
@@ -155,7 +152,7 @@ pub fn decode(data: &[u8], limits: &Limits) -> Result<Decoded, DecodeError> {
                     1 => true,
                     _ => return Err(DecodeError::Malformed("bad interlace method")),
                 };
-                hdr = Some(Header {
+                said.hdr = Some(Header {
                     width: w,
                     height: h,
                     depth,
@@ -171,16 +168,16 @@ pub fn decode(data: &[u8], limits: &Limits) -> Result<Decoded, DecodeError> {
                 {
                     return Err(DecodeError::Malformed("bad PLTE"));
                 }
-                palette = body.as_chunks::<3>().0.to_vec();
+                said.palette = body.as_chunks::<3>().0.to_vec();
             }
             b"tRNS" => {
                 if body.len() > 256 || seen_idat {
                     return Err(DecodeError::Malformed("bad tRNS"));
                 }
-                trns = body.to_vec();
+                said.trns = body.to_vec();
             }
             b"acTL" => {
-                if seen_idat || actl.is_some() || body.len() != 8 {
+                if seen_idat || said.actl.is_some() || body.len() != 8 {
                     return Err(DecodeError::Malformed("bad acTL"));
                 }
                 let (n, plays) = (be32(body, 0), be32(body, 4));
@@ -188,10 +185,10 @@ pub fn decode(data: &[u8], limits: &Limits) -> Result<Decoded, DecodeError> {
                     return Err(DecodeError::Malformed("acTL with zero frames"));
                 }
                 budget.check_frame_count(usize::try_from(n - 1).unwrap_or(usize::MAX))?;
-                actl = Some((n, plays));
+                said.actl = Some((n, plays));
             }
             b"fcTL" => {
-                if actl.is_none() || body.len() != 26 {
+                if said.actl.is_none() || body.len() != 26 {
                     return Err(DecodeError::Malformed("bad fcTL"));
                 }
                 if be32(body, 0) != next_seq {
@@ -213,7 +210,9 @@ pub fn decode(data: &[u8], limits: &Limits) -> Result<Decoded, DecodeError> {
                 if ctl.dispose > 2 || ctl.blend > 1 {
                     return Err(DecodeError::Malformed("bad fcTL ops"));
                 }
-                let h = hdr.ok_or(DecodeError::Malformed("IHDR must be first"))?;
+                let h = said
+                    .hdr
+                    .ok_or(DecodeError::Malformed("IHDR must be first"))?;
                 let fits = u64::from(ctl.x) + u64::from(ctl.width) <= u64::from(h.width)
                     && u64::from(ctl.y) + u64::from(ctl.height) <= u64::from(h.height);
                 if ctl.width == 0 || ctl.height == 0 || !fits {
@@ -225,7 +224,7 @@ pub fn decode(data: &[u8], limits: &Limits) -> Result<Decoded, DecodeError> {
                 pending_ctl = Some(ctl);
             }
             b"fdAT" => {
-                if body.len() < 4 || actl.is_none() {
+                if body.len() < 4 || said.actl.is_none() {
                     return Err(DecodeError::Malformed("bad fdAT"));
                 }
                 if be32(body, 0) != next_seq {
@@ -233,10 +232,10 @@ pub fn decode(data: &[u8], limits: &Limits) -> Result<Decoded, DecodeError> {
                 }
                 next_seq = next_seq.wrapping_add(1);
                 let payload = body.get(4..).unwrap_or(&[]);
-                match (pending_ctl.take(), frames.last_mut()) {
+                match (pending_ctl.take(), said.frames.last_mut()) {
                     (Some(ctl), _) => {
-                        budget.check_frame_count(frames.len())?;
-                        frames.push(FrameData {
+                        budget.check_frame_count(said.frames.len())?;
+                        said.frames.push(FrameData {
                             ctl,
                             chunks: vec![payload],
                         });
@@ -251,15 +250,12 @@ pub fn decode(data: &[u8], limits: &Limits) -> Result<Decoded, DecodeError> {
                 }
                 if !seen_idat {
                     // An fcTL before the first IDAT makes the default image frame 0.
-                    default_ctl = pending_ctl.take();
+                    said.default_ctl = pending_ctl.take();
                 }
                 seen_idat = true;
-                idat.push(body);
+                said.idat.push(body);
             }
-            b"IEND" => {
-                seen_end = true;
-                break;
-            }
+            b"IEND" => return Ok(()),
             _ => {
                 if at(&kind, 0) & 0x20 == 0 {
                     return Err(DecodeError::Unsupported("unknown critical chunk"));
@@ -270,72 +266,81 @@ pub fn decode(data: &[u8], limits: &Limits) -> Result<Decoded, DecodeError> {
             idat_ended = true;
         }
     }
-    if !seen_end {
+    Err(DecodeError::Truncated)
+}
+
+/// Decode a PNG or APNG.
+pub fn decode(data: &[u8], limits: &Limits) -> Result<Decoded, DecodeError> {
+    if data.len() < SIGNATURE.len() {
         return Err(DecodeError::Truncated);
     }
-    let hdr = hdr.ok_or(DecodeError::Truncated)?;
-    if !seen_idat {
+    if !data.starts_with(&SIGNATURE) {
+        return Err(DecodeError::Malformed("bad signature"));
+    }
+    let mut budget = Budget::new(limits);
+    let mut said = Said::default();
+    let whole = match read(data, &mut said, &mut budget) {
+        Err(e @ DecodeError::LimitExceeded(_)) => return Err(e),
+        Err(e) if said.idat.is_empty() => return Err(e),
+        read => read.is_ok(),
+    };
+    let hdr = said.hdr.ok_or(DecodeError::Truncated)?;
+    if said.idat.is_empty() {
         return Err(DecodeError::Malformed("no IDAT"));
     }
-    if pending_ctl.is_some() {
-        return Err(DecodeError::Malformed("fcTL without frame data"));
-    }
-    if hdr.colour == 3 && palette.is_empty() {
+    if hdr.colour == 3 && said.palette.is_empty() {
         return Err(DecodeError::Malformed("palette image without PLTE"));
     }
     let ctx = Ctx {
         hdr,
-        palette: &palette,
-        trns: &trns,
+        palette: &said.palette,
+        trns: &said.trns,
     };
+    if let Some((count, plays)) = said.actl {
+        // The frame list is [default image if it has an fcTL] + fdAT frames.
+        let mut all: Vec<(FrameCtl, &[&[u8]])> = Vec::new();
+        if let Some(c) = said.default_ctl {
+            all.push((c, &said.idat));
+        }
+        all.extend(said.frames.iter().map(|f| (f.ctl, f.chunks.as_slice())));
+        let count = usize::try_from(count).unwrap_or(usize::MAX);
+        let fills = |c: &FrameCtl| (c.x, c.y, c.width, c.height) == (0, 0, hdr.width, hdr.height);
+        if (all.len() == count || !whole && all.len() < count)
+            && let [(first, data), others @ ..] = all.as_slice()
+            && fills(first)
+        {
+            if others.is_empty() {
+                return still(&ctx, data, &mut budget);
+            }
+            return animation(&ctx, &all, plays, &mut budget);
+        }
+    }
+    still(&ctx, &said.idat, &mut budget)
+}
 
-    // Single image (no animation, or an animation of one frame).
-    let (num_frames, plays) = actl.unwrap_or((1, 1));
-    let (w, h) = (hdr.width, hdr.height);
-    if actl.is_none() || (num_frames == 1 && default_ctl.is_none() && frames.is_empty()) {
-        let rgba = decode_pixels(&ctx, w, h, &idat, &mut budget)?;
-        return Ok(Decoded::Still(Image {
-            width: w,
-            height: h,
-            rgba,
-        }));
-    }
+fn still(ctx: &Ctx, chunks: &[&[u8]], budget: &mut Budget) -> Result<Decoded, DecodeError> {
+    let (width, height) = (ctx.hdr.width, ctx.hdr.height);
+    let rgba = decode_pixels(ctx, width, height, chunks, budget)?;
+    Ok(Decoded::Still(Image {
+        width,
+        height,
+        rgba,
+    }))
+}
 
-    // Animation: the frame list is [default image if it has an fcTL] + fdAT frames.
-    let mut all: Vec<(FrameCtl, Vec<&[u8]>)> = Vec::new();
-    if let Some(c) = default_ctl {
-        all.push((c, idat.clone()));
-    }
-    for f in frames {
-        all.push((f.ctl, f.chunks));
-    }
-    if all.len() != usize::try_from(num_frames).unwrap_or(usize::MAX) {
-        return Err(DecodeError::Malformed("APNG frame count mismatch"));
-    }
-    let first = all
-        .first()
-        .map(|(c, _)| *c)
-        .ok_or(DecodeError::Malformed("no frames"))?;
-    if first.x != 0 || first.y != 0 || first.width != w || first.height != h {
-        return Err(DecodeError::Malformed(
-            "first APNG frame must fill the canvas",
-        ));
-    }
-    if all.len() == 1 {
-        let rgba = decode_pixels(&ctx, w, h, &idat_or(&all), &mut budget)?;
-        return Ok(Decoded::Still(Image {
-            width: w,
-            height: h,
-            rgba,
-        }));
-    }
-
+fn animation(
+    ctx: &Ctx,
+    all: &[(FrameCtl, &[&[u8]])],
+    plays: u32,
+    budget: &mut Budget,
+) -> Result<Decoded, DecodeError> {
+    let (w, h) = (ctx.hdr.width, ctx.hdr.height);
     let canvas_bytes = mul(budget.check_dims(u64::from(w), u64::from(h))?, 4)?;
     let mut canvas = budget.zeroed(canvas_bytes)?;
     let mut saved = budget.zeroed(canvas_bytes)?;
     let mut out_frames: Vec<Frame> = Vec::new();
     let mut prev: Option<FrameCtl> = None;
-    for (ctl, chunks) in &all {
+    for (ctl, chunks) in all {
         // Dispose of the previous frame first.
         if let Some(p) = prev {
             match p.dispose {
@@ -347,7 +352,13 @@ pub fn decode(data: &[u8], limits: &Limits) -> Result<Decoded, DecodeError> {
         if ctl.dispose == 2 {
             saved.copy_from_slice_checked(&canvas);
         }
-        let px = decode_pixels(&ctx, ctl.width, ctl.height, chunks, &mut budget)?;
+        let px = match decode_pixels(ctx, ctl.width, ctl.height, chunks, budget) {
+            Ok(px) => px,
+            Err(e @ DecodeError::LimitExceeded(_)) => return Err(e),
+            Err(e) if out_frames.is_empty() => return Err(e),
+            // One of which nothing came ends it.
+            Err(_) => break,
+        };
         draw(&mut canvas, w, ctl, &px);
         budget.release(px.len());
         drop(px);
@@ -370,10 +381,6 @@ pub fn decode(data: &[u8], limits: &Limits) -> Result<Decoded, DecodeError> {
         frames: out_frames,
         loop_count: plays,
     }))
-}
-
-fn idat_or<'a>(all: &[(FrameCtl, Vec<&'a [u8]>)]) -> Vec<&'a [u8]> {
-    all.first().map(|(_, c)| c.clone()).unwrap_or_default()
 }
 
 trait CopyChecked {
@@ -455,7 +462,8 @@ struct Ctx<'a> {
 }
 
 /// Inflate, unfilter, de-interlace and expand one image or frame of `w` x `h`
-/// to RGBA8. The caller has validated the canvas; `w` x `h` is re-checked.
+/// to RGBA8. The caller has validated the canvas; `w` x `h` is re-checked. Rows that did not
+/// come are transparent. It is an error if none did.
 fn decode_pixels(
     ctx: &Ctx,
     w: u32,
@@ -489,35 +497,38 @@ fn decode_pixels(
     for c in chunks {
         z.extend_from_slice(c);
     }
-    let mut raw = zlib_decompress(&z, expect)?;
+    let mut raw = zlib_so_far(&z, expect);
     drop(z);
-    if raw.len() != expect {
-        return Err(DecodeError::Malformed("image data length mismatch"));
-    }
-    let mut out = budget.zeroed(out_bytes)?;
+    let short = raw.len() < expect;
+    let mut rows = 0usize;
+    let mut out = Vec::new();
 
     let colors = colors(ctx);
     let bpp = (bpp_bits / 8).max(1);
-    let mut offset = 0usize;
+    let mut left = raw.as_mut_slice();
     let mut prev: Vec<u8> = Vec::new();
-    for &(x0, y0, dx, dy) in passes {
+    'all: for (&(x0, y0, dx, dy), &block) in passes.iter().zip(&BLOCKS) {
         let (pw, ph) = (pass_dim(wu, x0, dx), pass_dim(hu, y0, dy));
         if pw == 0 || ph == 0 {
             continue;
         }
         let rb = pw * bpp_bits / 8 + usize::from(!(pw * bpp_bits).is_multiple_of(8));
-        let size = (rb + 1) * ph;
-        let pass_buf = raw
-            .get_mut(offset..offset + size)
-            .ok_or(DecodeError::Malformed("image data length mismatch"))?;
-        offset += size;
+        let size = ((rb + 1) * ph).min(left.len());
+        let (pass_buf, rest) = std::mem::take(&mut left).split_at_mut(size);
+        left = rest;
         prev.clear();
         prev.resize(rb, 0);
         for (ry, row) in pass_buf.chunks_exact_mut(rb + 1).enumerate() {
             let Some((ft, data)) = row.split_first_mut() else {
                 continue;
             };
-            unfilter(*ft, bpp, data, &prev)?;
+            if unfilter(*ft, bpp, data, &prev).is_err() {
+                break 'all;
+            }
+            if out.is_empty() {
+                out = budget.zeroed(out_bytes)?;
+            }
+            rows += 1;
             prev.clear();
             prev.extend_from_slice(data);
             let y = y0 + ry * dy;
@@ -529,27 +540,34 @@ fn decode_pixels(
             }
             for rx in 0..pw {
                 let x = x0 + rx * dx;
-                let px = pixel(ctx, data, rx)?;
-                let base = (y * wu + x) * 4;
-                if let Some(o) = out.get_mut(base..).and_then(|s| s.get_mut(..4)) {
-                    o.copy_from_slice(&px);
+                let px = pixel(ctx, data, rx);
+                // Where nothing else will come, it stands for those around it too.
+                let (wide, high) = if short && dx > 1 { block } else { (1, 1) };
+                for y in y..(y + high).min(hu) {
+                    let row = (y * wu + x) * 4..(y * wu + (x + wide).min(wu)) * 4;
+                    for o in out.get_mut(row).unwrap_or_default().as_chunks_mut::<4>().0 {
+                        *o = px;
+                    }
                 }
             }
         }
+    }
+    if rows == 0 {
+        return Err(DecodeError::Truncated);
     }
     budget.release(expect);
     Ok(out)
 }
 
 /// What each sample of up to 8 bits stands for, in the kinds that have one to a pixel. Of a
-/// palette it is as many as there are.
+/// palette, those past its end are black.
 fn colors(ctx: &Ctx) -> Vec<[u8; 4]> {
     let depth = ctx.hdr.depth;
     let count = 1usize.checked_shl(u32::from(depth)).unwrap_or(0);
     match ctx.hdr.colour {
         0 | 3 if depth <= 8 => {
             let row = |i: usize| (i << (8 - depth)) as u8;
-            let all = (0..count).map_while(|i| pixel(ctx, &[row(i)], 0).ok());
+            let all = (0..count).map(|i| pixel(ctx, &[row(i)], 0));
             all.collect()
         }
         _ => Vec::new(),
@@ -678,10 +696,10 @@ fn to8(v: u16, depth: u8) -> u8 {
     }
 }
 
-fn pixel(ctx: &Ctx, row: &[u8], x: usize) -> Result<[u8; 4], DecodeError> {
+fn pixel(ctx: &Ctx, row: &[u8], x: usize) -> [u8; 4] {
     let d = ctx.hdr.depth;
     let key = |i: usize| -> u16 { crate::be16(ctx.trns, i * 2) };
-    Ok(match ctx.hdr.colour {
+    match ctx.hdr.colour {
         0 => {
             let v = sample(row, d, x);
             let g = to8(v, d);
@@ -707,12 +725,10 @@ fn pixel(ctx: &Ctx, row: &[u8], x: usize) -> Result<[u8; 4], DecodeError> {
         }
         3 => {
             let i = usize::from(sample(row, d, x));
-            let c = ctx
-                .palette
-                .get(i)
-                .ok_or(DecodeError::Malformed("palette index out of range"))?;
-            let a = ctx.trns.get(i).copied().unwrap_or(255);
-            [at(c, 0), at(c, 1), at(c, 2), a]
+            match ctx.palette.get(i) {
+                Some(&[r, g, b]) => [r, g, b, ctx.trns.get(i).copied().unwrap_or(255)],
+                None => [0, 0, 0, 255],
+            }
         }
         4 => {
             let g = to8(sample(row, d, x * 2), d);
@@ -724,7 +740,7 @@ fn pixel(ctx: &Ctx, row: &[u8], x: usize) -> Result<[u8; 4], DecodeError> {
             to8(sample(row, d, x * 4 + 2), d),
             to8(sample(row, d, x * 4 + 3), d),
         ],
-    })
+    }
 }
 
 #[cfg(test)]

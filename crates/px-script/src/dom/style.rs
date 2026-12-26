@@ -133,11 +133,7 @@ impl Page {
         let text = self.style_text(id);
         if value.is_empty() {
             let without = self.outside.style_without(&text, property);
-            let is_there = match id {
-                From::Attribute(id) => self.attribute_of(id, "style").is_some(),
-                _ => without != text,
-            };
-            if is_there {
+            if without != text {
                 self.put_style(id, &without)?;
             }
             return Ok(());
@@ -167,6 +163,16 @@ impl Page {
         })
     }
 
+    /// What there is to go through in a computed style: nothing, where there is none.
+    fn computed_names(&mut self, id: NodeId) -> Vec<String> {
+        if !self.is_shown(id) {
+            return Vec::new();
+        }
+        let mut all = self.outside.properties();
+        all.extend(self.outside.own_properties(id));
+        all
+    }
+
     pub fn computed_style(
         &mut self,
         id: NodeId,
@@ -188,6 +194,11 @@ fn known(property: String) -> String {
 impl host::CSSStyleDeclarationHost for Page {
     fn css_text(&mut self, this: H<CSSStyleDeclaration>) -> R<String> {
         let from = self.style_from(this)?;
+        match from {
+            From::Computed(..) => return Ok(String::new()),
+            From::Rule(id) if !self.rule_style(id).1 => {}
+            _ => return Ok(self.outside.style_tidy(&self.style_text(from))),
+        }
         let mut out = Vec::new();
         for (name, value, important) in self.declarations(from) {
             let end = if important { " !important" } else { "" };
@@ -198,14 +209,13 @@ impl host::CSSStyleDeclarationHost for Page {
 
     fn set_css_text(&mut self, this: H<CSSStyleDeclaration>, value: String) -> R<()> {
         let id = self.style_from(this)?;
-        self.put_style(id, &value)?;
-        let tidy = self.css_text(this)?;
+        let tidy = self.outside.style_tidy(&value);
         self.put_style(id, &tidy)
     }
 
     fn length(&mut self, this: H<CSSStyleDeclaration>) -> R<u32> {
         Ok(length(match self.style_from(this)? {
-            From::Computed(..) => self.outside.properties().len(),
+            From::Computed(id, _) => self.computed_names(id).len(),
             from => self.declarations(from).len(),
         }))
     }
@@ -213,7 +223,7 @@ impl host::CSSStyleDeclarationHost for Page {
     fn item(&mut self, this: H<CSSStyleDeclaration>, index: u32) -> R<String> {
         let at = index as usize;
         let name = match self.style_from(this)? {
-            From::Computed(..) => self.outside.properties().into_iter().nth(at),
+            From::Computed(id, _) => self.computed_names(id).into_iter().nth(at),
             from => self.declarations(from).into_iter().nth(at).map(|d| d.0),
         };
         Ok(name.unwrap_or_default())

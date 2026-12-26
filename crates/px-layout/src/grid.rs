@@ -126,6 +126,8 @@ struct Measure {
     definite: Option<Au>,
     /// A non-`auto` `min-width`, border-box.
     explicit_min: Option<Au>,
+    /// `min-content` and `max-content`, border-box, where a bound says one of these.
+    inside: Option<[Au; 2]>,
 }
 
 #[derive(Clone)]
@@ -539,22 +541,18 @@ impl Container {
 
         // The explicit grid, with auto-repeat counts resolved against the space.
         let col_count = props::auto_repeat_of(&cs.columns).map_or(1, |rep| {
-            let space = if inp.inline_definite {
-                basis_inline
-            } else {
-                None
-            };
-            repeat_count(&rep, col_gap, space, None, basis_inline)
+            // Otherwise as many as `max-width` lets there be, or `min-width` asks for.
+            let bounds = crate::block::stated_inline_bounds(inp.style);
+            let most = bounds.max.map(|m| m.max(bounds.min));
+            let space = basis_inline.filter(|_| inp.inline_definite).or(most);
+            let at_least = (bounds.min > Au(0)).then_some(bounds.min);
+            repeat_count(&rep, col_gap, space, at_least, basis_inline)
         });
         let row_count = props::auto_repeat_of(&cs.rows).map_or(1, |rep| {
             let at_least = (inp.min_block > Au(0)).then_some(inp.min_block);
-            repeat_count(
-                &rep,
-                row_gap,
-                inp.definite_block,
-                at_least,
-                inp.definite_block,
-            )
+            let most = inp.max_block.map(|m| m.max(inp.min_block));
+            let space = inp.definite_block.or(most);
+            repeat_count(&rep, row_gap, space, at_least, inp.definite_block)
         });
         let axis = |lent: &Option<Lent>, count, rows: bool| {
             let (list, areas) = if rows {
@@ -1513,6 +1511,15 @@ fn measure_element(
         SizeKind::Len(l) => resolve(l, None).map(adj),
         _ => None,
     };
+    // How wide what is in it is, where a bound asks for that.
+    let worded = [&st.min_width, &st.max_width];
+    let worded = worded
+        .iter()
+        .any(|k| matches!(k, SizeKind::MinContent | SizeKind::MaxContent));
+    let inside = worded.then(|| {
+        let raw = raw();
+        [raw.min, raw.max].map(|v| floor0(v - margin).max(bp))
+    });
     let (mut min, mut max) = if let Some(d) = definite {
         (d, d)
     } else {
@@ -1527,6 +1534,8 @@ fn measure_element(
     };
     let bound = |k: &SizeKind| match k {
         SizeKind::Len(l) => resolve(l, None).map(adj),
+        SizeKind::MinContent => inside.map(|i| i[0]),
+        SizeKind::MaxContent => inside.map(|i| i[1]),
         _ => None,
     };
     let explicit_min = bound(&st.min_width);
@@ -1548,6 +1557,7 @@ fn measure_element(
         around: bp,
         definite,
         explicit_min,
+        inside,
     }
 }
 
@@ -1592,15 +1602,18 @@ fn inline_geometry(
             floor0(v) + bp
         }
     };
-    let fit = |a: Au| m.max.min(m.min.max(a));
+    // It was measured as if a share of the area's width were nothing.
+    let shares = bp - m.around;
+    let (least, most) = (m.min + shares, m.max + shares);
+    let fit = |a: Au| most.min(least.max(a));
     let whole = it.asks.0;
     let stretchable =
         matches!(it.style.justify.value, Align::Normal | Align::Stretch) && !auto_s && !auto_e;
     let mut width = match &it.style.width {
         _ if whole => avail,
         SizeKind::Len(l) => resolve(l, Some(area_width)).map_or_else(|| avail, adj),
-        SizeKind::MinContent => m.min,
-        SizeKind::MaxContent => m.max,
+        SizeKind::MinContent => least,
+        SizeKind::MaxContent => most,
         SizeKind::FitContent(arg) => {
             let a = arg
                 .as_ref()
@@ -1621,6 +1634,8 @@ fn inline_geometry(
     }
     let bound = |k: &SizeKind| match k {
         SizeKind::Len(l) if !whole => resolve(l, Some(area_width)).map(adj),
+        SizeKind::MinContent if !whole => m.inside.map(|i| i[0] + shares),
+        SizeKind::MaxContent if !whole => m.inside.map(|i| i[1] + shares),
         _ => None,
     };
     if let Some(max) = bound(&it.style.max_width) {

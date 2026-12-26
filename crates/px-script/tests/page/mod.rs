@@ -272,6 +272,12 @@ impl Outside for Around {
         let found = self.style(text).into_iter().find(|d| d.0 == property);
         (found.map(|d| d.1).unwrap_or_default(), false)
     }
+    fn style_tidy(&mut self, text: &str) -> String {
+        let all = self.style(text).into_iter();
+        all.map(|d| format!("{}: {};", d.0, d.1))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
     fn style_with(&mut self, text: &str, name: &str, value: &str, _: bool) -> Option<String> {
         if value == "nonsense" {
             return None;
@@ -325,6 +331,10 @@ impl Outside for Around {
     fn cut_by(&mut self, _: NodeId) -> Vec<NodeId> {
         Vec::new()
     }
+    fn all_at_point(&mut self, x: f64, y: f64) -> Vec<NodeId> {
+        self.at_point(x, y).into_iter().collect()
+    }
+
     fn at_point(&mut self, _: f64, _: f64) -> Option<NodeId> {
         None
     }
@@ -362,7 +372,7 @@ impl Outside for Around {
         self.held.insert((node, what), held);
     }
     /// Only what script says is wrong with it.
-    fn flaws(&mut self, node: NodeId) -> Option<(Vec<Flaw>, String)> {
+    fn flaws(&mut self, node: NodeId, _: bool) -> Option<(Vec<Flaw>, String)> {
         Some(match self.held.get(&(node, Holds::Wrong)) {
             Some(Held::Wrong(text)) if !text.is_empty() => (vec![Flaw::Said], text.clone()),
             _ => (Vec::new(), String::new()),
@@ -380,7 +390,7 @@ impl Outside for Around {
     fn focused(&mut self) -> Option<NodeId> {
         self.focused
     }
-    fn focus(&mut self, node: Option<NodeId>) -> bool {
+    fn focus(&mut self, node: Option<NodeId>, _: px_script::Keyboard) -> bool {
         self.focused = node;
         true
     }

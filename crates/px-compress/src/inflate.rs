@@ -359,6 +359,20 @@ pub fn zlib_decompress(z: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
     whole(Zlib::new(false), z, limit).map(|(out, _)| out)
 }
 
+/// What can be had of a zlib stream: at most `limit` bytes, up to where it ends, is cut off
+/// or goes wrong. Its checksum is not looked at.
+#[must_use]
+pub fn zlib_so_far(z: &[u8], limit: usize) -> Vec<u8> {
+    // A piece that ends past the limit is refused as a whole, and none is longer than this.
+    let room = limit.saturating_add(1 << 16);
+    let (mut r, mut out) = (BitReader::new(z), Out::new(room));
+    // Where it stops is all that can be said of it.
+    let _ = Zlib::new(false).run(&mut r, &mut out);
+    let mut out = out.into_all();
+    out.truncate(limit);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -384,6 +398,21 @@ mod tests {
         let f = [0x4B, 0x4C, 0x84, 0x01, 0x00];
         assert_eq!(inflate(&f, 10).unwrap(), vec![b'a'; 10]);
         assert!(inflate(&f, 9).is_err(), "limit is enforced");
+    }
+
+    #[test]
+    fn what_came_of_a_damaged_stream() {
+        // "abc" as a stored block, with a checksum that is not its own.
+        let z = [
+            0x78, 0x01, 1, 3, 0, 0xFC, 0xFF, b'a', b'b', b'c', 9, 9, 9, 9,
+        ];
+        assert!(zlib_decompress(&z, 3).is_err());
+        assert_eq!(zlib_so_far(&z, 3), b"abc");
+        assert_eq!(zlib_so_far(&z, 2), b"ab");
+        assert_eq!(zlib_so_far(&z[..9], 3), b"ab");
+        assert_eq!(zlib_so_far(&z[..7], 3), b"");
+        assert_eq!(zlib_so_far(b"no", 3), b"");
+        assert_eq!(zlib_so_far(&[], 3), b"");
     }
 
     #[test]

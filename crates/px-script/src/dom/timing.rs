@@ -270,8 +270,7 @@ pub(crate) fn tell(ctx: &mut Context, page: &Rc<RefCell<Page>>) -> JsResult<()> 
         if let Some(f) = boa::kept_value(ctx, callback)?.as_object()
             && let Err(e) = f.call(&this, &[list, this.clone()], ctx)
         {
-            let e = e.into_opaque(ctx)?;
-            super::events::report(ctx, page, e);
+            crate::runtime::caught(ctx, page, e);
         }
     }
     Ok(())

@@ -1480,7 +1480,7 @@ fn a_page_is_told_what_comes_into_view() {
     w.write("3");
     assert_eq!(w.title(), "atrue1;cfalse0;");
     w.write("4");
-    assert_eq!(w.title(), "infalse210true;");
+    assert_eq!(w.title(), "infalse0true;", "it has no box now");
     w.write("5");
     assert_eq!(w.title(), "intrue210true;");
 }
@@ -1495,7 +1495,10 @@ fn a_page_is_told_when_a_box_is_another_size() {
              let loop, steps = {1: () => a.style.height = '44px', 2: () => a.style.color = 'red', 3: () => n.style.cssText = 'width:7px;height:8px',\
                4: () => { r.disconnect(); a.style.height = '1px'; loop = new ResizeObserver(l => { document.title += 'again;'; a.style.height = a.clientHeight + 5 + 'px' }); onerror = m => document.title += m.slice(0, 19); setTimeout(() => loop.disconnect(), 400); loop.observe(a) }}</script>";
     let mut w = open(&[("/", "", PAGE)], "/");
-    assert_eq!(w.title(), "a,10,5,30,true,42,22,true;");
+    assert_eq!(
+        w.title(),
+        "a,10,5,30,true,42,22,true;i,0,0,0,true,0,0,true;n,0,0,0,true,0,0,true;"
+    );
     w.click(400, 300);
     w.write("1");
     assert_eq!(w.title(), "a,10,5,44,true,56,22,true;");
@@ -1510,6 +1513,111 @@ fn a_page_is_told_when_a_box_is_another_size() {
     assert!(
         said.starts_with("again;ResizeObserver loopagain;"),
         "{said}"
+    );
+}
+
+#[test]
+fn an_error_says_where_it_is_and_nothing_of_another_sites_files() {
+    let w = open(
+        &[
+            (
+                "/",
+                "",
+                "<!doctype html>\n<script>var log = [], where = u => u && new URL(u).host + new URL(u).pathname;\
+                 onerror = (m, u, l, c, e) => { log.push([m.slice(9, 23), where(u), l, c, typeof e.stack].join()) }\
+                 </script>\n<script>\n  nowhere();</script>\
+                 <script src=/own.js></script><script type=module>throw new Error('module')</script><script src=/broken.js></script>\
+                 <script>onerror = (m, u, l, c, e) => { log.push(e ? m.slice(-6) : [m, u, l, c, e].join()) }</script>\
+                 <script src=http://other.test/their-names.js></script><script src=http://other.test/their-later.js></script>\
+                 <script src='http://other.test/their-broken.js'></script>\
+                 <script>try { later() } catch (e) { log.push(e.stack.split('\\n')[0]) }\
+                 onunhandledrejection = () => log.push('refused'); onload = () => { document.title = log.join('|') }</script>",
+            ),
+            (
+                "/own.js",
+                "Content-Type: text/javascript\r\n",
+                "var a = 1;\n a.b.c;",
+            ),
+            (
+                "/broken.js",
+                "Content-Type: text/javascript\r\n",
+                "\n\n for (;",
+            ),
+            (
+                "/their-names.js",
+                "Content-Type: text/javascript\r\n",
+                "Alice",
+            ),
+            (
+                "/their-later.js",
+                "Content-Type: text/javascript\r\n",
+                "function later() { throw new Error('mine') }",
+            ),
+            (
+                "/their-broken.js",
+                "Content-Type: text/javascript\r\n",
+                "a b",
+            ),
+        ],
+        "/",
+    );
+    assert_eq!(
+        w.s.tab_titles()[0],
+        "ReferenceError,site.test/,4,3,string|TypeError: can,site.test/own.js,2,6,string|\
+         SyntaxError: a,site.test/broken.js,0,0,string|Script error.,,0,0,|Script error.,,0,0,|\
+         Error: mine|module"
+    );
+}
+
+#[test]
+fn a_section_tells_when_it_is_opened_and_closed() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><title></title><style>body{margin:0;font:16px/20px 'Noto Sans'}</style>\
+             <details id=a name=g open><summary>A</summary>one</details><details id=b name=g><summary>B</summary>two</details>\
+             <script>let free = document.createElement('details');\
+             for (let d of [a, b, free]) d.ontoggle = e => document.title += [d.id, e.oldState, e.newState, e instanceof ToggleEvent] + ';';\
+             b.open = true; document.title = a.open + ';'; free.open = true; free.open = false; b.setAttribute('open', '')</script>",
+        )],
+        "/",
+    );
+    assert_eq!(
+        w.title(),
+        "false;b,closed,open,true;a,open,closed,true;,closed,closed,true;"
+    );
+    // The reader opens the first, and the other closes.
+    w.click(40, 10);
+    assert!(w.title().contains(";a,closed,open,true;"), "{}", w.title());
+}
+
+#[test]
+fn a_box_is_in_view_once_as_much_of_it_is_as_was_asked_for() {
+    const PAGE: &str = "<!doctype html><title></title><style>body{margin:0}#t{height:100px}</style>\
+        <div style='height:calc(100vh - 20px)'></div><div id=t></div><div style='height:200vh'></div>\
+        <div id=n style='display:none'></div>\
+        <script>let s = {}; let see = name => l => s[name] = (s[name] ?? '') + l.map(e =>\
+              +e.isIntersecting + ',' + Math.round(e.intersectionRatio * 100) + ',' + (e.rootBounds.width > 0)) + ';';\
+          let watch = (name, what, o) => { let i = new IntersectionObserver(see(name), o); i.observe(what); return i };\
+          let half = watch('half', t, {threshold: .5}); watch('any', t); watch('none', n);\
+          let far = watch('far', t, {rootMargin: '1in 0pt', scrollMargin: '10mm'});\
+          document.title = [far.rootMargin, far.scrollMargin, half.thresholds === half.thresholds,\
+            Object.isFrozen(half.thresholds), navigator.languages === navigator.languages];\
+          onkeydown = e => { if (e.key == 's') scrollTo(0, 40); else document.title = Object.values(s).join(' ') }</script>";
+    let mut w = open(&[("/", "", PAGE)], "/");
+    assert_eq!(
+        w.title(),
+        "96px 0px 96px 0px,37px 37px 37px 37px,true,true,true"
+    );
+    w.click(400, 300);
+    w.write("t");
+    assert_eq!(w.title(), "0,20,true; 1,20,true; 0,0,false; 1,100,true;");
+    w.write("s");
+    w.write("t");
+    assert_eq!(
+        w.title(),
+        "0,20,true;1,60,true; 1,20,true; 0,0,false; 1,100,true;"
     );
 }
 
@@ -1626,8 +1734,8 @@ fn a_page_changes_its_stylesheets() {
              s.textContent = 'p { color: rgb(6, 6, 6) }'; out.push(color(p), s.sheet === t, s.sheet.cssRules.length, t.ownerNode); \
              e.remove(); out.push(color(p), e.sheet); return out"
         ),
-        "rgb(1, 2, 3)|rgb(9, 9, 9)|3|rgb(8, 8, 8)|rgb(1, 2, 3)|rgb(7, 7, 7)|rgb(1, 2, 3)|2|rgb(27, 27, 31)|\
-         rgb(27, 27, 31)|screen|rgb(1, 2, 3)|rgb(6, 6, 6)|false|1||rgb(27, 27, 31)|"
+        "rgb(1, 2, 3)|rgb(9, 9, 9)|3|rgb(8, 8, 8)|rgb(1, 2, 3)|rgb(7, 7, 7)|rgb(1, 2, 3)|2|rgb(0, 0, 0)|\
+         rgb(0, 0, 0)|screen|rgb(1, 2, 3)|rgb(6, 6, 6)|false|1||rgb(0, 0, 0)|"
     );
     let fails = |js: &str| styled(js).split(' ').next().unwrap().to_owned();
     assert_eq!(fails("s.sheet.insertRule('nonsense')"), "SyntaxError");

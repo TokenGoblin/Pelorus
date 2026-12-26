@@ -47,6 +47,7 @@
 //! inline-blocks are painted after, each atomically as if it were a stacking
 //! context (its own background, blocks, floats and text), so an inline-block that
 //! overlaps text paints over all of the line's text, not only the text before it.
+//! The items of a flex or grid container are painted like inline-blocks.
 //!
 //! # What is drawn
 //!
@@ -395,7 +396,10 @@ fn build_units(
                 units[real].zero.push(u);
                 contexts.push((u, id));
                 continue;
-            } else if atomic && !facts.style[id.index()].is_some_and(|s| s.positioned) {
+            } else if atomic
+                && fragment.fill.is_none()
+                && !facts.style[id.index()].is_some_and(|s| s.positioned)
+            {
                 let u = units.len();
                 units.push(Unit {
                     root_box: facts.style[id.index()].map(|_| id),
@@ -467,6 +471,9 @@ fn inside(
     unit: usize,
 ) -> Vec<(FragmentId, usize, bool)> {
     let kids = tree.children(id).iter().rev();
+    if facts.style[id.index()].is_some_and(|s| s.holds_items) {
+        return kids.map(|k| (*k, unit, true)).collect();
+    }
     let Some(ordered) = beside_lines(tree, facts, arena, id) else {
         return kids.map(|k| (*k, unit, false)).collect();
     };
@@ -1054,15 +1061,31 @@ fn add_hits(
     match op {
         Op::Outline(_) | Op::Backdrop(_) => {}
         Op::Boxed(id) => {
-            if facts.style[id.index()].is_some_and(|s| s.visible && s.touchable)
+            // Of a table there are its cells to touch and the table, and nothing in between.
+            let is_touched = |s: &PaintStyle| s.visible && s.touchable && s.part == TablePart::None;
+            if facts.style[id.index()].as_ref().is_some_and(is_touched)
                 && let Some(node) = tree.get(id).and_then(|f| f.node)
             {
                 scene.add_hit(id, rect, node);
             }
         }
         Op::Text(id) => {
+            // A part of a line is as high as its letters, with what is around those.
+            let held = tree.held(id);
+            for h in held {
+                if styles.get(h.node).is_some_and(|s| s.visible && s.touchable) {
+                    let part = Rect {
+                        x: add(rect.x, h.x.0),
+                        y: add(rect.y, h.y.0),
+                        width: h.x.1 - h.x.0,
+                        height: h.y.1 - h.y.0,
+                    };
+                    scene.add_hit(id, part, h.node);
+                }
+            }
             for run in tree.text_runs(id) {
                 if let Some(node) = run.node
+                    && !held.iter().any(|h| h.node == node)
                     && styles.get(node).is_some_and(|s| s.visible && s.touchable)
                 {
                     let part = Rect {

@@ -430,7 +430,7 @@ impl Live {
         if (self.unread || self.filling.is_none())
             && let Some(doc) = &self.doc
         {
-            let mut forms = Forms::read(&doc.arena.borrow(), &doc.owners);
+            let mut forms = Forms::read(&doc.arena.borrow());
             forms.check_patterns(px_script::pattern::fits);
             self.unread = false;
             self.renew(forms);
@@ -797,10 +797,14 @@ impl Live {
         let view = self.sight_size();
         let Some(laid) = &self.laid else { return };
         if let Some(to) = self.place.take() {
-            self.scroll = Positions {
-                document: to.document,
-                ..Positions::default()
-            };
+            // Where a script has put things while the page was read they stay, unless they were
+            // elsewhere when the reader left.
+            if self.arranged || to.document != (0, 0) {
+                self.scroll = Positions {
+                    document: to.document,
+                    ..Positions::default()
+                };
+            }
             for (number, x, y) in to.boxes.as_slice() {
                 laid.put_box(*number, (*x, *y), &mut self.scroll);
             }
@@ -959,6 +963,25 @@ impl Live {
             let mut all = arena.children(arena.document())?.into_iter();
             all.find(|n| arena.get(*n).is_some_and(|n| n.element_name().is_some()))
         })
+    }
+
+    /// All of the document that is at a point, the front first.
+    pub fn nodes_at(&self, point: P) -> Vec<NodeId> {
+        let Some(laid) = self.laid.as_ref() else {
+            return Vec::new();
+        };
+        let all = laid.nodes_at(point, &self.scroll, self.sight_size());
+        all.into_iter().filter_map(|n| laid.live(n)).collect()
+    }
+
+    /// The dot of the window at a place as a page counts, where that is in sight. What is
+    /// there can be asked for next.
+    pub fn dot(&mut self, x: f64, y: f64) -> Option<P> {
+        self.lay_out();
+        let zoom = self.zoom();
+        let (w, h) = self.sight_size();
+        let within = |n: f64, size: i32| n >= 0.0 && n * zoom < f64::from(size);
+        (within(x, w) && within(y, h)).then_some(((x * zoom) as i32, (y * zoom) as i32))
     }
 
     /// The nearest element at or around a node.

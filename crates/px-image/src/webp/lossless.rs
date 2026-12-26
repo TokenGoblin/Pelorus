@@ -380,67 +380,76 @@ fn read_pixels(
 
     let total = width * height;
     let mut out = budget.zeroed_of::<u32>(total)?;
-    let (mut at, mut x, mut y) = (0, 0, 0);
-    let mask = (1usize << tile_bits) - 1;
-    let mut group = groups.first().ok_or(BAD)?;
-    while at < total {
-        if !which.is_empty() && x & mask == 0 {
-            let tile = (y >> tile_bits) * across + (x >> tile_bits);
-            let n = which.get(tile).copied().unwrap_or(0);
-            group = groups.get(n as usize).ok_or(BAD)?;
-        }
-        let green = group.green.read(bits);
-        let run = if green < 256 {
-            let red = group.red.read(bits);
-            let blue = group.blue.read(bits);
-            let alpha = group.alpha.read(bits);
-            let p = alpha << 24 | red << 16 | green << 8 | blue;
-            if let Some(o) = out.get_mut(at) {
-                *o = p;
+    let mut at = 0;
+    let mut read = || -> Result<(), DecodeError> {
+        let (mut x, mut y) = (0, 0);
+        let mask = (1usize << tile_bits) - 1;
+        let mut group = groups.first().ok_or(BAD)?;
+        while at < total {
+            if !which.is_empty() && x & mask == 0 {
+                let tile = (y >> tile_bits) * across + (x >> tile_bits);
+                let n = which.get(tile).copied().unwrap_or(0);
+                group = groups.get(n as usize).ok_or(BAD)?;
             }
-            cache.put(&[p]);
-            1
-        } else if green < GREEN as u32 {
-            let length = prefixed(green - 256, bits);
-            let d = group.distance.read(bits);
-            let d = distance(prefixed(d, bits), width);
-            if d > at || length > total - at {
-                bits.check()?;
-                return Err(BAD);
-            }
-            if d >= length {
-                out.copy_within(at - d..at - d + length, at);
-            } else {
-                for i in at..at + length {
-                    let p = out.get(i - d).copied().unwrap_or(0);
-                    if let Some(o) = out.get_mut(i) {
-                        *o = p;
+            let green = group.green.read(bits);
+            let run = if green < 256 {
+                let red = group.red.read(bits);
+                let blue = group.blue.read(bits);
+                let alpha = group.alpha.read(bits);
+                let p = alpha << 24 | red << 16 | green << 8 | blue;
+                if let Some(o) = out.get_mut(at) {
+                    *o = p;
+                }
+                cache.put(&[p]);
+                1
+            } else if green < GREEN as u32 {
+                let length = prefixed(green - 256, bits);
+                let d = group.distance.read(bits);
+                let d = distance(prefixed(d, bits), width);
+                if d > at || length > total - at {
+                    bits.check()?;
+                    return Err(BAD);
+                }
+                if d >= length {
+                    out.copy_within(at - d..at - d + length, at);
+                } else {
+                    for i in at..at + length {
+                        let p = out.get(i - d).copied().unwrap_or(0);
+                        if let Some(o) = out.get_mut(i) {
+                            *o = p;
+                        }
                     }
                 }
+                cache.put(out.get(at..at + length).unwrap_or(&[]));
+                length
+            } else {
+                let had = cache.colors.get(green as usize - GREEN);
+                let p = had.copied().ok_or(BAD)?;
+                if let Some(o) = out.get_mut(at) {
+                    *o = p;
+                }
+                // The cache's own color is where it was.
+                1
+            };
+            bits.check()?;
+            at += run;
+            x += run;
+            if x >= width {
+                y += x / width;
+                x %= width;
             }
-            cache.put(out.get(at..at + length).unwrap_or(&[]));
-            length
-        } else {
-            let had = cache.colors.get(green as usize - GREEN);
-            let p = had.copied().ok_or(BAD)?;
-            if let Some(o) = out.get_mut(at) {
-                *o = p;
+            if run > 1 && !which.is_empty() && x & mask != 0 {
+                let tile = (y >> tile_bits) * across + (x >> tile_bits);
+                let n = which.get(tile).copied().unwrap_or(0);
+                group = groups.get(n as usize).ok_or(BAD)?;
             }
-            // The cache's own color is where it was.
-            1
-        };
-        bits.check()?;
-        at += run;
-        x += run;
-        if x >= width {
-            y += x / width;
-            x %= width;
         }
-        if run > 1 && !which.is_empty() && x & mask != 0 {
-            let tile = (y >> tile_bits) * across + (x >> tile_bits);
-            let n = which.get(tile).copied().unwrap_or(0);
-            group = groups.get(n as usize).ok_or(BAD)?;
-        }
+        Ok(())
+    };
+    match read() {
+        // Of the picture itself, the rows that came are shown.
+        Err(_) if whole && at >= width => out.truncate(at - at % width),
+        read => read?,
     }
     Ok(out)
 }
@@ -587,7 +596,8 @@ fn undo_palette(
     Ok(out)
 }
 
-/// The pixels of a stream whose size is known, from after its header.
+/// The pixels of a stream whose size is known, from after its header. They are fewer where it
+/// is cut off or damaged.
 fn read_image(
     bits: &mut Bits<'_>,
     width: usize,
@@ -673,6 +683,23 @@ pub(super) fn size(data: &[u8]) -> Result<(u32, u32, bool), DecodeError> {
     Ok(((v & 0x3fff) + 1, (v >> 14 & 0x3fff) + 1, v >> 28 & 1 == 1))
 }
 
+/// `pixels` with nothing for those that did not come.
+fn filled_up(
+    mut pixels: Vec<u32>,
+    total: usize,
+    budget: &mut Budget,
+) -> Result<Vec<u32>, DecodeError> {
+    let missing = total.saturating_sub(pixels.len());
+    if missing > 0 {
+        budget.charge(crate::limits::mul(missing, size_of::<u32>())?)?;
+        pixels
+            .try_reserve_exact(missing)
+            .map_err(|_| DecodeError::LimitExceeded("allocation"))?;
+        pixels.resize(total, 0);
+    }
+    Ok(pixels)
+}
+
 /// The pixels of a `VP8L` chunk.
 pub(super) fn decode(data: &[u8], budget: &mut Budget) -> Result<Vec<u32>, DecodeError> {
     let (w, h, see_through) = size(data)?;
@@ -684,7 +711,7 @@ pub(super) fn decode(data: &[u8], budget: &mut Budget) -> Result<Vec<u32>, Decod
             *p |= 0xff00_0000;
         }
     }
-    Ok(pixels)
+    filled_up(pixels, w as usize * h as usize, budget)
 }
 
 /// The green of a stream with no header, which is how much is seen of a lossy picture.
@@ -695,6 +722,7 @@ pub(super) fn decode_green(
     budget: &mut Budget,
 ) -> Result<Vec<u8>, DecodeError> {
     let pixels = read_image(&mut Bits::new(data), width, height, budget)?;
+    let pixels = filled_up(pixels, width * height, budget)?;
     let mut out = budget.with_capacity(pixels.len())?;
     out.extend(pixels.iter().map(|p| (p >> 8) as u8));
     Ok(out)

@@ -48,7 +48,8 @@ pub enum NodeData {
         /// HTML spec: they are parsed but are not children of the template
         /// element itself.
         template_contents: Option<NodeId>,
-        /// The HTML spec's "already started" flag on a `<script>`.
+        /// The HTML spec's "already started" flag on a `<script>`, and "explicitly enabled" on
+        /// a `<link>`.
         ///
         /// Stored rather than computed because it is genuinely state: it
         /// records something that happened to this element, and nothing about
@@ -178,7 +179,8 @@ impl Node {
         })
     }
 
-    /// The HTML spec's "already started" flag, for a `<script>`.
+    /// The HTML spec's "already started" flag, for a `<script>`, and whether a `<link>` has been
+    /// turned on.
     pub fn script_already_started(&self) -> bool {
         match &self.data {
             NodeData::Element {

@@ -52,8 +52,6 @@ const AU_PER_PX: i64 = 60;
 pub struct Document {
     pub arena: Rc<RefCell<px_dom::Arena>>,
     pub quirks: QuirksMode,
-    /// The form the parser gave each control ([`px_dom::Dom::form_owners`]).
-    pub owners: Vec<(px_dom::NodeId, px_dom::NodeId)>,
     /// Its scripts run, so what a `<noscript>` holds is text, and is not shown.
     pub scripting: bool,
     pub(crate) sheets: Sheets,
@@ -67,7 +65,6 @@ impl Document {
         (!dom.abandoned).then(|| Document {
             quirks: px_css::engine::quirks_mode_of(&dom),
             arena: Rc::new(RefCell::new(dom.arena)),
-            owners: dom.form_owners,
             scripting,
             sheets: Sheets::default(),
         })
@@ -85,7 +82,7 @@ impl Document {
             let all = arena.descendants(arena.document());
             all.filter(|n| !live.contains(*n)).collect()
         };
-        let mut forms = Forms::read_flat(&arena, &live, &self.owners);
+        let mut forms = Forms::read_flat(&arena, &live);
         forms.check_patterns(px_script::pattern::fits);
         Copied {
             arena,
@@ -500,18 +497,26 @@ pub(crate) fn inline_style(
     id: px_dom::NodeId,
 ) -> Option<String> {
     let node = arena.get(id)?;
+    // One that says it is something else is for a script of the page to read.
+    let kind = attr(node, "type").unwrap_or_default();
+    if !kind.is_empty() && !kind.eq_ignore_ascii_case("text/css") {
+        return None;
+    }
     let text = px_layout::inline::collect_text(arena, id);
     res.rules
         .allows_style(&text, attr(node, "nonce"))
         .then_some(text)
 }
 
-/// A `<link rel=stylesheet>` the engine should apply: not `alternate`, not
-/// print-only. Returns its `href`.
+/// A `<link rel=stylesheet>` the engine should apply: not `alternate` unless a script has turned
+/// it on, not print-only. Returns its `href`.
 pub(crate) fn stylesheet_href(node: &px_dom::Node) -> Option<&str> {
     let rel = attr(node, "rel").unwrap_or("").to_ascii_lowercase();
     let mut words = rel.split_ascii_whitespace();
-    if !words.clone().any(|w| w == "stylesheet") || words.any(|w| w == "alternate") {
+    if !words.clone().any(|w| w == "stylesheet") {
+        return None;
+    }
+    if words.any(|w| w == "alternate") && !node.script_already_started() {
         return None;
     }
     if attr(node, "media").is_some_and(|m| m.trim().eq_ignore_ascii_case("print")) {
@@ -1373,7 +1378,7 @@ pub(crate) fn plan_of(doc: &Document, res: &Resources) -> (Vec<String>, Vec<Font
     let engine = engine.style;
     let faces = engine.font_faces();
     // With what stylesheets put in, which has pictures as well.
-    let (forms, on) = (px_dom::form::Forms::read(&arena, &[]), Attention::default());
+    let (forms, on) = (px_dom::form::Forms::read(&arena), Attention::default());
     let Some(style_root) = engine.style_flat_document(&mut arena, &forms, on, shadows, None) else {
         return (Vec::new(), faces);
     };
@@ -2004,6 +2009,23 @@ impl Laid {
         let (hit, spot) = scene.hit_at(point, at, view_size(view.0, view.1))?;
         let area = self.area_in(hit.node, spot.at, spot.size);
         Some(area.unwrap_or(hit.node))
+    }
+
+    /// All that is at a point, the front first.
+    pub(crate) fn nodes_at(
+        &self,
+        point: (i32, i32),
+        at: &Positions,
+        view: (i32, i32),
+    ) -> Vec<px_dom::NodeId> {
+        let scene = &self.drawn().scene;
+        let all = scene.hits_at(point, at, view_size(view.0, view.1), usize::MAX);
+        all.into_iter()
+            .flat_map(|(hit, spot)| {
+                let area = self.area_in(hit.node, spot.at, spot.size);
+                area.into_iter().chain([hit.node])
+            })
+            .collect()
     }
 
     /// The `<area>` of a picture at a point of its box.

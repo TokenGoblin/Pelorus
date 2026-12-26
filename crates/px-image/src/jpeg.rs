@@ -1,10 +1,10 @@
 //! JPEG decoder: baseline, extended-sequential (8-bit) and progressive
-//! Huffman, 1 (grey) or 3 (YCbCr or RGB) components, any integral chroma
-//! subsampling, restart intervals.
+//! Huffman, 1 (grey), 3 (YCbCr or RGB) or 4 (CMYK or YCCK) components, any
+//! integral chroma subsampling, restart intervals.
 //!
 //! Rejected as `Unsupported`, never decoded wrongly: arithmetic coding,
-//! 12-bit precision, lossless, hierarchical/differential frames, four
-//! components (CMYK/YCCK), two components, fractional sampling ratios.
+//! 12-bit precision, lossless, hierarchical/differential frames, two
+//! components, fractional sampling ratios.
 //! What EXIF says about which way up it is (`Orientation`) is done; ICC, JFIF
 //! thumbnails and all other metadata are skipped. Multi-frame (DNL) files are rejected.
 //!
@@ -21,14 +21,20 @@
 //!   (`R = Y + (91881 Cr' + 32768 >> 16)`, `B = Y + (116130 Cb' + 32768 >> 16)`,
 //!   `G = Y + (-22554 Cb' - 46802 Cr' + 32768 >> 16)`, `Cb' = Cb - 128`).
 //!   Three-component files are YCbCr unless an Adobe marker says transform 0,
-//!   or (without JFIF) the component ids are `R`, `G`, `B`.
+//!   or (without JFIF) the component ids are `R`, `G`, `B`. The inks of a
+//!   four-component file are taken as they are, without its ICC profile, and as
+//!   how much light each lets through, which is how everybody stores them:
+//!   `R = C K / 255`.
 //!
 //! Checked bit-for-bit against libjpeg-turbo (via Pillow) in tests/jpeg.rs.
 //!
 //! Bounds: pixels, coefficient and plane memory are charged to the
 //! [`Budget`] from the frame header before anything is allocated; a progressive
-//! stream may have at most [`MAX_SCANS`] scans; entropy data that ends early
-//! is an error, not zero-filled.
+//! stream may have at most [`MAX_SCANS`] scans.
+//!
+//! A file that is cut off or damaged is as far as it can be read, once a scan has
+//! begun: what did not come is grey, or less sharp. Many files on the web lack
+//! their last bytes, and everybody else shows them.
 
 use crate::limits::{Budget, mul};
 use crate::{DecodeError, Image, Limits, at, be16, exif};
@@ -280,6 +286,8 @@ struct Frame {
     mcus_x: usize,
     mcus_y: usize,
     comps: Vec<Comp>,
+    /// Something of the picture was read.
+    begun: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -307,9 +315,39 @@ fn clamp16(v: i32) -> i16 {
     v.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
 }
 
+/// What the segments of a file have said.
+#[derive(Default)]
+struct Said {
+    frame: Option<Frame>,
+    jfif: bool,
+    adobe: Option<u8>,
+    turn: Option<exif::Turn>,
+}
+
 /// Decode a JPEG to RGBA8.
 pub fn decode(data: &[u8], limits: &Limits) -> Result<Image, DecodeError> {
     let mut budget = Budget::new(limits);
+    let mut said = Said::default();
+    let read = read(data, &mut said, &mut budget);
+    let begun = said.frame.as_ref().is_some_and(|f| f.begun);
+    match read {
+        Err(e @ DecodeError::LimitExceeded(_)) => return Err(e),
+        Err(e) if !begun => return Err(e),
+        _ => {}
+    }
+    let mut f = said.frame.ok_or(DecodeError::Malformed("no frame"))?;
+    if !begun {
+        return Err(DecodeError::Malformed("no scan"));
+    }
+    let image = finish(&mut f, said.jfif, said.adobe, &mut budget)?;
+    match said.turn {
+        Some(turn) => turn.apply(image, &mut budget),
+        None => Ok(image),
+    }
+}
+
+/// Read all segments and scans, up to the first that cannot be.
+fn read(data: &[u8], said: &mut Said, budget: &mut Budget) -> Result<(), DecodeError> {
     if data.get(..2) != Some(&[0xFF, 0xD8][..]) {
         return Err(DecodeError::Malformed("missing SOI"));
     }
@@ -318,11 +356,7 @@ pub fn decode(data: &[u8], limits: &Limits) -> Result<Image, DecodeError> {
         ac: [None, None, None, None],
         quant: [None, None, None, None],
     };
-    let mut frame: Option<Frame> = None;
     let mut restart_interval = 0usize;
-    let mut saw_jfif = false;
-    let mut adobe: Option<u8> = None;
-    let mut turn = None;
     let mut scans = 0usize;
     let mut pos = 2usize;
     let mut done = false;
@@ -357,10 +391,10 @@ pub fn decode(data: &[u8], limits: &Limits) -> Result<Image, DecodeError> {
         pos += len;
         match marker {
             0xC0..=0xC2 => {
-                if frame.is_some() {
+                if said.frame.is_some() {
                     return Err(DecodeError::Unsupported("multiple frames"));
                 }
-                frame = Some(parse_sof(seg, marker == 0xC2, &mut budget)?);
+                said.frame = Some(parse_sof(seg, marker == 0xC2, budget)?);
             }
             0xC3 => return Err(DecodeError::Unsupported("lossless JPEG")),
             0xC5..=0xC7 | 0xCD..=0xCF => {
@@ -378,17 +412,18 @@ pub fn decode(data: &[u8], limits: &Limits) -> Result<Image, DecodeError> {
             }
             0xE0 => {
                 if seg.starts_with(b"JFIF\0") {
-                    saw_jfif = true;
+                    said.jfif = true;
                 }
             }
-            0xE1 => turn = turn.or_else(|| exif::turn_of(seg)),
+            0xE1 => said.turn = said.turn.or_else(|| exif::turn_of(seg)),
             0xEE => {
                 if seg.len() >= 12 && seg.starts_with(b"Adobe") {
-                    adobe = Some(at(seg, 11));
+                    said.adobe = Some(at(seg, 11));
                 }
             }
             0xDA => {
-                let f = frame
+                let f = said
+                    .frame
                     .as_mut()
                     .ok_or(DecodeError::Malformed("SOS before SOF"))?;
                 scans += 1;
@@ -401,15 +436,7 @@ pub fn decode(data: &[u8], limits: &Limits) -> Result<Image, DecodeError> {
             _ => {} // APPn, COM, others: skipped
         }
     }
-    let mut f = frame.ok_or(DecodeError::Malformed("no frame"))?;
-    if scans == 0 {
-        return Err(DecodeError::Malformed("no scan"));
-    }
-    let image = finish(&mut f, saw_jfif, adobe, &mut budget)?;
-    match turn {
-        Some(turn) => turn.apply(image, &mut budget),
-        None => Ok(image),
-    }
+    Ok(())
 }
 
 fn parse_sof(seg: &[u8], progressive: bool, budget: &mut Budget) -> Result<Frame, DecodeError> {
@@ -424,8 +451,7 @@ fn parse_sof(seg: &[u8], progressive: bool, budget: &mut Budget) -> Result<Frame
     let n = usize::from(at(seg, 5));
     budget.check_dims(width as u64, height as u64)?;
     match n {
-        1 | 3 => {}
-        4 => return Err(DecodeError::Unsupported("CMYK/YCCK JPEG")),
+        1 | 3 | 4 => {}
         _ => return Err(DecodeError::Unsupported("JPEG component count")),
     }
     if seg.len() != 6 + 3 * n {
@@ -478,6 +504,7 @@ fn parse_sof(seg: &[u8], progressive: bool, budget: &mut Budget) -> Result<Frame
         mcus_x,
         mcus_y,
         comps,
+        begun: false,
     })
 }
 
@@ -640,6 +667,7 @@ fn decode_scan(
         }
     }
 
+    f.begun = true;
     let mut bits = Bits::new(data, start);
     let mut preds = vec![0i32; sc.len()];
     let mut eobrun = 0u32;
@@ -1123,9 +1151,8 @@ fn finish(
     // IDCT every component into a plane, releasing its coefficients.
     let mut planes: Vec<Plane> = Vec::new();
     for c in &mut f.comps {
-        let q = c
-            .quant
-            .ok_or(DecodeError::Malformed("component never scanned"))?;
+        // One that never came has nothing in it that this is for.
+        let q = c.quant.unwrap_or([1; 64]);
         let stride = c.bw * 8;
         let mut data = budget.zeroed(mul(stride, c.bh * 8)?)?;
         let mut blk = [0u8; 64];
@@ -1166,12 +1193,12 @@ fn finish(
         }
         _ => false,
     };
-    let mut rows: [Vec<u8>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+    let mut rows: [Vec<u8>; 4] = Default::default();
     for (y, out) in rgba.chunks_exact_mut((w * 4).max(1)).enumerate() {
         for (p, r) in planes.iter().zip(rows.iter_mut()) {
             p.upsampled_row(y, w, r);
         }
-        let [r0, r1, r2] = &rows;
+        let [r0, r1, r2, r3] = &rows;
         let out = out.as_chunks_mut::<4>().0.iter_mut();
         if planes.len() == 1 {
             for (px, &g) in out.zip(r0) {
@@ -1180,7 +1207,18 @@ fn finish(
             continue;
         }
         let all = out.zip(r0).zip(r1).zip(r2);
-        if ycc {
+        if planes.len() == 4 {
+            // They are stored as how much light each ink lets through.
+            let mix = |a: u8, k: u8| (u32::from(a) * u32::from(k) + 127).div_euclid(255) as u8;
+            for ((((px, &a), &b), &c), &k) in all.zip(r3) {
+                let inks = match adobe {
+                    Some(2) => ycc_to_rgb(a, b, c).map(|v| 255 - v),
+                    _ => [a, b, c],
+                };
+                let [r, g, b] = inks.map(|v| mix(v, k));
+                *px = [r, g, b, 255];
+            }
+        } else if ycc {
             for (((px, &a), &b), &c) in all {
                 let [r, g, b] = ycc_to_rgb(a, b, c);
                 *px = [r, g, b, 255];

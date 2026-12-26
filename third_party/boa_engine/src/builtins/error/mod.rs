@@ -19,7 +19,7 @@ use crate::{
     error::{IgnoreEq, JsNativeError},
     js_string,
     object::{JsObject, internal_methods::get_prototype_from_constructor},
-    property::Attribute,
+    property::{Attribute, PropertyKey},
     realm::Realm,
     string::StaticJsStrings,
     vm::{
@@ -316,19 +316,33 @@ impl Error {
 
         // 5. Let stackString be an implementation-defined String value representing the call stack.
         // 6. Return stackString.
+        // What it says of itself comes first, which is what those who take it apart count on.
+        let name = Self::plain_property(&e, js_string!("name"));
+        let message = Self::plain_property(&e, js_string!("message"));
+        let mut output = match (name, message.filter(|m| !m.is_empty())) {
+            (Some(name), Some(message)) => format!("{name}: {message}"),
+            (name, message) => name.or(message).unwrap_or_else(|| "Error".to_owned()),
+        };
         if let Some(backtrace) = error_data.stack.0.backtrace() {
-            let stack_string = backtrace
-                .iter()
-                .rev()
-                .fold(String::new(), |mut output, entry| {
-                    let _ = writeln!(&mut output, "    at {}", entry.display(true));
-                    output
-                });
-            return Ok(js_string!(stack_string).into());
+            for entry in backtrace.iter().rev() {
+                let _ = write!(&mut output, "\n    at {}", entry.display(true));
+            }
         }
+        Ok(js_string!(output).into())
+    }
 
-        // 7. If no stack trace is available, return undefined.
-        Ok(JsValue::undefined())
+    /// A text that an object or one that it is from has, without running anything of a script.
+    fn plain_property(of: &JsObject, name: JsString) -> Option<String> {
+        let key = PropertyKey::from(name);
+        let mut at = Some(of.clone());
+        for _ in 0..64 {
+            let object = at?;
+            if let Some(found) = object.borrow().properties().get(&key) {
+                return found.value()?.as_string().map(|s| s.to_std_string_lossy());
+            }
+            at = object.prototype();
+        }
+        None
     }
 
     /// `set Error.prototype.stack`

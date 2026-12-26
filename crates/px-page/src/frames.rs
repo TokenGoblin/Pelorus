@@ -48,12 +48,21 @@ pub(crate) struct Frames {
     /// Those that a script has looked into while they were empty, so that there is a page in
     /// them.
     own: HashSet<NodeId>,
+    /// Those with nothing in them that have been told so already.
+    told: HashSet<NodeId>,
+    /// Those that were taken out of the page, though what they were for may be in it again.
+    gone: Vec<FrameNo>,
 }
 
 impl Frames {
     /// There is an empty page in this one, which was made here.
     pub fn holds(&mut self, node: NodeId) {
         self.own.insert(node);
+    }
+
+    /// Whether an empty one has been told that it is there.
+    pub fn has_heard(&self, node: NodeId) -> bool {
+        self.told.contains(&node) || self.number_of(node).is_some()
     }
 
     pub fn is_own(&self, node: NodeId) -> bool {
@@ -148,6 +157,44 @@ fn said_of(arena: &Arena, node: NodeId, res: &Resources) -> FrameSaid {
 }
 
 impl Live {
+    /// Whether a frame that has come into the page has nothing in it and has not heard yet that
+    /// it has loaded, which it has at once (HTML, "process the iframe attributes"). It counts
+    /// as told then.
+    pub fn is_at_once(&mut self, node: NodeId) -> bool {
+        let new = crate::kin::is_empty(self, node) && !self.frames.has_heard(node);
+        if new {
+            self.frames.told.insert(node);
+            self.frames_old = true;
+        }
+        new
+    }
+
+    /// An element is taken out of the page, and with it what is in the frames in it: one that
+    /// is put in again begins anew (HTML, "destroy a child navigable"). Returns which they are.
+    pub fn leaves(&mut self, top: NodeId) -> Vec<NodeId> {
+        let frames = &mut self.frames;
+        if frames.all.is_empty() && frames.own.is_empty() && frames.told.is_empty() {
+            return Vec::new();
+        }
+        let Some(doc) = &self.doc else {
+            return Vec::new();
+        };
+        let arena = doc.arena.borrow();
+        let goes = |n: &NodeId| *n == top || arena.on_the_way(*n).any(|up| up == top);
+        let of_all = frames.all.values().filter(|n| !n.works).map(|n| n.node);
+        let all = of_all.chain(frames.own.iter().chain(&frames.told).copied());
+        let out: HashSet<NodeId> = all.filter(goes).collect();
+        drop(arena);
+        let of_these = |_: &FrameNo, n: &mut Nested| !n.works && out.contains(&n.node);
+        let gone = frames.all.extract_if(.., of_these);
+        let gone: Vec<FrameNo> = gone.map(|(no, _)| no).collect();
+        frames.gone.extend(gone);
+        frames.own.retain(|n| !out.contains(n));
+        frames.told.retain(|n| !out.contains(n));
+        self.frames_old |= !out.is_empty();
+        out.into_iter().collect()
+    }
+
     /// See which frames there are now, and say what is another than before. Those that have
     /// nothing in them are there at once: they are returned, to be told so.
     pub fn renew_frames(&mut self, page: PageId, out: &mut Vec<FromPage>) -> Vec<NodeId> {
@@ -165,6 +212,9 @@ impl Live {
             .take(MAX_FRAMES)
             .collect();
         let frames = &mut self.frames;
+        for frame in std::mem::take(&mut frames.gone) {
+            out.push(FromPage::Unframe { page, frame });
+        }
         frames.all.retain(|frame, n| {
             let stays = n.works || now.contains(&n.node);
             if !stays {
@@ -176,6 +226,7 @@ impl Live {
             stays
         });
         frames.own.retain(|n| now.contains(n));
+        frames.told.retain(|n| now.contains(n));
         let mut told = Vec::new();
         for node in now {
             let mut said = said_of(&arena, node, &self.res);
@@ -208,7 +259,8 @@ impl Live {
             }
             let had_fresh = had.is_none_or(|h| h.fresh);
             // An empty one is not told again once there is a page in it.
-            if said.inside == Inside::Nothing && !had.is_some_and(had_nothing) {
+            let hears = frames.told.remove(&node);
+            if said.inside == Inside::Nothing && !had.is_some_and(had_nothing) && !hears {
                 told.push(node);
             }
             let ask = if said.inside == Inside::Nothing {
@@ -276,6 +328,8 @@ impl View {
         let empty = self.live.renew_frames(self.id, &mut self.out);
         crate::kin::has_frames(&self.means.kin, self.id, &self.live.frames);
         for node in empty {
+            // What was in it until now is not what it has.
+            self.with_scripts(|h| h.frame_is_empty(node));
             self.with_scripts(|h| h.fire(Target::Node(node), &Fired::plain("load")));
         }
     }

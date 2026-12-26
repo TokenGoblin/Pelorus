@@ -34,7 +34,11 @@ thread_local! {
 
 /// Run a script of a page's own, which may be while one of another runs.
 pub(super) fn as_its_own<A>(page: &This, f: impl FnOnce() -> A) -> A {
-    let number = page.borrow().kin.number;
+    let number = {
+        let mut p = page.borrow_mut();
+        p.kin.has_scripts = true;
+        p.kin.number
+    };
     RUNS.with_borrow_mut(|r| r.push(number));
     let out = f();
     RUNS.with_borrow_mut(Vec::pop);
@@ -61,6 +65,8 @@ pub(crate) struct Kin {
     frames: HashMap<NodeId, u32>,
     /// Those of them with a page that is there only until another comes.
     early: HashSet<NodeId>,
+    /// Those with nothing in them but a page made here ([`Page::reach`]).
+    empty: HashSet<NodeId>,
     /// The pages in the windows that this one opened, by the numbers of those.
     opened: HashMap<u32, u32>,
     /// The page that opened the window of this one.
@@ -69,6 +75,8 @@ pub(crate) struct Kin {
     beside: BTreeMap<u8, Vec<Beside>>,
     /// Reads what scripts write into the page once that is there.
     writer: Option<Reader>,
+    /// Scripts of its own have run.
+    has_scripts: bool,
     /// No more is written.
     closes: bool,
     /// The observers that stand for some of this page's in others: which it is, where that
@@ -78,7 +86,7 @@ pub(crate) struct Kin {
 
 impl Kin {
     pub fn named(&self, say: &mut dyn FnMut(NodeId)) {
-        self.frames.keys().chain(&self.early).for_each(|n| say(*n));
+        self.frames.keys().chain(&self.empty).for_each(|n| say(*n));
     }
 
     pub fn held(&self, held: &mut dyn FnMut(u64)) {
@@ -110,9 +118,10 @@ impl Page {
             }
             Kind::InnerWindow => {
                 let node = super::node_id(index, NonZeroU32::new(generation)?)?;
-                // Whoever keeps the window of one that is still to come means that.
+                // Whoever keeps the window of one that is still to come means that, and pages
+                // take it from an empty frame before they say what is to come into it.
                 let known = self.kin.frames.get(&node).copied();
-                known.filter(|_| !self.kin.early.contains(&node))
+                known.filter(|_| !self.kin.empty.contains(&node))
             }
             _ => None,
         }
@@ -136,6 +145,43 @@ impl Page {
             }
             _ => self.stands_in(index, generation),
         }
+    }
+
+    /// A page that looks for its own window among the frames of the one around it finds that,
+    /// also where the others have one that stands for whatever comes into the frame.
+    pub(super) fn is_own_window(&self, by: u32, index: u32, generation: u32) -> Option<u32> {
+        if Kind::of(index)? != Kind::InnerWindow || self.kin.empty.is_empty() {
+            return None;
+        }
+        let by = RUNS.with_borrow(|r| r.last().copied()).unwrap_or(by);
+        let node = super::node_id(index, NonZeroU32::new(generation)?)?;
+        let there = self.kin.frames.get(&node).copied();
+        there.filter(|n| *n == by && self.kin.empty.contains(&node))
+    }
+
+    /// The page around this one and what it has for the window of this one, while nothing is
+    /// in this one that did not come from there. No script of its own could tell them apart.
+    pub(super) fn is_seen_from(&self) -> Option<(u32, u32, NonZeroU32)> {
+        let around = self.kin.around.first().copied().flatten()?;
+        if self.kin.has_scripts {
+            return None;
+        }
+        let around_it = boa::host_numbered::<Page>(around)?;
+        let around_it = around_it.try_borrow().ok()?;
+        let kin = &around_it.kin;
+        let (node, _) = kin.frames.iter().find(|(_, n)| **n == self.kin.number)?;
+        if !kin.empty.contains(node) {
+            return None;
+        }
+        let window = around_it.window_in(*node)?;
+        Some((around, window.index(), window.generation()))
+    }
+
+    /// What was in a frame is not in it any more.
+    pub(super) fn frame_is_empty(&mut self, frame: NodeId) {
+        self.kin.frames.remove(&frame);
+        self.kin.early.remove(&frame);
+        self.kin.empty.remove(&frame);
     }
 
     /// How many frames this page knows of in the one so many around it.
@@ -193,6 +239,7 @@ impl Page {
             self.later(Due::Empty(frame));
         }
         self.kin.frames.insert(frame, made.number);
+        self.kin.empty.insert(frame);
         if let Some(inner) = boa::host_numbered::<Page>(made.number) {
             // One site has one of each.
             inner.borrow_mut().stores.clone_from(&self.stores);
@@ -253,8 +300,89 @@ impl Page {
     }
 }
 
+/// The reader of the page itself, while a script runs that it has met.
+pub(crate) struct Lent {
+    reader: Reader,
+    /// A script in what was written that has to come from somewhere first: nothing after it is
+    /// read before that.
+    met: Option<NodeId>,
+}
+
+/// The most scripts that write one another.
+const MOST_DEEP: usize = 20;
+
+impl Page {
+    /// See [`crate::Host::lend_reader`].
+    pub(super) fn lend(&mut self, reader: Reader) {
+        self.lent = Some(Lent { reader, met: None });
+    }
+
+    pub(super) fn take_lent(&mut self) -> Option<(Reader, Option<NodeId>)> {
+        self.lent.take().map(|l| (l.reader, l.met))
+    }
+
+    /// `document.write` by a script that the reader of the page has met. Returns whether it is
+    /// such a one.
+    pub(super) fn write_here(&mut self, text: &str) -> bool {
+        let Some(lent) = &mut self.lent else {
+            return false;
+        };
+        if lent.reader.depth() <= MOST_DEEP {
+            lent.reader.put(text);
+            if lent.met.is_none() {
+                self.later(Due::Written);
+            }
+        }
+        true
+    }
+
+    /// Read what was written, to the next script in it that is to run here and now.
+    fn read_written(&mut self) -> Option<NodeId> {
+        let lent = self.lent.as_mut().filter(|l| l.met.is_none())?;
+        let node = lent.reader.read_put();
+        let quirks = lent.reader.is_quirks();
+        self.changed();
+        self.quirks = quirks;
+        self.outside.reads_as(quirks);
+        let node = node?;
+        let plain = {
+            let arena = self.arena.borrow();
+            arena.attribute(node, "src").is_none()
+                && crate::kind_of_script(&arena, node) == crate::ScriptKind::Classic
+        };
+        let lent = self.lent.as_mut()?;
+        if plain {
+            lent.reader.begin_script();
+            return Some(node);
+        }
+        lent.met = Some(node);
+        None
+    }
+}
+
+/// Read what a script has written into the page that it is read with.
+fn read_here(ctx: &mut Context, page: &This) -> JsResult<()> {
+    loop {
+        let node = page.borrow_mut().read_written();
+        super::names::give(ctx, page)?;
+        let Some(node) = node else { break };
+        let done = super::scripts::inserted(ctx, page, node);
+        if let Some(lent) = &mut page.borrow_mut().lent {
+            lent.reader.end_script();
+        }
+        done?;
+    }
+    let mut p = page.borrow_mut();
+    let document = p.document_node();
+    p.may_upgrade_all(document);
+    Ok(())
+}
+
 /// Read what was written, with every script in it run where it is.
 pub(super) fn read_on(ctx: &mut Context, page: &This) -> JsResult<()> {
+    if page.borrow().lent.is_some() {
+        return read_here(ctx, page);
+    }
     loop {
         let pause = {
             let mut p = page.borrow_mut();
@@ -595,6 +723,13 @@ impl crate::Host {
         self.task((), tell_around);
     }
 
+    /// Nothing is in this frame from now on.
+    pub fn frame_is_empty(&mut self, frame: NodeId) {
+        if let Some(p) = self.page() {
+            p.borrow_mut().frame_is_empty(frame);
+        }
+    }
+
     /// This page has nothing in it and is all there: no script of its own could be told.
     pub fn is_blank(&mut self) {
         if let Some(p) = self.page() {
@@ -640,6 +775,7 @@ impl crate::Host {
             let kin = &mut around.borrow_mut().kin;
             kin.frames.insert(frame, number);
             kin.early.remove(&frame);
+            kin.empty.remove(&frame);
         }
         p.borrow_mut().kin.around = around;
     }

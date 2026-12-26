@@ -191,13 +191,18 @@ const ON_TEXT: Lacking = any("background-on-text", false, "no");
 /// half. The property itself is then [`BY_NAME`], so that a later one takes its place.
 const FILTER: Lacking = any("filter-by-name", false, "none");
 
+/// Which part of a shape in a drawing takes the pointer, where `pointer-events` is not `none`
+/// (SVG 2, section 15.6): of the property itself stylo has only the two words that boxes know.
+const TOUCHED: Lacking = any("touched", true, "auto");
+const TOUCH: &str = "pointer-events";
+
 /// What says so: as many turns as nobody has a reason to write.
 const BY_NAME: &str = "hue-rotate(7200deg)";
 
 /// Values that stylo does not know, and what they come to where they are used today: a
 /// `-webkit-box` is a block whose lines are counted, `break-word` breaks as `anywhere`
 /// does (CSS Text 3, section 5.2), and `sticky` once had a prefix.
-const VALUES: [(&str, &str, &str); 27] = [
+const VALUES: [(&str, &str, &str); 28] = [
     ("display", "-webkit-box", "display:flow-root"),
     ("display", "-webkit-inline-box", "display:inline-block"),
     ("position", "-webkit-sticky", "position:sticky"),
@@ -266,16 +271,57 @@ const VALUES: [(&str, &str, &str); 27] = [
         "inherit",
         "text-wrap-mode:inherit;--\u{F8FF}text-wrap-style:inherit",
     ),
-    // Which part of a drawing takes the pointer. Anything else has only one that does.
-    ("pointer-events", "all", "pointer-events:auto"),
-    ("pointer-events", "fill", "pointer-events:auto"),
-    ("pointer-events", "stroke", "pointer-events:auto"),
-    ("pointer-events", "visible", "pointer-events:auto"),
-    ("pointer-events", "visiblefill", "pointer-events:auto"),
-    ("pointer-events", "visiblestroke", "pointer-events:auto"),
-    ("pointer-events", "visiblepainted", "pointer-events:auto"),
-    ("pointer-events", "painted", "pointer-events:auto"),
-    ("pointer-events", "bounding-box", "pointer-events:auto"),
+    // Which part of a drawing takes the pointer: said a second time, as [`TOUCHED`].
+    (
+        "pointer-events",
+        "auto",
+        "pointer-events:auto;--\u{F8FF}touched:auto",
+    ),
+    (
+        "pointer-events",
+        "all",
+        "pointer-events:auto;--\u{F8FF}touched:all",
+    ),
+    (
+        "pointer-events",
+        "fill",
+        "pointer-events:auto;--\u{F8FF}touched:fill",
+    ),
+    (
+        "pointer-events",
+        "stroke",
+        "pointer-events:auto;--\u{F8FF}touched:stroke",
+    ),
+    (
+        "pointer-events",
+        "visible",
+        "pointer-events:auto;--\u{F8FF}touched:visible",
+    ),
+    (
+        "pointer-events",
+        "visibleFill",
+        "pointer-events:auto;--\u{F8FF}touched:visibleFill",
+    ),
+    (
+        "pointer-events",
+        "visibleStroke",
+        "pointer-events:auto;--\u{F8FF}touched:visibleStroke",
+    ),
+    (
+        "pointer-events",
+        "visiblePainted",
+        "pointer-events:auto;--\u{F8FF}touched:visiblePainted",
+    ),
+    (
+        "pointer-events",
+        "painted",
+        "pointer-events:auto;--\u{F8FF}touched:painted",
+    ),
+    (
+        "pointer-events",
+        "bounding-box",
+        "pointer-events:auto;--\u{F8FF}touched:bounding-box",
+    ),
 ];
 
 /// The first line of a list of tracks that stands for `subgrid`: stylo has the word only in
@@ -430,7 +476,7 @@ pub(crate) fn registrations() -> String {
         format!("@property {MARK}{name}{{syntax:\"{syntax}\";inherits:{inherits}{initial}}}")
     };
     ALL.iter()
-        .chain([&ON_TEXT, &FILTER])
+        .chain([&ON_TEXT, &FILTER, &TOUCHED])
         .chain(&PAPER)
         .map(one)
         .collect()
@@ -492,6 +538,23 @@ pub(crate) fn written(mut text: String) -> String {
         let before = text.get(..at).and_then(|t| t.rfind(BY_NAME));
         if let Some(one) = before {
             text.replace_range(one..one + BY_NAME.len(), &named);
+        }
+        text.truncate(text.trim_end().len());
+    }
+    let mark = format!("{MARK}{}:", TOUCHED.name);
+    while let Some(at) = text.find(&mark) {
+        let end = end_of_value(&text, at + mark.len());
+        let said = text.get(at + mark.len()..end).unwrap_or_default();
+        let said = said.trim().to_owned();
+        let after = text.get(end..).unwrap_or_default();
+        let kept = after.trim_start_matches(';').trim_start().len();
+        text.replace_range(at..text.len() - kept, "");
+        let first = text.get(..at).and_then(|t| t.rfind("pointer-events: auto"));
+        if let Some(one) = first {
+            text.replace_range(
+                one..one + "pointer-events: auto".len(),
+                &format!("{TOUCH}: {said}"),
+            );
         }
         text.truncate(text.trim_end().len());
     }
@@ -1162,7 +1225,14 @@ pub(crate) fn names_filter(value: &str) -> Option<String> {
 
 /// Whether it is that property.
 pub(crate) fn is_second(name: &str) -> bool {
-    name.strip_prefix(MARK).is_some_and(|n| n == FILTER.name)
+    name.strip_prefix(MARK)
+        .is_some_and(|n| n == FILTER.name || n == TOUCHED.name)
+}
+
+/// The name of the property that says more of another.
+pub(crate) fn second_of(name: &str) -> Option<String> {
+    name.eq_ignore_ascii_case(TOUCH)
+        .then(|| format!("{MARK}{}", TOUCHED.name))
 }
 
 /// The filters of an element in a drawing as `px-image` reads them, where it has any.
@@ -1425,7 +1495,9 @@ fn four(kind: &str, sides: &[&str], value: &str) -> String {
 
 /// All that the cascade carries.
 fn kept() -> impl Iterator<Item = &'static Lacking> {
-    ALL.iter().chain([&ON_TEXT, &FILTER]).chain(&PAPER)
+    ALL.iter()
+        .chain([&ON_TEXT, &FILTER, &TOUCHED])
+        .chain(&PAPER)
 }
 
 /// What the cascade gives a property that is ours, as text.
@@ -1452,6 +1524,10 @@ fn value(style: &ComputedValues, name: &str) -> Option<String> {
 pub(crate) fn computed(style: &ComputedValues, name: &str) -> Option<String> {
     if name.eq_ignore_ascii_case("filter") {
         return filter(style);
+    }
+    if name.eq_ignore_ascii_case(TOUCH) {
+        let none = style.clone_pointer_events() == style::values::computed::PointerEvents::None;
+        return (!none).then(|| value(style, TOUCHED.name)).flatten();
     }
     let p = ALL.iter().find(|p| p.name.eq_ignore_ascii_case(name))?;
     if [TEXT_FILL, STROKE_COLOR, RULE_COLOR].contains(&p.name) {

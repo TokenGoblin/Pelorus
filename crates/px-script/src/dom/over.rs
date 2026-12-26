@@ -11,7 +11,7 @@ use px_dom::top::Top;
 
 use super::events::{self, Fired, Member};
 use super::host::{self, HTMLElement};
-use super::{Ask, H, Page, R, boa, dom, html, on};
+use super::{Ask, H, Keyboard, Page, R, boa, dom, html, on};
 
 type This = Rc<RefCell<Page>>;
 
@@ -33,6 +33,12 @@ fn toggle(kind: &str, open: bool, by: Option<NodeId>) -> Fired {
     // The page can say no to one that opens, and only before it does.
     e.cancelable = open && kind == "beforetoggle";
     e
+}
+
+/// A `<details>` was opened or closed.
+#[must_use]
+pub fn unfolded(open: bool) -> Fired {
+    toggle("toggle", open, None)
 }
 
 fn kind_of(value: &str) -> &'static str {
@@ -123,7 +129,7 @@ fn go_in(ctx: &mut Context, page: &This, id: NodeId, any: bool) -> JsResult<()> 
         first
     };
     for n in all {
-        html::focus(ctx, page, Page::target_of(n), true)?;
+        html::focus(ctx, page, Page::target_of(n), Some(Keyboard::default()))?;
         if page.borrow_mut().outside.focused() == Some(n) {
             break;
         }
@@ -140,7 +146,7 @@ fn go_back(ctx: &mut Context, page: &This, id: NodeId) -> JsResult<()> {
         p.before.remove(&id).filter(|_| inside)
     };
     match before {
-        Some(n) => html::focus(ctx, page, Page::target_of(n), true),
+        Some(n) => html::focus(ctx, page, Page::target_of(n), Some(Keyboard::default())),
         None => Ok(()),
     }
 }
@@ -525,6 +531,47 @@ pub(super) fn unwhole(ctx: &mut Context, page: &This) -> JsResult<JsValue> {
 
 impl Page {
     /// Fire an event once the script that made it so is done.
+    /// The `open` of a `<details>` was put there or taken away. The page is told of it once,
+    /// however often that was. Of those with one name, one is open.
+    pub(super) fn fold_changed(&mut self, id: NodeId, was: bool) {
+        let open = self.attribute_of(id, "open").is_some();
+        if open == was {
+            return;
+        }
+        let mut event = unfolded(open);
+        let at = self.asks.iter().position(
+            |a| matches!(a, Ask::Tell { node, event } if *node == id && event.kind == "toggle"),
+        );
+        if let Some(Ask::Tell { event: first, .. }) = at.map(|at| self.asks.remove(at))
+            && let Some(before) = first.members.into_iter().find(|m| m.0 == "oldState")
+        {
+            event.members.retain(|m| m.0 != "oldState");
+            event.members.push(before);
+        }
+        self.tell(id, event);
+        let name = self.attribute_of(id, "name").filter(|n| !n.is_empty());
+        let Some(name) = name.filter(|_| open) else {
+            return;
+        };
+        let others: Vec<NodeId> = {
+            let arena = self.arena.borrow();
+            let top = arena.ancestors(id).last().unwrap_or(id);
+            let is = |n: &NodeId| {
+                *n != id
+                    && arena.get(*n).is_some_and(|d| d.is_html("details"))
+                    && arena.attribute(*n, "name") == Some(&*name)
+                    && arena.attribute(*n, "open").is_some()
+            };
+            arena.descendants(top).filter(is).collect()
+        };
+        for other in others {
+            if let Some(open) = self.find_attribute(other, "open") {
+                // There is one to take away.
+                let _ = self.drop_attribute(other, &open);
+            }
+        }
+    }
+
     fn tell(&mut self, node: NodeId, event: Fired) {
         self.ask(Ask::Tell {
             node,

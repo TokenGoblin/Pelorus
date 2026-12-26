@@ -363,13 +363,7 @@ impl<'a> style::dom::TElement for StyleElement<'a> {
                 found
             }
         };
-        let Some(lang) = lang else { return false };
-        let actual = lang.to_ascii_lowercase();
-        let wanted = value.to_ascii_lowercase();
-        if !actual.starts_with(&wanted) {
-            return false;
-        }
-        actual.len() == wanted.len() || actual.as_bytes().get(wanted.len()) == Some(&b'-')
+        lang.is_some_and(|l| crate::select::facts::is_language(&l, value))
     }
 
     /// Whether this is the `<body>` of an HTML document.

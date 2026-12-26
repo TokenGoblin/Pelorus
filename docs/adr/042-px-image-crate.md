@@ -43,7 +43,8 @@ on `px-image`.
 
 WebP is out of scope. VP8 and VP8L are large decoders; a later ADR decides (ADR 063 did).
 Arithmetic-coded, 12-bit, lossless and CMYK JPEG are rejected as
-`Unsupported`, never decoded wrongly.
+`Unsupported`, never decoded wrongly. (ADR 135 reads CMYK, and shows files that
+are damaged.)
 
 ## Alternatives rejected
 

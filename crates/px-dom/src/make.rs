@@ -78,14 +78,55 @@ impl Arena {
         self.set_attribute(id, name_of("", None, name), StrTendril::from(value))
     }
 
+    /// The frames that the parser has made since this was last asked.
+    pub fn take_frames(&mut self) -> Vec<NodeId> {
+        std::mem::take(&mut self.frames)
+    }
+
+    /// The elements with a name that a document has them by (`document.login`) which the parser
+    /// has made since this was last asked.
+    pub fn take_named(&mut self) -> Vec<NodeId> {
+        std::mem::take(&mut self.by_name)
+    }
+
+    /// The parser has read a control while it was in a form.
+    pub(crate) fn give_form(&mut self, control: NodeId, form: NodeId) {
+        self.given_forms.insert(control, form);
+    }
+
+    /// The form the parser gave a control (HTML, "form element pointer"), while the two are in
+    /// one tree. A control in a form that a table broke apart is in its form by this and not by
+    /// where it is in the tree.
+    #[must_use]
+    pub fn given_form(&self, control: NodeId) -> Option<NodeId> {
+        let form = *self.given_forms.get(&control)?;
+        let top = |id| self.ancestors(id).last().unwrap_or(id);
+        (self.contains(form) && self.contains(control) && top(form) == top(control)).then_some(form)
+    }
+
     /// Say that a `<script>` has had its turn.
     pub fn start_script(&mut self, id: NodeId) {
+        self.set_started(id, true);
+    }
+
+    /// Say that a `<link>` has been turned on, which one to another look of the page has to be
+    /// (HTML, "explicitly enabled").
+    pub fn turn_on(&mut self, id: NodeId) {
+        self.set_started(id, true);
+    }
+
+    /// Say that a `<script>` has its turn still to come.
+    pub fn renew_script(&mut self, id: NodeId) {
+        self.set_started(id, false);
+    }
+
+    fn set_started(&mut self, id: NodeId, to: bool) {
         if let Some(NodeData::Element {
             script_already_started,
             ..
         }) = self.get_mut(id).map(Node::data_mut)
         {
-            *script_already_started = true;
+            *script_already_started = to;
         }
     }
 

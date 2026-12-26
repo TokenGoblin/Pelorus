@@ -145,6 +145,8 @@ pub struct Filling {
     focus: Option<Focus>,
     /// The text of the field that has the keyboard.
     edit: TextEdit,
+    /// What is chosen in the others, in bytes: from its start to where the caret is.
+    chosen: BTreeMap<NodeId, (usize, usize)>,
     /// How far the text or the rows of each control are scrolled.
     scrolls: BTreeMap<NodeId, (Au, Au)>,
     menu: Option<Menu>,
@@ -165,6 +167,8 @@ pub struct Filling {
     /// A field that was typed in, or a range that was dragged, since the page was told
     /// what it holds for good.
     unsaid: Option<NodeId>,
+    /// The reader did something with the pointer last, and not with the keyboard.
+    by_pointer: bool,
 }
 
 impl Filling {
@@ -175,6 +179,7 @@ impl Filling {
             forms,
             focus: None,
             edit: TextEdit::default(),
+            chosen: BTreeMap::new(),
             scrolls: BTreeMap::new(),
             menu: None,
             calendar: None,
@@ -186,6 +191,7 @@ impl Filling {
             asks: false,
             news: Vec::new(),
             unsaid: None,
+            by_pointer: false,
         }
     }
 
@@ -194,6 +200,7 @@ impl Filling {
     pub fn renew(&mut self, mut forms: Forms) {
         forms.carry(&self.forms);
         self.forms = forms;
+        self.chosen.retain(|n, _| self.forms.get(*n).is_some());
         let there = |n: NodeId| self.forms.get(n).is_some_and(|c| !c.disabled);
         if self.focus.is_some_and(|f| !self.forms.takes_focus(f.node)) {
             self.focus = None;
@@ -222,12 +229,16 @@ impl Filling {
 
     /// Give a control what a script says. Returns whether there is such a one.
     pub fn hold(&mut self, node: NodeId, change: impl FnOnce(&mut Forms)) -> bool {
-        if self.forms.get(node).is_none() {
+        let Some(was) = self.forms.get(node).map(|c| c.value.clone()) else {
             return false;
-        }
+        };
         change(&mut self.forms);
         if let Some(c) = self.forms.get_mut(node) {
             c.given = true;
+            // The caret goes to the end of what is new.
+            if c.value != was {
+                self.chosen.insert(node, (c.value.len(), c.value.len()));
+            }
         }
         let text = self.field().filter(|c| c.node == node);
         if let Some(c) = text.filter(|c| c.value != self.edit.text()) {
@@ -236,13 +247,22 @@ impl Filling {
         true
     }
 
-    /// The selection in the field that has the keyboard, in bytes: from its start to
-    /// where the caret is.
+    /// The selection in a field, in bytes: from its start to its end. One without the keyboard
+    /// keeps it, and has it again with the keyboard.
     #[must_use]
     pub fn chosen_text(&self, node: NodeId) -> Option<(usize, usize)> {
-        self.field().filter(|c| c.node == node)?;
-        let caret = self.edit.cursor();
-        Some(self.edit.selection().unwrap_or((caret, caret)))
+        if self.field().is_some_and(|c| c.node == node) {
+            let caret = self.edit.cursor();
+            return Some(self.edit.selection().unwrap_or((caret, caret)));
+        }
+        let text = &self.forms.get(node)?.value;
+        let (from, to) = self.chosen.get(&node).copied().unwrap_or_default();
+        let near = |at: usize| {
+            (0..=at.min(text.len()))
+                .rev()
+                .find(|i| text.is_char_boundary(*i))
+        };
+        Some((near(from).unwrap_or(0), near(to).unwrap_or(0)))
     }
 
     /// The field that is typed in, and what is chosen of what is in it: from where that began
@@ -260,10 +280,12 @@ impl Filling {
         Some((node, [count(from), count(caret)]))
     }
 
-    /// Choose text in that field.
+    /// Choose text in a field.
     pub fn choose_text(&mut self, node: NodeId, from: usize, to: usize) {
         if self.field().is_some_and(|c| c.node == node) {
             self.edit.choose(from, to);
+        } else {
+            self.chosen.insert(node, (from, to));
         }
     }
 
@@ -285,9 +307,18 @@ impl Filling {
     }
 
     /// Give something the keyboard, or nothing. Returns whether that is another thing
-    /// than before.
-    pub fn give_focus(&mut self, node: Option<NodeId>) -> bool {
-        self.focus_on(node, false)
+    /// than before. Without `shown` it is shown where what had it was, and at first where the
+    /// reader has not used the pointer (Selectors, "`:focus-visible`").
+    pub fn give_focus(&mut self, node: Option<NodeId>, shown: Option<bool>) -> bool {
+        let shown = shown.unwrap_or_else(|| self.focus.map_or(!self.by_pointer, |f| f.visible));
+        let edit = self.focus_on(node, false);
+        match self.focus.as_mut().filter(|f| edit && f.visible != shown) {
+            Some(f) if self.forms.get(f.node).is_none_or(|c| !c.kind.is_text()) => {
+                f.visible = shown;
+            }
+            _ => {}
+        }
+        edit
     }
 
     /// Show the reader what is wrong with a control.
@@ -363,6 +394,9 @@ impl Filling {
         if self.unsaid.is_some() && self.unsaid != node {
             self.settle_text();
         }
+        let left = self.field().map(|c| c.node);
+        let left = left.and_then(|n| Some((n, self.chosen_text(n)?)));
+        let back = node.and_then(|n| self.chosen_text(n));
         let text = node
             .and_then(|n| self.forms.get(n))
             .filter(|c| c.kind.is_text());
@@ -379,7 +413,10 @@ impl Filling {
                 self.edit.select_all();
             } else if by_key {
                 self.edit.place(0, false);
+            } else if let Some((from, to)) = back.filter(|_| text.is_some()) {
+                self.edit.choose(from, to);
             }
+            self.chosen.extend(left);
             self.note = None;
         }
         self.focus = focus;
@@ -1028,6 +1065,7 @@ impl Filling {
     }
 
     fn press_on(&mut self, point: (i32, i32), mods: Modifiers, at: At<'_>) -> Did {
+        self.by_pointer = true;
         let now = Instant::now();
         let near = |a: (i32, i32)| (a.0 - point.0).abs() <= 3 && (a.1 - point.1).abs() <= 3;
         let times = match self.last {
@@ -1431,6 +1469,7 @@ impl Filling {
     }
 
     pub fn key(&mut self, k: KeyEvent, primary: PrimaryModifier, at: At<'_>) -> Did {
+        self.by_pointer = false;
         let m = k.mods;
         let plain = !m.ctrl && !m.alt && !m.meta;
         if self.suggests() {

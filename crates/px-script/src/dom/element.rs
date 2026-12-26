@@ -140,12 +140,13 @@ impl Page {
     /// Set an attribute, and what follows from it.
     pub fn put_attribute(&mut self, id: NodeId, name: QualName, value: &str) -> R<()> {
         let old = self.attribute_named(id, &name);
+        let typed = self.typed_before(id, &name);
         self.arena
             .borrow_mut()
             .set_attribute(id, name.clone(), StrTendril::from(value))
             .map_err(refused)?;
         self.attribute_changed(id, &name, old);
-        Ok(())
+        typed.map_or(Ok(()), |t| self.another_type(id, t))
     }
 
     pub fn drop_attribute(&mut self, id: NodeId, name: &QualName) -> R<()> {
@@ -159,12 +160,13 @@ impl Page {
             *owner = None;
             value.clone_from(&old);
         }
+        let typed = self.typed_before(id, name);
         self.arena
             .borrow_mut()
             .remove_attribute(id, name)
             .map_err(refused)?;
         self.attribute_changed(id, name, Some(old));
-        Ok(())
+        typed.map_or(Ok(()), |t| self.another_type(id, t))
     }
 
     fn attribute_changed(&mut self, id: NodeId, name: &QualName, old: Option<String>) {
@@ -179,6 +181,18 @@ impl Page {
             }
             if matches!(&*name.local, "width" | "height") {
                 self.canvas_resized(id);
+            }
+            if matches!(&*name.local, "name" | "id") && self.is_shown(id) {
+                self.note_name(id);
+            }
+            if &*name.local == "disabled"
+                && self.attribute_of(id, "disabled").is_none()
+                && self.is_html(id, "link")
+            {
+                self.arena.borrow_mut().turn_on(id);
+            }
+            if &*name.local == "open" && self.is_html(id, "details") {
+                self.fold_changed(id, old.is_some());
             }
             if &*name.local == "popover" {
                 self.popover_kind_changed(id, old.as_deref());
@@ -319,7 +333,7 @@ impl Page {
     }
 
     /// Scripts that came as text into a page that was there already do not run.
-    fn spent_scripts(&mut self, top: NodeId) {
+    pub fn spent_scripts(&mut self, top: NodeId) {
         let all: Vec<NodeId> = self.arena.borrow().descendants(top).collect();
         for id in all {
             self.arena.borrow_mut().start_script(id);
@@ -346,8 +360,31 @@ impl Page {
         self.is_shown(id) && self.outside.is_displayed(id)
     }
 
+    /// Every piece of an element that is somewhere.
+    pub(super) fn rects_of(&mut self, id: NodeId) -> Vec<[f64; 4]> {
+        if !self.is_shown(id) {
+            return Vec::new();
+        }
+        let mut all = self.outside.rects(id);
+        if all.is_empty() {
+            all.extend(self.around_shape(id));
+        }
+        all
+    }
+
     pub fn boxed(&mut self, id: NodeId) -> Option<Boxed> {
-        self.is_shown(id).then(|| self.outside.boxed(id)).flatten()
+        if !self.is_shown(id) {
+            return None;
+        }
+        // The shapes of a drawing have no boxes, but there is something around each.
+        self.outside.boxed(id).or_else(|| {
+            let placed = self.around_shape(id)?;
+            Some(Boxed {
+                border: placed,
+                placed,
+                ..Boxed::default()
+            })
+        })
     }
 
     fn is_root(&self, id: NodeId) -> bool {
@@ -862,7 +899,7 @@ impl host::ElementHost for Page {
 
     fn get_client_rects(&mut self, this: H<Element>) -> R<H<host::DOMRectList>> {
         let id = self.node(this)?;
-        let rects = self.boxed(id).map(|b| b.placed).into_iter().collect();
+        let rects = self.rects_of(id);
         let (i, g) = self.things.add(Thing::Rects(rects));
         Ok(rt::Handle::new(i, g))
     }
@@ -1253,6 +1290,17 @@ impl host::DOMTokenListHost for Page {
     fn supports(&mut self, this: H<host::DOMTokenList>, token: String) -> R<bool> {
         let known: &[&str] = match self.token_attribute(this)?.1 {
             "rel" => &["noreferrer", "noopener", "stylesheet", "icon"],
+            "sandbox" => &[
+                "allow-downloads",
+                "allow-forms",
+                "allow-modals",
+                "allow-popups",
+                "allow-popups-to-escape-sandbox",
+                "allow-same-origin",
+                "allow-scripts",
+                "allow-top-navigation",
+                "allow-top-navigation-by-user-activation",
+            ],
             _ => {
                 return Err(rt::HostError::Type(
                     "the list does not say which words it knows".to_owned(),

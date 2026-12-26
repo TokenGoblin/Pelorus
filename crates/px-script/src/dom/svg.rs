@@ -2,6 +2,8 @@
 //! and where its coordinates are in the page. Out of the attributes, as they are now; the
 //! drawing itself is for whoever paints it.
 
+use std::rc::Rc;
+
 use px_dom::{Node, NodeId, SVG};
 
 use super::canvas::{Step, Words};
@@ -19,6 +21,8 @@ type Point = (f64, f64);
 /// How deep the groups are looked into, and how many elements of one.
 const DEEP: usize = 64;
 const MOST: usize = 1 << 16;
+/// How many paths are kept as they were read.
+const PATHS: usize = 1 << 13;
 /// The pieces that a curve is measured in.
 const PIECES: u32 = 64;
 
@@ -221,6 +225,55 @@ fn pieces(steps: &[Step]) -> Vec<(Point, Point)> {
     out
 }
 
+/// Whether a point is inside a path, each part of which is taken to be closed.
+fn turns_around(steps: &[Step], (x, y): Point, odd: bool) -> bool {
+    let mut around = 0_i32;
+    let mut cross = |(a, b): (Point, Point)| {
+        if (a.1 <= y) == (b.1 <= y) {
+            return;
+        }
+        if a.0 + (y - a.1) / (b.1 - a.1) * (b.0 - a.0) > x {
+            around += if b.1 > a.1 { 1 } else { -1 };
+        }
+    };
+    let parts = steps.split_inclusive(|s| matches!(s, Step::Close));
+    let mut from = None;
+    for part in parts {
+        // A part goes on from where the last one was closed.
+        let mut one: Vec<Step> = from.map(Step::Move).into_iter().collect();
+        for step in part {
+            if let Step::Move(p) = step {
+                close(&one, &mut cross);
+                one.clear();
+                from = Some(*p);
+            }
+            one.push(*step);
+        }
+        close(&one, &mut cross);
+    }
+    if odd { around % 2 != 0 } else { around != 0 }
+}
+
+fn close(steps: &[Step], cross: &mut impl FnMut((Point, Point))) {
+    let all = pieces(steps);
+    if let (Some(first), Some(last)) = (all.first(), all.last()) {
+        cross((last.1, first.0));
+    }
+    all.into_iter().for_each(cross);
+}
+
+/// How far a point is from a straight line that ends at both ends.
+fn away_from((a, b): (Point, Point), at: Point) -> f64 {
+    let (x, y) = (b.0 - a.0, b.1 - a.1);
+    let all = x * x + y * y;
+    let t = if all > 0. {
+        (((at.0 - a.0) * x + (at.1 - a.1) * y) / all).clamp(0., 1.)
+    } else {
+        0.
+    };
+    long((at, (a.0 + t * x, a.1 + t * y)))
+}
+
 fn long((a, b): (Point, Point)) -> f64 {
     (b.0 - a.0).hypot(b.1 - a.1)
 }
@@ -236,14 +289,18 @@ impl Page {
         .flatten()
     }
 
-    fn svg_number(&self, id: NodeId, name: &str) -> Option<f64> {
-        numbers(&self.attribute_of(id, name)?).first().copied()
+    /// An attribute that is a length, in the units of the drawing.
+    fn svg_number(&mut self, id: NodeId, name: &'static str) -> Option<f64> {
+        let text = self.attribute_of(id, name)?;
+        self.length_in(id, name, &text)
+            .or_else(|| numbers(&text).first().copied())
     }
 
     /// The path of a shape in its own coordinates. `None` for what is none.
-    fn shape(&mut self, id: NodeId) -> Option<Vec<Step>> {
-        let n = |name: &str| self.svg_number(id, name).unwrap_or(0.);
-        let path = match self.svg_name(id)?.as_str() {
+    fn shape(&mut self, id: NodeId) -> Option<Rc<Vec<Step>>> {
+        let kind = self.svg_name(id)?;
+        let mut n = |name| self.svg_number(id, name).unwrap_or(0.);
+        let path = match kind.as_str() {
             "path" => self.attribute_of(id, "d").unwrap_or_default(),
             "line" => format!("M{} {}L{} {}", n("x1"), n("y1"), n("x2"), n("y2")),
             "rect" => {
@@ -276,11 +333,20 @@ impl Page {
                 if name == "polygon" {
                     steps.push(Step::Close);
                 }
-                return Some(steps);
+                return Some(Rc::new(steps));
             }
             _ => return None,
         };
-        Some(self.outside.svg_path(&path))
+        // A map has thousands, and they are asked for each time the pointer moves.
+        if let Some((_, steps)) = self.paths.get(&id).filter(|p| p.0 == path) {
+            return Some(Rc::clone(steps));
+        }
+        let steps = Rc::new(self.outside.svg_path(&path));
+        if self.paths.len() >= PATHS {
+            self.paths.clear();
+        }
+        self.paths.insert(id, (path, Rc::clone(&steps)));
+        Some(steps)
     }
 
     /// Words, by the font that they are in.
@@ -330,10 +396,20 @@ impl Page {
         let boxed = match self.svg_name(id).as_deref() {
             Some("text" | "tspan") => Some(self.words_box(id)),
             Some("image") => {
-                let n = |name: &str| self.svg_number(id, name).unwrap_or(0.);
+                let mut n = |name| self.svg_number(id, name).unwrap_or(0.);
                 Some([n("x"), n("y"), n("width"), n("height")])
             }
             Some("g" | "svg" | "a" | "switch") => None,
+            Some("use") => {
+                let Some((shown, own)) = self.used_by(id) else {
+                    return;
+                };
+                let m = m.times(&own);
+                if self.svg_name(shown).as_deref() == Some("symbol") {
+                    return self.add_children(shown, &m, depth - 1, left, out);
+                }
+                return self.add_drawn(shown, &m, depth - 1, left, out);
+            }
             _ => return,
         };
         if let Some([x, y, w, h]) = boxed {
@@ -342,11 +418,205 @@ impl Page {
             }
             return;
         }
+        self.add_children(id, m, depth, left, out);
+    }
+
+    fn add_children(
+        &mut self,
+        id: NodeId,
+        m: &Matrix,
+        depth: usize,
+        left: &mut usize,
+        out: &mut Around,
+    ) {
+        if depth == 0 {
+            return;
+        }
         let children = self.arena.borrow().children(id).unwrap_or_default();
         for child in children {
-            let own = self.own_transform(child);
+            let own = self.inside_child(child);
             self.add_drawn(child, &m.times(&own), depth - 1, left, out);
         }
+    }
+
+    /// What a `<use>` shows, and from its coordinates to those around the `<use>`.
+    fn used_by(&mut self, id: NodeId) -> Option<(NodeId, Matrix)> {
+        let named = self.attribute_of(id, "href");
+        let named = named.or_else(|| self.attribute_of(id, "xlink:href"))?;
+        let root = self.arena.borrow().ancestors(id).last()?;
+        let shown = self.by_id(root, named.trim().strip_prefix('#')?)?;
+        // One that shows what it is in has no end.
+        if shown == id || self.arena.borrow().ancestors(id).any(|n| n == shown) {
+            return None;
+        }
+        let mut n = |name| self.svg_number(id, name);
+        let at = [n("x").unwrap_or(0.), n("y").unwrap_or(0.)];
+        let size = [n("width"), n("height")];
+        let to = Matrix::flat([1., 0., 0., 1., at[0], at[1]]);
+        let own = match self.svg_name(shown)?.as_str() {
+            "symbol" | "svg" => {
+                let (w, h) = self.view_of(id);
+                self.view_box(shown, (size[0].unwrap_or(w), size[1].unwrap_or(h)))
+            }
+            _ => self.own_transform(shown),
+        };
+        Some((shown, to.times(&own)))
+    }
+
+    /// From the coordinates in an element of a drawing to those that it is in.
+    fn inside_child(&mut self, id: NodeId) -> Matrix {
+        if self.svg_name(id).as_deref() != Some("svg") {
+            return self.own_transform(id);
+        }
+        let mut n = |name| self.svg_number(id, name);
+        let at = [n("x").unwrap_or(0.), n("y").unwrap_or(0.)];
+        let size = [n("width"), n("height")];
+        let (w, h) = self.view_of(id);
+        let own = self.view_box(id, (size[0].unwrap_or(w), size[1].unwrap_or(h)));
+        Matrix::flat([1., 0., 0., 1., at[0], at[1]]).times(&own)
+    }
+
+    /// Where a shape of a drawing is seen: what is around it, as the page counts. `None` for
+    /// what is no shape and for the drawing itself, which has a box.
+    pub(super) fn around_shape(&mut self, id: NodeId) -> Option<[f64; 4]> {
+        const SHOWN: [&str; 13] = [
+            "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "g", "a", "text",
+            "tspan", "use", "image",
+        ];
+        let name = self.svg_name(id)?;
+        if name != "svg" && !SHOWN.contains(&name.as_str()) {
+            return None;
+        }
+        let outer = self.outermost_svg(id).filter(|o| *o != id)?;
+        self.outside.boxed(outer)?;
+        let m = self.matrix_out_of(id, true)?;
+        let mut out = Around::default();
+        self.add_drawn(id, &m, DEEP, &mut MOST.clone(), &mut out);
+        out.0?;
+        Some(out.rect().map(|n| f64::from(n as f32)))
+    }
+
+    fn outermost_svg(&self, id: NodeId) -> Option<NodeId> {
+        let first = self.svg_around(id)?;
+        std::iter::successors(Some(first), |s| self.svg_around(*s)).last()
+    }
+
+    /// The shape of a drawing that takes the pointer at a point of the window (SVG 2,
+    /// section 15.6): the last that is drawn there.
+    pub fn shape_at(&mut self, svg: NodeId, x: f64, y: f64) -> Option<NodeId> {
+        if self.svg_name(svg)? != "svg" || self.svg_around(svg).is_some() {
+            return None;
+        }
+        let first = self.arena.borrow().get(svg)?.first_child();
+        first?;
+        let m = self.matrix_out_of(svg, true)?;
+        self.touched_in(svg, &m, (x, y), DEEP, &mut MOST.clone())
+    }
+
+    /// The part of `id` that is at a point, last to first.
+    fn touched_in(
+        &mut self,
+        id: NodeId,
+        m: &Matrix,
+        at: Point,
+        depth: usize,
+        left: &mut usize,
+    ) -> Option<NodeId> {
+        if depth == 0 {
+            return None;
+        }
+        let children = self.arena.borrow().children(id).unwrap_or_default();
+        for child in children.into_iter().rev() {
+            let Some(name) = self.svg_name(child) else {
+                continue;
+            };
+            if *left == 0 {
+                return None;
+            }
+            *left -= 1;
+            let m = m.times(&self.inside_child(child));
+            let found = match name.as_str() {
+                "g" | "a" | "svg" | "switch" => self.touched_in(child, &m, at, depth - 1, left),
+                _ => self.is_touched(child, &name, &m, at).then_some(child),
+            };
+            // What is not shown has nothing in it that is.
+            if let Some(found) = found
+                && self.outside.computed(child, None, "display") != "none"
+            {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    /// Whether a shape is at a point, and takes the pointer there.
+    fn is_touched(&mut self, id: NodeId, name: &str, m: &Matrix, at: Point) -> bool {
+        let steps = self.shape(id);
+        let mut around = Around::default();
+        match (&steps, name) {
+            // More than is needed, and quickly: where the points are that a curve is drawn by.
+            (Some(steps), _) => {
+                for step in steps.iter() {
+                    match *step {
+                        Step::Move(p) | Step::Line(p) => around.add(through(m, p)),
+                        Step::Curve(a, b, c) => {
+                            for p in [a, b, c] {
+                                around.add(through(m, p));
+                            }
+                        }
+                        Step::Close => {}
+                    }
+                }
+            }
+            (None, "text" | "image" | "use") => {
+                self.add_drawn(id, m, DEEP, &mut MOST.clone(), &mut around);
+            }
+            _ => return false,
+        }
+        let Some([l, t, r, b]) = around.0 else {
+            return false;
+        };
+        // How much of the page one unit of the drawing is, at the most.
+        let [a, b2, c, d, ..] = m.six();
+        let scale = a.hypot(b2).max(c.hypot(d));
+        let mut said = |name: &str| self.outside.computed(id, None, name);
+        let wide = numbers(&said("stroke-width")).first().copied();
+        let wide = wide.unwrap_or(1.);
+        let room = wide * scale;
+        let near = |n: f64, from: f64, to: f64| (from - room..=to + room).contains(&n);
+        if !near(at.0, l, r) || !near(at.1, t, b) {
+            return false;
+        }
+        let how = said("pointer-events");
+        let seen = said("visibility") == "visible";
+        let [fill, stroke] = ["fill", "stroke"].map(|n| said(n) != "none");
+        // Which of the two take it.
+        let (inside, line) = match how.as_str() {
+            "none" => return false,
+            "all" | "bounding-box" => (true, true),
+            "fill" => (true, false),
+            "stroke" => (false, true),
+            "painted" => (fill, stroke),
+            "visible" => (seen, seen),
+            "visibleFill" => (seen, false),
+            "visibleStroke" => (false, seen),
+            _ => (seen && fill, seen && stroke),
+        };
+        let Some(steps) = steps.filter(|_| how != "bounding-box") else {
+            let mut around = Around::default();
+            self.add_drawn(id, m, DEEP, &mut MOST.clone(), &mut around);
+            let [l, t, r, b] = around.0.unwrap_or_default();
+            let boxed = (l..=r).contains(&at.0) && (t..=b).contains(&at.1);
+            return boxed && (inside || line);
+        };
+        let odd = said("fill-rule") == "evenodd";
+        let (x, y) = through(&m.inverse(), at);
+        if !x.is_finite() || !y.is_finite() {
+            return false;
+        }
+        let pieces = pieces(&steps);
+        inside && turns_around(&steps, (x, y), odd)
+            || line && pieces.iter().any(|p| away_from(*p, (x, y)) <= wide / 2.)
     }
 
     fn own_transform(&self, id: NodeId) -> Matrix {
@@ -427,7 +697,7 @@ impl Page {
                 let [x, y, w, h] = if outer {
                     self.inside(at)
                 } else {
-                    let n = |name: &str| self.svg_number(at, name).unwrap_or(0.);
+                    let mut n = |name| self.svg_number(at, name).unwrap_or(0.);
                     [n("x"), n("y"), n("width"), n("height")]
                 };
                 m = self.view_box(at, (w, h)).times(&m);

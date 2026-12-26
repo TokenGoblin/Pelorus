@@ -66,12 +66,14 @@ impl Edges {
         let [_, _, w, h] = self.rect();
         let Edges([l, t, r, b]) = self;
         let [top, right, bottom, left] = by.0;
-        Edges([
+        let new = [
             l - left.of(w),
             t - top.of(h),
             r + right.of(w),
             b + bottom.of(h),
-        ])
+        ];
+        // Half off at the top and half at the bottom is a line, and not less than nothing.
+        Edges(new.map(|e| (e * 65536.0).round() / 65536.0))
     }
 }
 
@@ -96,13 +98,26 @@ impl Length {
 struct Margin([Length; 4]);
 
 impl Margin {
-    /// Like the value of `margin`, in pixels and percent only.
+    /// Like the value of `margin`, in percent and what is as long everywhere.
     fn read(text: &str) -> Option<Margin> {
         let one = |t: &str| {
             let t = t.to_ascii_lowercase();
             let number = |n: &str| n.parse::<f64>().ok().filter(|n| n.is_finite());
             if let Some(n) = t.strip_suffix("px") {
                 return number(n).map(Length::Px);
+            }
+            let inch = [
+                ("in", 1.0),
+                ("cm", 2.54),
+                ("mm", 25.4),
+                ("q", 101.6),
+                ("pt", 72.0),
+                ("pc", 6.0),
+            ];
+            for (unit, many) in inch {
+                if let Some(n) = t.strip_suffix(unit) {
+                    return number(n).map(|n| Length::Px((n * 96.0 / many).trunc()));
+                }
             }
             if let Some(n) = t.strip_suffix('%') {
                 return number(n).map(Length::Percent);
@@ -139,7 +154,7 @@ pub(crate) struct Crossing {
     scroll_margin: Margin,
     thresholds: Vec<f64>,
     /// What it watches, and which threshold each was past when it was last told of.
-    targets: Vec<(NodeId, Option<(usize, bool)>)>,
+    targets: Vec<(NodeId, Option<usize>)>,
     waiting: Vec<Key>,
 }
 
@@ -165,8 +180,8 @@ pub(crate) struct Sizing {
 struct Watched {
     node: NodeId,
     of: ResizeObserverBoxOptions,
-    /// Its size when it was last told of.
-    last: (f64, f64),
+    /// Its size when it was last told of, `None` before that.
+    last: Option<(f64, f64)>,
 }
 
 /// What it is told of one element.
@@ -175,7 +190,8 @@ pub(crate) struct Measured {
     target: Option<NodeId>,
     content: [f64; 4],
     border: (f64, f64),
-    made: Option<Key>,
+    /// The objects of its rectangle and of its three sizes, once script has asked for them.
+    made: [Option<Key>; 4],
 }
 
 impl Crossing {
@@ -355,12 +371,17 @@ impl Page {
             let other_document = root.is_some_and(|r| self.others.contains_key(&r));
             let root = root.filter(|r| *r != self.document_node());
             let within = self.root_of(root.filter(|_| !other_document), &margin);
+            // The window scrolls as well.
+            let counts = match root {
+                None => within.wider(&scroll_margin),
+                Some(_) => within,
+            };
             let mut new = Vec::new();
             for (node, last) in &mut targets {
                 let (own, seen) = if other_document {
                     Default::default()
                 } else {
-                    self.seen_in(*node, root, within, &scroll_margin)
+                    self.seen_in(*node, root, counts, &scroll_margin)
                 };
                 let shows = seen.is_some();
                 let seen = seen.unwrap_or_default();
@@ -375,15 +396,21 @@ impl Page {
                 } else {
                     0
                 };
-                if last.replace((past, shows)) == Some((past, shows)) {
+                if last.replace(past) == Some(past) {
                     continue;
                 }
+                // Of one with no box, nobody has looked where the root is.
+                let root = match self.boxed(*node) {
+                    Some(_) => within.rect(),
+                    None => [0.0; 4],
+                };
                 new.push(self.things.add(Thing::Crossed(Box::new(Crossed {
                     time,
                     target: *node,
-                    rects: [within.rect(), own.rect(), seen.rect()],
+                    rects: [root, own.rect(), seen.rect()],
                     made: [None; 3],
-                    shows,
+                    // As much as the least that it asked for.
+                    shows: past > 0,
                     ratio,
                 }))));
             }
@@ -429,7 +456,7 @@ impl Page {
                 (h - top - bottom).max(0.0),
             ],
             border: (wide, high),
-            made: None,
+            made: [None; 4],
         }
     }
 
@@ -448,11 +475,10 @@ impl Page {
             let Some(Thing::Sizing(s)) = self.things.get(at) else {
                 continue;
             };
-            let all: Vec<(NodeId, ResizeObserverBoxOptions, (f64, f64))> =
-                s.targets.iter().map(|w| (w.node, w.of, w.last)).collect();
+            let all: Vec<_> = s.targets.iter().map(|w| (w.node, w.of, w.last)).collect();
             let mut any = false;
             for (node, of, last) in all {
-                if self.measure(node).size(of) == last {
+                if Some(self.measure(node).size(of)) == last {
                     continue;
                 }
                 let deep = self.arena.borrow().on_the_way(node).count() + 1;
@@ -481,10 +507,10 @@ impl Page {
         for w in &mut targets {
             let now = self.measure(w.node);
             let deep = self.arena.borrow().on_the_way(w.node).count() + 1;
-            if now.size(w.of) == w.last || deep <= past {
+            if Some(now.size(w.of)) == w.last || deep <= past {
                 continue;
             }
-            w.last = now.size(w.of);
+            w.last = Some(now.size(w.of));
             out.push(self.things.add(Thing::Sized(Box::new(now))));
         }
         if let Some(Thing::Sizing(s)) = self.things.get_mut(at) {
@@ -713,9 +739,25 @@ impl Page {
         Ok(from_key(k))
     }
 
-    fn extent(&mut self, (w, h): (f64, f64)) -> Vec<H<ResizeObserverSize>> {
-        // Lines go from left to right and one under another: no other way is laid out.
-        vec![from_key(self.things.add(Thing::Extent(w, h)))]
+    fn extent(
+        &mut self,
+        this: H<ResizeObserverEntry>,
+        of: ResizeObserverBoxOptions,
+    ) -> R<Vec<H<ResizeObserverSize>>> {
+        let m = self.measured(this)?;
+        let ((w, h), at) = (m.size(of), 1 + of as usize);
+        let made = m.made.get(at).copied().flatten();
+        let k = match made.filter(|k| self.things.get(*k).is_some()) {
+            Some(k) => k,
+            // Lines go from left to right and one under another: no other way is laid out.
+            None => self.things.add(Thing::Extent(w, h)),
+        };
+        if let Some(Thing::Sized(m)) = self.things.get_mut(key(this))
+            && let Some(slot) = m.made.get_mut(at)
+        {
+            *slot = Some(k);
+        }
+        Ok(vec![from_key(k)])
     }
 }
 
@@ -778,7 +820,7 @@ impl host::ResizeObserverHost for Page {
         s.targets.push(Watched {
             node,
             of: o.r#box,
-            last: (0.0, 0.0),
+            last: None,
         });
         self.watches(this);
         Ok(())
@@ -809,32 +851,27 @@ impl host::ResizeObserverEntryHost for Page {
 
     fn content_rect(&mut self, this: H<ResizeObserverEntry>) -> R<H<DOMRectReadOnly>> {
         let m = self.measured(this)?;
-        let (made, rect) = (m.made, m.content);
+        let (made, rect) = (m.made[0], m.content);
         let k = rect_object(&mut self.things, made, rect);
         if let Some(Thing::Sized(m)) = self.things.get_mut(key(this)) {
-            m.made = Some(k);
+            m.made[0] = Some(k);
         }
         Ok(from_key(k))
     }
 
     fn border_box_size(&mut self, this: H<ResizeObserverEntry>) -> R<Vec<H<ResizeObserverSize>>> {
-        let size = self.measured(this)?.border;
-        Ok(self.extent(size))
+        self.extent(this, ResizeObserverBoxOptions::BorderBox)
     }
 
     fn content_box_size(&mut self, this: H<ResizeObserverEntry>) -> R<Vec<H<ResizeObserverSize>>> {
-        let m = self.measured(this)?;
-        let size = m.size(ResizeObserverBoxOptions::ContentBox);
-        Ok(self.extent(size))
+        self.extent(this, ResizeObserverBoxOptions::ContentBox)
     }
 
     fn device_pixel_content_box_size(
         &mut self,
         this: H<ResizeObserverEntry>,
     ) -> R<Vec<H<ResizeObserverSize>>> {
-        let m = self.measured(this)?;
-        let size = m.size(ResizeObserverBoxOptions::DevicePixelContentBox);
-        Ok(self.extent(size))
+        self.extent(this, ResizeObserverBoxOptions::DevicePixelContentBox)
     }
 }
 

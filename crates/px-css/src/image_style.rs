@@ -417,6 +417,22 @@ pub fn has_shares_of_padding(style: &ComputedValues) -> bool {
     .any(|s| s.0.has_percentage())
 }
 
+/// The same of the margins.
+#[must_use]
+pub fn has_shares_of_margin(style: &ComputedValues) -> bool {
+    use style::values::generics::length::GenericMargin;
+    let m = style.get_margin();
+    let share = |m: &style::values::computed::Margin| matches!(m, GenericMargin::LengthPercentage(l) if l.has_percentage());
+    [
+        &m.margin_top,
+        &m.margin_right,
+        &m.margin_bottom,
+        &m.margin_left,
+    ]
+    .into_iter()
+    .any(share)
+}
+
 /// How far something goes along a side of `border-image`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {

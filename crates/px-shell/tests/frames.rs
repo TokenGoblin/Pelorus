@@ -1383,9 +1383,10 @@ fn a_page_fills_a_frame_of_its_own_and_hears_of_what_is_pressed_there() {
 #[test]
 fn a_frame_that_was_drawn_empty_shows_what_is_written_into_it_later() {
     let outer = page(
-        "<iframe id=f style='width:200px;height:100px' src=''></iframe><script>f.onload = () => { f.onload = null; setTimeout(() => {\
+        "<script>const go = () => { f.onload = null; setTimeout(() => {\
            const d = f.contentDocument, at_once = [f.contentWindow.innerWidth, f.contentWindow.innerHeight]; d.open(); d.write('<body style=\"background:#f00\">'); d.close();\
-           setTimeout(() => document.title = [at_once, f.contentWindow.innerWidth], 20) }, 50) }</script>",
+           setTimeout(() => document.title = [at_once, f.contentWindow.innerWidth], 20) }, 50) }</script>\
+         <iframe id=f style='width:200px;height:100px' src='' onload='go()'></iframe>",
     );
     let (addr, _) = serve(&[("a.test/", "", &outer)]);
     let mut r = Reader::at(addr, "http://a.test/");
@@ -1570,6 +1571,55 @@ fn the_window_of_a_frame_is_that_of_whatever_comes() {
             "srcdoc,early,stillsrcdoc,true,true",
         ]
     );
+}
+
+/// Shops take hold of the window of the frame that the payment goes into while that is empty,
+/// and send it on after that.
+#[test]
+fn the_window_of_an_empty_frame_is_that_of_what_is_put_into_it() {
+    let outer = page(
+        "<p id=x></p><script>const said = []; const say = (...a) => { said.push(a.join()); document.title = said.sort().join('|') };\
+         for (const src of ['/in', '//b.test/']) {\
+           const f = document.createElement('iframe'); x.append(f); const w = f.contentWindow;\
+           w.addEventListener('ping', e => { w.heard = e.currentTarget === w }); w.dispatchEvent(new w.Event('ping'));\
+           const before = [w.heard, f.contentDocument.defaultView === w, w.getComputedStyle(w.document.body).display];\
+           f.onload = () => { say(src, before, w === f.contentWindow, w.closed); w.postMessage(src, '*') }; f.src = src }\
+         onmessage = e => say('message', e.data)</script>",
+    );
+    let echo =
+        page("<script>onmessage = e => parent.postMessage(['got', e.data] + '', '*')</script>");
+    let (addr, _) = serve(&[
+        ("a.test/", "", &outer),
+        ("a.test/in", "", &echo),
+        ("b.test/", "", &echo),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    r.settle_to(&[
+        "//b.test/,true,true,block,true,false|/in,true,true,block,true,false|\
+                   message,got,//b.test/|message,got,/in",
+    ]);
+}
+
+/// What is in a frame is gone with it, and begins anew where it is put in again, as in a dialog.
+#[test]
+fn a_frame_that_is_moved_begins_anew() {
+    let outer = page(
+        "<iframe id=a></iframe><iframe id=b src=/in></iframe><iframe id=c src=/in></iframe>\
+         <iframe id=d sandbox=allow-scripts src=/in></iframe><div id=t></div><script>const said = [];\
+         const say = (...a) => { said.push(a.join()); document.title = said.sort().join('|') };\
+         onmessage = e => say('ran', e.data); a.contentDocument.body.append('kept');\
+         onload = () => { for (const f of [a, b, c]) f.onload = () => { say(f.id, f.contentDocument.body.textContent.slice(0, 2)); f.onload = null };\
+           const w = b.contentWindow; t.append(a, b); c.removeAttribute('src'); say('now', b.contentDocument.body.textContent, w === b.contentWindow) }</script>",
+    );
+    let inner = page(
+        "in<script>let c; try { c = document.cookie } catch (e) { c = e.name } parent.postMessage(origin + c, '*')</script>",
+    );
+    let (addr, _) = serve(&[("a.test/", "", &outer), ("a.test/in", "", &inner)]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    r.settle_to(&[
+        "a,|b,in|c,|now,,false|ran,http://a.test|ran,http://a.test|ran,http://a.test|\
+                   ran,nullSecurityError",
+    ]);
 }
 
 /// A button beside an editor that is in a frame: what is typed goes on into the editor, and a

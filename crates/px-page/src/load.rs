@@ -143,7 +143,8 @@ enum What {
     Kept,
     /// A stylesheet, and where it was in the end and whether script may read it.
     Sheet(String, Option<(String, bool)>),
-    Script(Wanted),
+    /// And whether the scripts of the page may read it.
+    Script(Wanted, bool),
     /// A picture, whether script may read it, and whether it was asked for as its site may
     /// refuse it.
     Picture(String, bool, bool),
@@ -160,7 +161,7 @@ impl What {
             What::Base | What::Policy | What::Cookies => px_ipc::page::MAX_URL_BYTES,
             What::Kept => 2 * MAX_ENCODED,
             What::Sheet(..) => MAX_SHEET_BYTES,
-            What::Script(_) | What::Module(..) => MAX_SCRIPT_BYTES,
+            What::Script(..) | What::Module(..) => MAX_SCRIPT_BYTES,
             What::Picture(..) => MAX_PICTURE_BYTES,
             What::Font(_) => MAX_FONT_BYTES,
             What::Data(..) => MAX_DATA_BYTES,
@@ -311,6 +312,8 @@ pub struct Load {
     reader: Option<Reader>,
     /// Those asked for: `None` while on its way, and then its text, if there is one.
     files: HashMap<Wanted, Option<Option<Rc<str>>>>,
+    /// Those of other sites that have not said that the page may read them.
+    strangers: HashSet<String>,
     /// What reading waits for.
     blocks: Option<Due>,
     /// To be run when the page has been read, in order.
@@ -645,6 +648,7 @@ impl Load {
             known_styles: HashSet::new(),
             reader: None,
             files: HashMap::new(),
+            strangers: HashSet::new(),
             blocks: None,
             deferred: VecDeque::new(),
             ordered: VecDeque::new(),
@@ -954,8 +958,8 @@ impl Load {
         let (kind, nonce, parsed) = match &what {
             What::Base | What::Policy | What::Cookies | What::Kept => (None, None, true),
             What::Sheet(..) => (Some(RequestKind::Style), None, true),
-            What::Script(w) if w.works => (Some(RequestKind::Worker), None, false),
-            What::Script(w) => (Some(RequestKind::Script), w.nonce.as_deref(), w.parsed),
+            What::Script(w, _) if w.works => (Some(RequestKind::Worker), None, false),
+            What::Script(w, _) => (Some(RequestKind::Script), w.nonce.as_deref(), w.parsed),
             What::Picture(..) => (Some(RequestKind::Image), None, true),
             What::Font(_) => (Some(RequestKind::Font), None, true),
             What::Data(..) if matches!(need, Need::Talk { .. }) => {
@@ -992,7 +996,7 @@ impl Load {
             What::Sheet(key, _) | What::Picture(key, ..) => {
                 self.how.get(key).and_then(|h| h.refers)
             }
-            What::Script(w) => w.refers,
+            What::Script(w, _) => w.refers,
             _ => None,
         };
         cx.out
@@ -1127,7 +1131,10 @@ impl Load {
                     }
                 }
             }
-            (What::Script(w), said) => {
+            (What::Script(w, own), said) => {
+                if !own {
+                    self.strangers.insert(w.key.clone());
+                }
                 let said = said.map(|b| Rc::from(decode_html(&b, None)));
                 self.files.insert(w, Some(said));
             }
@@ -1497,7 +1504,7 @@ impl Load {
         let room = self.files.len() < MAX_SCRIPTS;
         let asked = need
             .filter(|_| room)
-            .is_some_and(|n| self.need(What::Script(w.clone()), n, cx));
+            .is_some_and(|n| self.need(What::Script(w.clone(), true), n, cx));
         self.files.insert(w, (!asked).then_some(None));
     }
 
@@ -1510,9 +1517,8 @@ impl Load {
         }
     }
 
-    /// Run a script that was fetched, and tell its element how that went. What it writes
-    /// is returned.
-    fn run(&mut self, due: &Due, cx: &mut Around<'_>) -> String {
+    /// Run a script that was fetched, and tell its element how that went. `writes` is for one that the page is read no further before: what it writes is read there.
+    fn run(&mut self, due: &Due, writes: bool, cx: &mut Around<'_>) {
         let w = match &due.of {
             Runs::Nothing => None,
             Runs::Script(w) => Some(w),
@@ -1528,18 +1534,61 @@ impl Load {
                     (true, true) => cx.tell(due.node, "load"),
                     (false, _) => cx.tell(due.node, "error"),
                 }
-                return String::new();
+                return;
             }
         };
         let text = w.and_then(|w| self.files.get(w)?.clone()?);
-        let written = text.as_ref().and_then(|t| {
+        let met = text.as_ref().and_then(|t| {
+            let at = w.map(|w| w.key.as_str());
+            if let Some(at) = at.filter(|a| self.strangers.contains(*a)) {
+                cx.script(|h| h.is_a_strangers(at));
+            }
+            if writes {
+                return self.run_with_reader(due.node, t, at, cx);
+            }
             cx.script(|h| {
-                h.run_script(due.node, t, w.map(|w| w.key.as_str()));
-                h.take_written()
-            })
+                h.run_script(due.node, t, at);
+                // Nobody could say where it is to go.
+                h.take_written();
+            });
+            None
         });
         cx.tell(due.node, if text.is_some() { "load" } else { "error" });
-        written.unwrap_or_default()
+        if let Some(met) = met {
+            self.met(met, cx);
+        }
+    }
+
+    /// Run a script, and see to one that it has written.
+    fn run_text(&mut self, node: NodeId, text: &str, at: Option<&str>, cx: &mut Around<'_>) {
+        if let Some(met) = self.run_with_reader(node, text, at, cx) {
+            self.met(met, cx);
+        }
+    }
+
+    /// Run a script, with what it writes read where it is. Returns the script that reading
+    /// stopped at.
+    fn run_with_reader(
+        &mut self,
+        node: NodeId,
+        text: &str,
+        at: Option<&str>,
+        cx: &mut Around<'_>,
+    ) -> Option<NodeId> {
+        let reader = &mut self.reader;
+        let (written, met) = cx.script(|h| {
+            h.lend_reader(reader);
+            h.run_script(node, text, at);
+            let met = h.take_reader().and_then(|(r, met)| {
+                *reader = Some(r);
+                met
+            });
+            (h.take_written(), met)
+        })?;
+        if let Some(r) = reader {
+            r.write(&written);
+        }
+        met
     }
 
     /// Run the scripts that wait for nothing but themselves.
@@ -1555,7 +1604,7 @@ impl Load {
             // What one of these writes goes nowhere: nobody could say where.
             let reading = self.stage < Stage::Rest;
             cx.script(|h| h.set_reading(true));
-            self.run(&due, cx);
+            self.run(&due, false, cx);
             cx.script(|h| h.set_reading(reading));
         }
     }
@@ -1682,6 +1731,10 @@ impl Load {
             && let What::Picture(_, own, _) = &mut w.what
         {
             *own = head.seen == Seen::Own;
+        } else if let Some(w) = self.waiting.get_mut(&need)
+            && let What::Script(_, own) = &mut w.what
+        {
+            *own = head.seen == Seen::Own;
         }
     }
 
@@ -1780,7 +1833,6 @@ impl Load {
         cx.live.read(Some(Document {
             arena,
             quirks: px_css::engine::QuirksMode::NoQuirks,
-            owners: Vec::new(),
             scripting: true,
             sheets: crate::sheets::Sheets::default(),
         }));
@@ -1941,10 +1993,9 @@ impl Load {
                     self.show_so_far(cx);
                     return false;
                 }
-                let due = self.blocks.take();
-                let written = due.map(|d| self.run(&d, cx)).unwrap_or_default();
-                if let Some(r) = &mut self.reader {
-                    r.write(&written);
+                if let Some(due) = self.blocks.take() {
+                    self.run(&due, true, cx);
+                    continue;
                 }
             }
             let Some(reader) = &mut self.reader else {
@@ -1955,6 +2006,16 @@ impl Load {
             let grown = reader.grown();
             if let Some(doc) = &mut cx.live.doc {
                 doc.quirks = px_css::engine::quirks_mode_from(reader.quirks_mode());
+            }
+            // An empty frame has loaded before what comes after it is read.
+            let frames = cx.live.doc.as_ref();
+            let frames = frames.map(|d| d.arena.borrow_mut().take_frames());
+            for f in frames.unwrap_or_default() {
+                if cx.live.is_at_once(f) {
+                    cx.live.changed();
+                    cx.script(px_script::Host::changed);
+                    cx.tell(f, "load");
+                }
             }
             match pause {
                 Pause::More => {
@@ -1986,7 +2047,6 @@ impl Load {
                     let dom = self.reader.take().map(Reader::finish);
                     if let (Some(dom), Some(doc)) = (dom, &mut cx.live.doc) {
                         doc.quirks = px_css::engine::quirks_mode_of(&dom);
-                        doc.owners = dom.form_owners;
                     }
                     cx.live.changed();
                     // There may have been none until now: a handler in an attribute.
@@ -2006,7 +2066,7 @@ impl Load {
             }
             if let Some(due) = self.deferred.pop_front() {
                 cx.script(|h| h.set_reading(true));
-                self.run(&due, cx);
+                self.run(&due, false, cx);
                 cx.script(|h| h.set_reading(false));
             }
         }
@@ -2083,13 +2143,7 @@ impl Load {
         }
         if src.is_none() {
             if cx.live.res.rules.allows_script(&text, nonce.as_deref()) {
-                let written = cx.script(|h| {
-                    h.run_script(node, &text, None);
-                    h.take_written()
-                });
-                if let Some(r) = &mut self.reader {
-                    r.write(&written.unwrap_or_default());
-                }
+                self.run_text(node, &text, None, cx);
             }
             return;
         }
@@ -2377,6 +2431,7 @@ fn is_hint(node: &Node) -> bool {
     let rel = attr(node, "rel").unwrap_or_default().to_ascii_lowercase();
     rel.split_ascii_whitespace()
         .any(|w| matches!(w, "stylesheet" | "preload" | "prefetch"))
+        && attr(node, "disabled").is_none()
 }
 
 fn key_of_picture(live: &Live, node: NodeId) -> Option<String> {

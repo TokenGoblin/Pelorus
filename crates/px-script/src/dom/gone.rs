@@ -93,7 +93,10 @@ impl Page {
         self.attrs.retain(|(n, _), _| !is_gone(n));
         self.lives.retain(|(n, ..), _| !is_gone(n));
         self.others.retain(|n, _| !is_gone(n));
+        self.made_for.retain(|n, d| !is_gone(n) && !is_gone(d));
         self.loose.retain(|(n, _), _| !is_gone(n));
+        self.ways.retain(|n, _| !is_gone(n));
+        self.outputs.retain(|n, _| !is_gone(n));
         self.file_lists.retain(|n, _| !is_gone(n));
         self.undecided.retain(|n| !is_gone(n));
         self.answers.retain(|n, _| !is_gone(n));

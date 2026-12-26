@@ -271,16 +271,14 @@ fn script_order_a_throwing_microtask_does_not_stop_the_next_one() {
 #[test]
 fn script_order_the_timer_functions_validate_their_callback() {
     let (mut host, _clock) = host();
-    for call in [
-        "setTimeout('1+1', 0)",
-        "setInterval(undefined)",
-        "queueMicrotask(42)",
-    ] {
-        assert!(
-            matches!(host.eval(call), Outcome::Error(m) if m.contains("TypeError")),
-            "{call} must throw a TypeError"
-        );
-    }
+    assert!(
+        matches!(host.eval("queueMicrotask(42)"), Outcome::Error(m) if m.contains("TypeError"))
+    );
+    // Anything but a function is a text to be run then.
+    assert_eq!(
+        host.eval("typeof setTimeout('1+1', 0) + typeof setInterval(undefined)"),
+        value("numbernumber")
+    );
     // clearTimeout is forgiving, as in browsers.
     assert_eq!(
         host.eval("clearTimeout(undefined); clearTimeout(99999); 1"),

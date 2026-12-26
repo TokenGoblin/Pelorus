@@ -185,7 +185,7 @@ impl Shared {
         let page = self.page.borrow().clone();
         let handled = page.is_some_and(|page| {
             let thrown = error.into_opaque(context);
-            thrown.is_ok_and(|e| crate::dom::events::report(context, &page, e))
+            thrown.is_ok_and(|e| crate::dom::events::report(context, &page, e, Some(&said)))
         });
         if !handled {
             self.record_uncaught(said);
@@ -281,6 +281,10 @@ impl Shared {
             // The borrow ends before the job runs: the job enqueues.
             let next = self.core.borrow_mut().pop_microtask();
             let Some(job) = next else {
+                let page = self.page.borrow().clone();
+                if let Some(page) = page {
+                    crate::dom::refused::notify(context, &page);
+                }
                 return;
             };
             self.heartbeat.beat();
@@ -375,6 +379,14 @@ pub(crate) fn caught(context: &mut Context, page: &Rc<RefCell<Page>>, error: JsE
     let shared = page.borrow().shared.upgrade();
     if let Some(shared) = shared {
         shared.uncaught_error(error, context);
+    }
+}
+
+/// Write down that a promise was refused and that the page has nothing to say to it.
+pub(crate) fn refused(page: &Rc<RefCell<Page>>, said: String) {
+    let shared = page.borrow().shared.upgrade();
+    if let Some(shared) = shared {
+        shared.record_uncaught(said);
     }
 }
 
@@ -661,17 +673,33 @@ fn delay_ms(value: &JsValue, context: &mut Context) -> JsResult<u64> {
     Ok(u64::try_from(long).unwrap_or(0))
 }
 
+/// What a timer is to do that was given as text, as old pages have it, or as anything else
+/// (HTML: "run steps after a timeout" with a handler that is a string). A page whose policy lets
+/// no text be run is told so when it is due.
+fn text_as_function(handler: &JsValue, context: &mut Context) -> JsResult<JsObject> {
+    let run = NativeFunction::from_copy_closure_with_captures(
+        |_, _, text: &JsString, context| {
+            let (hooks, realm) = (context.host_hooks(), context.realm().clone());
+            hooks.ensure_can_compile_strings(realm, &[], text, false, context)?;
+            let text = text.to_std_string_lossy();
+            context.eval(boa_engine::Source::from_bytes(&text))
+        },
+        handler.to_string(context)?,
+    );
+    let made = boa_engine::object::FunctionObjectBuilder::new(context.realm(), run).build();
+    Ok(made.into())
+}
+
 fn set_timer(
     host: u64,
     repeat: bool,
     args: &[JsValue],
     context: &mut Context,
 ) -> JsResult<JsValue> {
-    let name = if repeat { "setInterval" } else { "setTimeout" };
-    let callback = args
-        .get_or_undefined(0)
-        .as_callable()
-        .ok_or_else(|| not_callable(name))?;
+    let callback = match args.get_or_undefined(0).as_callable() {
+        Some(f) => f,
+        None => text_as_function(args.get_or_undefined(0), context)?,
+    };
     let delay = delay_ms(args.get_or_undefined(1), context)?;
     let extra = args.get(2..).unwrap_or_default().to_vec();
     let Some(shared) = lookup(host) else {

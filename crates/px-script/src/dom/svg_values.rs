@@ -241,6 +241,22 @@ impl Page {
         }
     }
 
+    /// A length in an attribute, in the units of the drawing. `None` for what is none.
+    pub(super) fn length_in(&mut self, id: NodeId, name: &'static str, text: &str) -> Option<f64> {
+        if let Some((unit, n)) = read_length(text) {
+            return Some(n * self.pixels_of(unit, Some((id, name))));
+        }
+        let text = text.trim();
+        let of = |unit| text.strip_suffix(unit)?.trim().parse::<f64>().ok();
+        let s = self.outside.sight();
+        let (w, h) = (s.width / 100., s.height / 100.);
+        let of_window = [("vw", w), ("vh", h), ("vmin", w.min(h)), ("vmax", w.max(h))];
+        of_window
+            .into_iter()
+            .find_map(|(unit, one)| Some(of(unit)? * one))
+            .filter(|n| n.is_finite())
+    }
+
     // -- lists -----------------------------------------------------------------------
 
     fn points_in(&self, this: H<SVGPointList>) -> R<Vec<(f64, f64)>> {

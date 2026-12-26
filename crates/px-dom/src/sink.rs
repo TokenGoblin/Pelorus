@@ -101,10 +101,14 @@ pub struct Dom {
     /// and browsers drop over-deep content too — but it must be *visible*, or
     /// a truncated page is indistinguishable from a short one.
     pub truncated: usize,
-    /// The form the parser gave each control, in pairs of control and form (HTML's
-    /// "form element pointer"). A control in a form that a table broke apart is in its
-    /// form by this and not by where it is in the tree.
-    pub form_owners: Vec<(NodeId, NodeId)>,
+}
+
+impl Dom {
+    /// Whether it is laid out as pages were before there were rules.
+    #[must_use]
+    pub fn is_quirks(&self) -> bool {
+        self.quirks_mode == QuirksMode::Quirks
+    }
 }
 
 impl Dom {
@@ -136,13 +140,13 @@ pub struct Sink {
     document: NodeId,
     /// Where refused content goes. Detached from the document, permanently.
     void: NodeId,
-    /// See [`Dom::form_owners`].
-    form_owners: RefCell<Vec<(NodeId, NodeId)>>,
     /// Whether a `<template shadowrootmode>` makes a shadow tree: only in a document that is
     /// read, and not in markup that a script gives.
     shadows: bool,
     /// What was put where, for as long as somebody wants to know ([`Reader::tells`]).
     grown: RefCell<Option<Vec<Grown>>>,
+    /// The line that the parser is in.
+    line: Cell<u64>,
 }
 
 /// A node that the parser put into the document, or took out of where it was.
@@ -181,9 +185,9 @@ impl Sink {
             truncated: Rc::new(Cell::new(0)),
             document,
             void,
-            form_owners: RefCell::new(Vec::new()),
             shadows: true,
             grown: RefCell::new(None),
+            line: Cell::new(1),
         }
     }
 
@@ -292,8 +296,11 @@ impl TreeSink for Sink {
             error_count: self.error_count.into_inner(),
             truncated: self.truncated.get(),
             abandoned: false,
-            form_owners: self.form_owners.into_inner(),
         }
+    }
+
+    fn set_current_line(&self, line: u64) {
+        self.line.set(line);
     }
 
     fn parse_error(&self, msg: Cow<'static, str>) {
@@ -310,7 +317,7 @@ impl TreeSink for Sink {
         form: &NodeId,
         _nodes: (&NodeId, Option<&NodeId>),
     ) {
-        self.form_owners.borrow_mut().push((*target, *form));
+        self.arena.borrow_mut().give_form(*target, *form);
     }
 
     fn get_document(&self) -> NodeId {
@@ -343,12 +350,35 @@ impl TreeSink for Sink {
             None
         };
 
-        self.create_or_void(NodeData::Element {
+        let has = |n: &str| {
+            attrs
+                .iter()
+                .any(|a| &*a.name.local == n && !a.value.is_empty())
+        };
+        let is_named = name.ns == ns!(html)
+            && match &*name.local {
+                "form" | "img" | "iframe" | "embed" => has("name"),
+                "object" => has("name") || has("id"),
+                _ => false,
+            };
+        let is_frame = name.ns == ns!(html) && name.local == local_name!("iframe");
+        let is_script = self.shadows && name.ns == ns!(html) && name.local == local_name!("script");
+        let made = self.create_or_void(NodeData::Element {
             name,
             attrs,
             template_contents,
             script_already_started: false,
-        })
+        });
+        if is_frame {
+            self.arena.borrow_mut().frames.push(made);
+        }
+        if is_script {
+            self.arena.borrow_mut().lines.insert(made, self.line.get());
+        }
+        if is_named {
+            self.arena.borrow_mut().by_name.push(made);
+        }
+        made
     }
 
     fn create_comment(&self, text: StrTendril) -> NodeId {
@@ -805,6 +835,8 @@ pub struct Reader {
     /// More of it is to come.
     more: bool,
     abandoned: bool,
+    /// What comes after the scripts that are running, the innermost last.
+    behind: Vec<html5ever::buffer_queue::BufferQueue>,
 }
 
 impl Reader {
@@ -821,6 +853,50 @@ impl Reader {
             at: 0,
             more: false,
             abandoned: false,
+            behind: Vec::new(),
+        }
+    }
+
+    /// A script runs that has just been read. What it writes ([`Self::put`]) is read before
+    /// anything else, and can be while it runs ([`Self::read_put`]).
+    pub fn begin_script(&mut self) {
+        let behind = html5ever::buffer_queue::BufferQueue::default();
+        self.parser.input_buffer.swap_with(&behind);
+        self.behind.push(behind);
+    }
+
+    /// It is over.
+    pub fn end_script(&mut self) {
+        if let Some(behind) = self.behind.pop() {
+            while let Some(text) = behind.pop_front() {
+                self.parser.input_buffer.push_back(text);
+            }
+        }
+    }
+
+    /// How many scripts are running that were written by one another.
+    #[must_use]
+    pub fn depth(&self) -> usize {
+        self.behind.len()
+    }
+
+    /// What the script that is running writes, after what it wrote before.
+    pub fn put(&mut self, html: &str) {
+        self.parser.input_buffer.push_back(StrTendril::from(html));
+    }
+
+    /// Read what it has written, to the next script in that.
+    pub fn read_put(&mut self) -> Option<NodeId> {
+        use html5ever::TokenizerResult;
+        loop {
+            if self.truncated.get() >= MAX_REFUSALS_BEFORE_ABANDONING {
+                return None;
+            }
+            match self.parser.tokenizer.feed(&self.parser.input_buffer) {
+                TokenizerResult::Script(node) => return Some(node),
+                TokenizerResult::EncodingIndicator(_) => {}
+                TokenizerResult::Done => return None,
+            }
         }
     }
 

@@ -20,7 +20,7 @@ fn found(html: &str, selector: &str, under: Option<&str>) -> String {
     let dom = px_dom::parse(html);
     let arena = &dom.arena;
     let root = under.map_or(arena.document(), |u| id(arena, u));
-    let states = States::of(arena, &Forms::read(arena, &[]), Attention::default());
+    let states = States::of(arena, &Forms::read(arena), Attention::default());
     let quirks = quirks_mode_of(&dom);
     let all = Selectors::default().all(arena, root, selector, usize::MAX, &states, quirks);
     let Some(all) = all else {
@@ -95,7 +95,7 @@ fn focus_is_a_state_that_script_can_ask_for() {
         focus: Some(focus),
         ..Attention::default()
     };
-    let states = States::of(&dom.arena, &Forms::read(&dom.arena, &[]), on);
+    let states = States::of(&dom.arena, &Forms::read(&dom.arena), on);
     let mut s = Selectors::default();
     let quirks = quirks_mode_of(&dom);
     assert_eq!(
@@ -320,4 +320,19 @@ fn stylesheets_have_the_newer_parts_too() {
     assert_eq!(of("a", "color"), "color(srgb 0 0 1)");
     assert_eq!(of("c", "z-index"), "3");
     assert_eq!(of("d", "z-index"), "auto");
+}
+
+/// Found with the web platform tests.
+#[test]
+fn what_is_important_can_be_set_to_something_that_is_not() {
+    let mut d = Declarations::parse("display: none !important; margin: 1px; color: red");
+    assert!(!d.have_changed());
+    assert!(d.set("color", "red", false) && !d.have_changed());
+    assert!(d.set("display", "block", false) && d.have_changed());
+    assert_eq!(d.text(), "display: block; margin: 1px; color: red;");
+    let mut d = Declarations::parse("margin: 1px");
+    d.remove("padding");
+    assert!(!d.have_changed());
+    d.remove("margin-top");
+    assert!(d.have_changed());
 }

@@ -3,6 +3,9 @@
 //!
 //! Colors come out as libwebp makes them, to the last bit: chroma is spread over the
 //! pixels with weights of 9, 3, 3 and 1, and turned to RGB in 14-bit fixed point.
+//!
+//! A file that is cut off or damaged is as far as it can be read: rows that did not come are
+//! transparent.
 
 mod filter;
 mod lossless;
@@ -198,6 +201,10 @@ fn to_rgb(
             }
         }
     }
+    // What did not come is not there to be seen.
+    out.get_mut(planes.came * width * 4..)
+        .unwrap_or_default()
+        .fill(0);
     budget.release(2 * (width + 2));
     Ok(out)
 }
@@ -256,7 +263,8 @@ fn animation(
         let flags = crate::at(head, 15);
         // A file that breaks off shows what it had.
         let image = match picture(data, budget) {
-            Err(DecodeError::Truncated) if !frames.is_empty() => break,
+            Err(e @ DecodeError::LimitExceeded(_)) => return Err(e),
+            Err(_) if !frames.is_empty() => break,
             other => other?,
         };
         if (image.width, image.height) != size || x + size.0 > width || y + size.1 > height {

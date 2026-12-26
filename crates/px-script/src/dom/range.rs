@@ -666,7 +666,18 @@ impl host::RangeHost for Page {
             Some(n) => n,
             None => self.new_html("body")?,
         };
-        Ok(on(self.fragment_of(context, &text)?))
+        let made = self.fragment_of(context, &text)?;
+        // This is the one way to have scripts out of text: they run once they are in the page.
+        let scripts: Vec<NodeId> = {
+            let arena = self.arena.borrow();
+            let is = |n: &NodeId| arena.get(*n).is_some_and(|n| n.is_html("script"));
+            arena.descendants(made).filter(is).collect()
+        };
+        for id in scripts {
+            self.arena.borrow_mut().renew_script(id);
+            self.eager.insert(id);
+        }
+        Ok(on(made))
     }
 }
 
@@ -732,7 +743,7 @@ impl Page {
         for (id, text) in all {
             match text {
                 Some((from, to)) => out.extend(self.outside.text_rects(id, from, to)),
-                None => out.extend(self.boxed(id).map(|b| b.placed)),
+                None => out.extend(self.rects_of(id)),
             }
         }
         Ok(out)

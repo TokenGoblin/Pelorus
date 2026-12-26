@@ -1474,6 +1474,7 @@ impl<'ctx> ByteCompiler<'ctx> {
     fn access_get(&mut self, access: Access<'_>, dst: &Register) {
         match access {
             Access::Variable { name } => {
+                let name_at = name;
                 let name = self.resolve_identifier_expect(name);
                 let binding = self.lexical_scope.get_identifier_reference(name);
                 let index = self.get_binding(&binding);
@@ -1483,7 +1484,13 @@ impl<'ctx> ByteCompiler<'ctx> {
                     self.bytecode.emit_move(dst.variable(), cached_reg.into());
                     return;
                 }
-                self.emit_binding_access(BindingAccessOpcode::GetName, &index, dst);
+                // It may be the name of nothing, and then this is where that was.
+                if matches!(index, BindingKind::Global(_)) {
+                    let mut compiler = self.position_guard(name_at);
+                    compiler.emit_binding_access(BindingAccessOpcode::GetName, &index, dst);
+                } else {
+                    self.emit_binding_access(BindingAccessOpcode::GetName, &index, dst);
+                }
             }
             Access::Property { access } => match access {
                 PropertyAccess::Simple(access) => {

@@ -16,8 +16,8 @@ use px_dom::{Node, NodeId};
 use px_ipc::page::PageId;
 use px_layout::geom::{Au, LogicalSize, px};
 use px_script::{
-    Blank, Boxed, Heartbeat, Held, Holds, Host, HostOptions, Limits, Outside, Pace, PageOptions,
-    Pseudo, Sight, Stand, Stride, Wants, Within,
+    Blank, Boxed, Heartbeat, Held, Holds, Host, HostOptions, Keyboard, Limits, Outside, Pace,
+    PageOptions, Pseudo, Sight, Stand, Stride, Wants, Within,
 };
 use px_websec::csp::RequestKind;
 use px_websec::names::{LANGUAGE, USER_AGENT};
@@ -412,6 +412,13 @@ impl Live {
             let at = SIDES.iter().position(|side| name.ends_with(side))?;
             return self.used_paddings(node).get(at).copied();
         }
+        if inner && !auto {
+            let laid = self.laid.as_ref()?;
+            let at = SIDES.iter().position(|side| name.ends_with(side))?;
+            if let Some(used) = laid.kept.used_sides(node, true) {
+                return used.get(at).map(|v| crate::boxes::css_px(*v, laid.zoom));
+            }
+        }
         let place = self.value(node, "position");
         let out = matches!(place.as_str(), "absolute" | "fixed");
         if !inner && !out && place != "relative" {
@@ -433,7 +440,10 @@ impl Live {
             let there = part_of(&there, 0.0).filter(|_| !there.contains('%'));
             return there.or_else(|| self.used_side(node, other)).map(|v| -v);
         }
-        let up = self.holder(node, &b, out);
+        let up = match place.as_str() {
+            "fixed" => self.fixed_in(node),
+            _ => self.holder(node, &b, out),
+        };
         let around = match up {
             Some(up) => self.boxed(up)?,
             None if place == "fixed" => self.window_box(),
@@ -452,7 +462,7 @@ impl Live {
         if inner && !auto {
             return part_of(&own, wide);
         }
-        if !inner && !out {
+        if !inner && !auto {
             let along = matches!(name, "left" | "right");
             return part_of(&own, if along { wide } else { high });
         }
@@ -495,8 +505,11 @@ impl Live {
         })
     }
 
-    fn is_out(&self, node: NodeId) -> bool {
-        matches!(self.value(node, "position").as_str(), "absolute" | "fixed")
+    /// The element that a `position: fixed` stays in, where it is not the window.
+    fn fixed_in(&self, node: NodeId) -> Option<NodeId> {
+        let kept = &self.laid.as_ref()?.kept;
+        let mut up = kept.arena.ancestors(node);
+        up.find(|n| px_css::paint::is_held_in(&kept.root, *n))
     }
 
     /// The element whose box a box is in, as far as its sizes go. An area of a grid is not
@@ -519,32 +532,19 @@ impl Live {
     /// The paddings of an element as they came out, in the order of [`SIDES`]. A part is one
     /// of the width of what is around it, which may have such paddings itself.
     fn used_paddings(&self, node: NodeId) -> [f64; 4] {
-        let mut chain = Vec::new();
-        let mut next = Some(node);
-        let mut wide = 0.0;
-        while let Some(n) = next {
-            let given = SIDES.map(|side| self.value(n, &format!("padding-{side}")));
-            let parts = given.iter().any(|g| g.contains('%'));
-            if !parts && chain.is_empty() {
-                return given.each_ref().map(|g| part_of(g, 0.0).unwrap_or(0.0));
-            }
-            let Some(b) = self.boxed(n) else { break };
-            let out = self.is_out(n);
-            next = self.holder(n, &b, out).filter(|_| parts);
-            chain.push((given, b.client[2]));
-            if out {
-                wide = next
-                    .and_then(|n| self.boxed(n))
-                    .map_or(0.0, |b| b.client[2]);
-                break;
-            }
+        let laid = self.laid.as_ref();
+        if let Some((l, used)) = laid.and_then(|l| Some((l, l.kept.used_sides(node, false)?))) {
+            return used.map(|v| crate::boxes::css_px(v, l.zoom));
         }
-        let mut used = [0.0; 4];
-        for (given, inside) in chain.iter().rev() {
-            used = given.each_ref().map(|g| part_of(g, wide).unwrap_or(0.0));
-            wide = inside - used[0] - used[1];
-        }
-        used
+        let own = SIDES.map(|side| self.value(node, &format!("padding-{side}")));
+        // Of an inline box they are shares of what the box is in that holds its line.
+        let shares = own.iter().any(|v| v.contains('%'));
+        let around = || {
+            let up = self.holder(node, &self.boxed(node)?, false)?;
+            Some(self.room_in(up)?.0)
+        };
+        let wide = shares.then(around).flatten().unwrap_or(0.0);
+        own.map(|v| part_of(&v, wide).unwrap_or(0.0))
     }
 
     /// Where a box is, laid out as it is now.
@@ -560,6 +560,15 @@ impl Live {
             view,
             laid.zoom,
         )
+    }
+
+    fn rects(&self, node: NodeId) -> Option<Vec<[f64; 4]>> {
+        let laid = self.laid.as_ref()?;
+        let (w, h) = self.sight_size();
+        let view = LogicalSize::new(px(w), px(h));
+        let scene = || laid.scene();
+        let all = laid.kept.rects(scene, node, &self.scroll, view, laid.zoom);
+        Some(all)
     }
 
     /// From where to where an element is, down from the top of what is seen of the page.
@@ -678,6 +687,15 @@ impl Live {
     }
 }
 
+/// Declarations as text: the text they were read from, where nothing about them has changed.
+fn said(all: &Declarations, text: &str) -> String {
+    if all.have_changed() {
+        all.text()
+    } else {
+        text.to_owned()
+    }
+}
+
 impl Outside for Around {
     fn select(&mut self, root: NodeId, selector: &str, first: bool) -> Option<Vec<NodeId>> {
         self.page(None, |p| {
@@ -728,6 +746,10 @@ impl Outside for Around {
                 (n, value, important)
             })
             .collect()
+    }
+
+    fn style_tidy(&mut self, text: &str) -> String {
+        Declarations::parse(text).text()
     }
 
     fn descriptors(&mut self, text: &str) -> Vec<(String, String, bool)> {
@@ -787,17 +809,27 @@ impl Outside for Around {
         important: bool,
     ) -> Option<String> {
         let mut all = Declarations::parse(text);
-        all.set(property, value, important).then(|| all.text())
+        let has = all.set(property, value, important);
+        has.then(|| said(&all, text))
     }
 
     fn style_without(&mut self, text: &str, property: &str) -> String {
         let mut all = Declarations::parse(text);
         all.remove(property);
-        all.text()
+        said(&all, text)
     }
 
     fn properties(&mut self) -> Vec<String> {
         px_css::script::properties()
+    }
+
+    fn own_properties(&mut self, node: NodeId) -> Vec<String> {
+        self.page(Vec::new(), |p| {
+            let own = |(arena, root, style): (_, _, &px_css::engine::StyleEngine)| {
+                style.own_properties(arena, root, node)
+            };
+            p.styles().map(own).unwrap_or_default()
+        })
     }
 
     fn computed(&mut self, node: NodeId, part: Option<Pseudo>, property: &str) -> String {
@@ -815,6 +847,13 @@ impl Outside for Around {
         self.page(None, |p| {
             p.lay_out();
             p.boxed(node)
+        })
+    }
+
+    fn rects(&mut self, node: NodeId) -> Vec<[f64; 4]> {
+        self.page(Vec::new(), |p| {
+            p.lay_out();
+            Live::rects(p, node).unwrap_or_default()
         })
     }
 
@@ -844,15 +883,16 @@ impl Outside for Around {
 
     fn at_point(&mut self, x: f64, y: f64) -> Option<NodeId> {
         self.page(None, |p| {
-            p.lay_out();
-            let zoom = p.zoom();
-            let (w, h) = p.sight_size();
-            let within = |n: f64, size: i32| n >= 0.0 && n * zoom < f64::from(size);
-            if !within(x, w) || !within(y, h) {
-                return None;
-            }
-            let node = p.node_at(((x * zoom) as i32, (y * zoom) as i32))?;
+            let dot = p.dot(x, y)?;
+            let node = p.node_at(dot)?;
             p.element_at(node)
+        })
+    }
+
+    fn all_at_point(&mut self, x: f64, y: f64) -> Vec<NodeId> {
+        self.page(Vec::new(), |p| {
+            let all = p.dot(x, y).map(|dot| p.nodes_at(dot)).unwrap_or_default();
+            all.into_iter().filter_map(|n| p.element_at(n)).collect()
         })
     }
 
@@ -994,8 +1034,15 @@ impl Outside for Around {
         self.page((), |p| p.hold(node, &held));
     }
 
-    fn flaws(&mut self, node: NodeId) -> Option<(Vec<Flaw>, String)> {
-        self.page(None, |p| p.controls()?.forms().flaws(node))
+    fn flaws(&mut self, node: NodeId, anyway: bool) -> Option<(Vec<Flaw>, String)> {
+        self.page(None, |p| {
+            let forms = p.controls()?.forms();
+            if anyway {
+                forms.flaws_anyway(node)
+            } else {
+                forms.flaws(node)
+            }
+        })
     }
 
     fn unready(&mut self, form: NodeId, by: Option<NodeId>) -> Vec<NodeId> {
@@ -1053,18 +1100,18 @@ impl Outside for Around {
         self.page(None, |p| Some(p.controls()?.focus()?.node))
     }
 
-    fn focus(&mut self, node: Option<NodeId>) -> bool {
+    fn focus(&mut self, node: Option<NodeId>, how: Keyboard) -> bool {
         self.page(false, |p| {
             if node.is_some_and(|n| !p.can_focus(n)) {
                 return false;
             }
             let Some(f) = p.controls() else { return false };
-            if !f.give_focus(node) {
+            if !f.give_focus(node, how.shown) {
                 return false;
             }
             p.told_focus = node;
             p.restyle();
-            if let Some(node) = node {
+            if let Some(node) = node.filter(|_| !how.still) {
                 p.lay_out();
                 p.scroll_with(|laid, at, view| {
                     laid.reveal_box(node, [Stand::Nearest; 2], at, view);
@@ -1114,6 +1161,21 @@ impl Outside for Around {
 
     fn random(&mut self, bytes: &mut [u8]) -> bool {
         self.1.entropy.is_some_and(|fill| fill(bytes))
+    }
+
+    fn leaves(&mut self, top: NodeId) -> Vec<NodeId> {
+        let kin = &self.1.kin;
+        self.page(Vec::new(), |p| {
+            let out = p.leaves(top);
+            if let Some(page) = p.page.filter(|_| !out.is_empty()) {
+                kin::has_left(kin, page, &out);
+            }
+            out
+        })
+    }
+
+    fn is_at_once(&mut self, frame: NodeId) -> bool {
+        self.page(false, |p| p.is_at_once(frame))
     }
 
     fn blank(&mut self, frame: NodeId, around: Vec<Option<u32>>, early: bool) -> Option<Blank> {

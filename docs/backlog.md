@@ -1832,8 +1832,9 @@ that sites miss most first:
 
 ## Trackers (ADR 058)
 
-- A tracker under the site's own name is seen only when it asks in a way that is known
-  (`lists/disguised.txt`): the resolver gives `px_block::cname` no names.
+- A tracker under the site's own name is seen when it asks in a way that is known
+  (`lists/disguised.txt`) or when that name is another name for its own (ADR 133). One that the
+  site's own machines pass everything on to is not.
 - The list is short and only as new as the browser. See the ADR for the larger ones.
 - `px_block::stats` and `isolation` are used by nothing. Blocked requests are counted for
   one page and forgotten with it.
@@ -2217,3 +2218,11 @@ ones that sites miss most first:
   below it as it should. One with `min-width` alone does so only by what it comes to.
 - A window opened by a page does not see the frames of that page that are of its origin
   (`opener.top.frames`, ADR 131), so payment libraries that look for them there wait in vain.
+
+## What the shared tests found and is left
+
+- **Found in:** daily driver, step 20, from the web platform tests of forms, documents and events.
+- `document.name` is what a form, a picture or a frame of that name is only where the document has
+  nothing of that name itself. The standard lets the element win.
+- A `<style>` fires no `load`, and an SVG `<script>` does not run.
+- Radio buttons that are in no document, or whose form has changed, are each a group of their own.

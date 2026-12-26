@@ -32,11 +32,58 @@ const EVENT_INTERFACES: &[(&str, &str)] = &[
     ("uievents", "UIEvent"),
 ];
 
+/// What is known of a document that is not the page's own.
+#[derive(Clone, Debug)]
+pub struct Other {
+    /// Whether it is HTML and not XML.
+    pub html: bool,
+    /// What it says it is.
+    pub kind: &'static str,
+    /// Where it is from. One that a script began has no address.
+    pub address: Option<String>,
+    pub quirks: bool,
+}
+
+impl Other {
+    fn html(address: Option<String>) -> Other {
+        Other {
+            html: true,
+            kind: "text/html",
+            address,
+            quirks: false,
+        }
+    }
+
+    pub fn xml(kind: &'static str, address: Option<String>) -> Other {
+        Other {
+            html: false,
+            kind,
+            address,
+            quirks: false,
+        }
+    }
+}
+
 impl Page {
     /// A new document besides the page's own.
-    pub fn new_document(&mut self, html: bool) -> R<NodeId> {
+    pub fn new_document(&mut self, other: Other) -> R<NodeId> {
         let id = self.new_fragment()?;
-        self.others.insert(id, html);
+        self.others.insert(id, other);
+        Ok(id)
+    }
+
+    /// What a copy of the page's own document is.
+    pub fn like_the_page(&self) -> Other {
+        Other {
+            quirks: self.quirks,
+            ..Other::html(Some(self.address.clone()))
+        }
+    }
+
+    /// `id` has been made by this document.
+    fn made_by(&mut self, document: H<Document>, id: NodeId) -> R<NodeId> {
+        let document = self.node(document)?;
+        self.belongs_to(id, document);
         Ok(id)
     }
 
@@ -56,6 +103,43 @@ impl Page {
 
     pub fn body_of(&self, document: NodeId) -> Option<NodeId> {
         self.in_root(document, &["body", "frameset"])
+    }
+
+    /// A page that was sent and is kept apart from its site has no cookies, and is told so
+    /// (HTML, "document.cookie").
+    fn may_have_cookies(&self) -> R<()> {
+        if self.origin.is_none() && !self.address.starts_with("file:") {
+            return dom("SecurityError", "a page like this one has no cookies");
+        }
+        Ok(())
+    }
+
+    /// The element seen at a point, the shapes of drawings included.
+    pub(super) fn seen_at(&mut self, x: f64, y: f64) -> Option<NodeId> {
+        let seen = self.outside.at_point(x, y)?;
+        Some(self.shape_at(seen, x, y).unwrap_or(seen))
+    }
+
+    /// All elements at a point as a tree knows them, the front first and each once.
+    pub(super) fn all_seen_at(&mut self, tree: NodeId, x: f64, y: f64) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        if !self.is_in_sight(x, y) {
+            return out;
+        }
+        for n in self.outside.all_at_point(x, y) {
+            let shape = self.shape_at(n, x, y);
+            for n in shape.into_iter().chain([n]) {
+                let n = self.retarget(n, tree);
+                if !out.contains(&n) {
+                    out.push(n);
+                }
+            }
+        }
+        // The root is there wherever else nothing is.
+        let root = self.root();
+        out.retain(|n| Some(*n) != root);
+        out.extend(root);
+        out
     }
 
     pub fn body_element(&self) -> Option<NodeId> {
@@ -122,7 +206,7 @@ impl Page {
     /// The name of an element that is made by script, in small letters in an HTML document.
     fn made(&mut self, document: H<Document>, name: &str) -> R<H<host::Element>> {
         let id = self.node(document)?;
-        let html = self.others.get(&id).copied().unwrap_or(true);
+        let html = self.others.get(&id).is_none_or(|o| o.html);
         if !is_element_name(name) {
             return dom("InvalidCharacterError", &format!("'{name}' is not a name"));
         }
@@ -131,6 +215,7 @@ impl Page {
         } else {
             self.new_element(px_dom::name_of("", None, name))?
         };
+        self.belongs_to(made, id);
         Ok(on(made))
     }
 
@@ -146,21 +231,30 @@ impl Page {
     /// A whole document of its own, of text.
     pub fn read_document(&mut self, html: &str) -> R<NodeId> {
         let read = px_dom::parse_with(html, px_dom::ParseOptions { scripting: false });
-        self.take_document(&read.arena, true)
+        let other = Other {
+            quirks: read.is_quirks(),
+            ..Other::html(Some(self.address.clone()))
+        };
+        self.take_document(&read.arena, other)
     }
 
     /// Make a document that was read one of the page's.
-    pub fn take_document(&mut self, read: &px_dom::Arena, html: bool) -> R<NodeId> {
-        let to = self.new_document(html)?;
+    pub fn take_document(&mut self, read: &px_dom::Arena, other: Other) -> R<NodeId> {
+        let to = self.new_document(other)?;
         for c in read.children(read.document()).unwrap_or_default() {
             let mut arena = self.arena.borrow_mut();
             let c = arena.take_from(read, c).map_err(refused)?;
             arena.append_child(to, c).map_err(refused)?;
         }
+        // Its scripts have had their turn, wherever they go from here (HTML, "already started").
+        self.spent_scripts(to);
         Ok(to)
     }
 
     fn write_text(&mut self, text: Vec<String>, end: &str) {
+        if self.reading && self.write_here(&(text.concat() + end)) {
+            return;
+        }
         if !self.reading && self.is_written_into() {
             self.write_into(&(text.concat() + end));
             return;
@@ -339,18 +433,15 @@ impl host::DocumentHost for Page {
         x: f64,
         y: f64,
     ) -> R<Vec<H<host::Element>>> {
-        let Some(first) = self.element_from_point(this, x, y)? else {
+        let id = self.node(this)?;
+        if id != self.document_node() {
             return Ok(Vec::new());
-        };
-        let first = self.node(first)?;
-        let arena = self.arena.borrow();
-        let around = std::iter::once(first).chain(arena.ancestors(first));
-        let element = |n: &NodeId| arena.get(*n).is_some_and(|n| n.element_name().is_some());
-        Ok(around.filter(element).map(on).collect())
+        }
+        Ok(self.all_seen_at(id, x, y).into_iter().map(on).collect())
     }
 
     fn construct(&mut self) -> R<H<Document>> {
-        Ok(on(self.new_document(false)?))
+        Ok(on(self.new_document(Other::xml("application/xml", None))?))
     }
 
     fn implementation(&mut self, this: H<Document>) -> R<H<host::DOMImplementation>> {
@@ -359,11 +450,12 @@ impl host::DocumentHost for Page {
 
     fn url(&mut self, this: H<Document>) -> R<String> {
         let id = self.node(this)?;
-        let own = id == self.document_node();
-        Ok(if own {
-            self.address.clone()
-        } else {
-            "about:blank".to_owned()
+        Ok(match self.others.get(&id) {
+            None => self.address.clone(),
+            Some(o) => {
+                let address = o.address.clone();
+                address.unwrap_or_else(|| "about:blank".to_owned())
+            }
         })
     }
 
@@ -371,8 +463,9 @@ impl host::DocumentHost for Page {
         self.url(this)
     }
 
-    fn compat_mode(&mut self, _: H<Document>) -> R<String> {
-        let mode = if self.quirks {
+    fn compat_mode(&mut self, this: H<Document>) -> R<String> {
+        let other = self.others.get(&self.node(this)?);
+        let mode = if other.map_or(self.quirks, |o| o.quirks) {
             "BackCompat"
         } else {
             "CSS1Compat"
@@ -394,8 +487,8 @@ impl host::DocumentHost for Page {
 
     fn content_type(&mut self, this: H<Document>) -> R<String> {
         let id = self.node(this)?;
-        let html = self.others.get(&id).copied().unwrap_or(true);
-        Ok(if html { "text/html" } else { "application/xml" }.to_owned())
+        let kind = self.others.get(&id).map_or("text/html", |o| o.kind);
+        Ok(kind.to_owned())
     }
 
     fn doctype(&mut self, this: H<Document>) -> R<Option<H<host::DocumentType>>> {
@@ -439,11 +532,13 @@ impl host::DocumentHost for Page {
         if id != self.document_node() {
             return Ok(String::new());
         }
+        self.may_have_cookies()?;
         Ok(self.outside.cookies())
     }
 
     fn set_cookie(&mut self, this: H<Document>, value: String) -> R<()> {
         if self.node(this)? == self.document_node() {
+            self.may_have_cookies()?;
             self.outside.set_cookie(&value);
         }
         Ok(())
@@ -666,29 +761,35 @@ impl host::DocumentHost for Page {
 
     fn create_element_ns(
         &mut self,
-        _: H<Document>,
+        this: H<Document>,
         namespace: Option<String>,
         name: String,
         _: host::DomStringOrElementCreationOptions,
     ) -> R<H<host::Element>> {
         let name = extract(namespace, &name, is_element_name)?;
-        Ok(on(self.new_element(name)?))
+        let made = self.new_element(name)?;
+        Ok(on(self.made_by(this, made)?))
     }
 
-    fn create_document_fragment(&mut self, _: H<Document>) -> R<H<host::DocumentFragment>> {
-        Ok(on(self.new_fragment()?))
+    fn create_document_fragment(&mut self, this: H<Document>) -> R<H<host::DocumentFragment>> {
+        let made = self.new_fragment()?;
+        Ok(on(self.made_by(this, made)?))
     }
 
-    fn create_text_node(&mut self, _: H<Document>, data: String) -> R<H<host::Text>> {
-        Ok(on(self.new_text(&data)?))
+    fn create_text_node(&mut self, this: H<Document>, data: String) -> R<H<host::Text>> {
+        let made = self.new_text(&data)?;
+        Ok(on(self.made_by(this, made)?))
     }
 
     fn create_cdata_section(&mut self, _: H<Document>, _: String) -> R<H<host::CDATASection>> {
         dom("NotSupportedError", "HTML has no CDATA sections")
     }
 
-    fn create_comment(&mut self, _: H<Document>, data: String) -> R<H<host::Comment>> {
-        host::CommentHost::construct(self, data)
+    fn create_comment(&mut self, this: H<Document>, data: String) -> R<H<host::Comment>> {
+        let made = host::CommentHost::construct(self, data)?;
+        let id = self.node(made)?;
+        self.made_by(this, id)?;
+        Ok(made)
     }
 
     fn create_processing_instruction(
@@ -710,12 +811,19 @@ impl host::DocumentHost for Page {
         Ok(on(made.map_err(refused)?))
     }
 
-    fn adopt_node(&mut self, _: H<Document>, node: H<host::Node>) -> R<H<host::Node>> {
+    fn adopt_node(&mut self, this: H<Document>, node: H<host::Node>) -> R<H<host::Node>> {
         let id = self.node(node)?;
         if self.is_document(id) {
             return dom("NotSupportedError", "a document is in no other");
         }
+        if self.arena.borrow().host_of(id).is_some() {
+            return dom(
+                "HierarchyRequestError",
+                "a shadow tree stays with its element",
+            );
+        }
         self.take_out(id, true)?;
+        self.made_by(this, id)?;
         Ok(node)
     }
 
@@ -740,7 +848,8 @@ impl host::DocumentHost for Page {
         let Some((_, interface)) = EVENT_INTERFACES.iter().find(|e| e.0 == asked) else {
             return dom("NotSupportedError", &format!("there is no '{interface}'"));
         };
-        let event = Event::new(interface, String::new(), Vec::new(), (self.now_ms)());
+        let mut event = Event::new(interface, String::new(), Vec::new(), (self.now_ms)());
+        event.blank = true;
         let (i, g) = self.things.add(Thing::Event(Box::new(event)));
         Ok(rt::Handle::new(i, g))
     }
@@ -789,7 +898,7 @@ impl host::DocumentHost for Page {
         if !self.is_in_sight(x, y) {
             return Ok(None);
         }
-        let seen = self.outside.at_point(x, y);
+        let seen = self.seen_at(x, y);
         let seen = seen.map(|n| self.retarget(n, id));
         Ok(seen.or_else(|| self.root()).map(on))
     }
@@ -838,12 +947,18 @@ impl host::DocumentHost for Page {
         Ok(self.has_keys)
     }
 
-    fn import_node(&mut self, _: H<Document>, node: H<host::Node>, deep: bool) -> R<H<host::Node>> {
+    fn import_node(
+        &mut self,
+        this: H<Document>,
+        node: H<host::Node>,
+        deep: bool,
+    ) -> R<H<host::Node>> {
         if self.node(node).is_ok_and(|id| self.is_document(id)) {
             return dom("NotSupportedError", "a document is in no other");
         }
         let copy = host::NodeHost::clone_node(self, node, deep)?;
         if let Ok(id) = self.node(copy) {
+            self.made_by(this, id)?;
             self.may_upgrade_all(id);
         }
         Ok(copy)
@@ -892,7 +1007,7 @@ impl host::DocumentFragmentHost for Page {
 impl host::DOMImplementationHost for Page {
     fn create_document_type(
         &mut self,
-        _: H<host::DOMImplementation>,
+        this: H<host::DOMImplementation>,
         name: String,
         public: String,
         system: String,
@@ -900,7 +1015,10 @@ impl host::DOMImplementationHost for Page {
         if name.contains(['\t', '\n', '\x0C', '\r', ' ', '\0', '>']) {
             return dom("InvalidCharacterError", &format!("'{name}' is not a name"));
         }
-        Ok(on(self.doctype(&name, &public, &system)?))
+        let made = self.doctype(&name, &public, &system)?;
+        let document = self.node(this)?;
+        self.belongs_to(made, document);
+        Ok(on(made))
     }
 
     fn create_document(
@@ -910,13 +1028,18 @@ impl host::DOMImplementationHost for Page {
         name: String,
         doctype: Option<H<host::DocumentType>>,
     ) -> R<H<host::XMLDocument>> {
+        let kind = match namespace.as_deref() {
+            Some(HTML) => "application/xhtml+xml",
+            Some(px_dom::SVG) => "image/svg+xml",
+            _ => "application/xml",
+        };
         let root = if name.is_empty() {
             None
         } else {
             let name = extract(namespace, &name, is_element_name)?;
             Some(self.new_element(name)?)
         };
-        let id = self.new_document(false)?;
+        let id = self.new_document(Other::xml(kind, None))?;
         if let Some(d) = doctype {
             let d = self.node(d)?;
             self.insert(id, d, None)?;
@@ -932,7 +1055,7 @@ impl host::DOMImplementationHost for Page {
         _: H<host::DOMImplementation>,
         title: Option<String>,
     ) -> R<H<Document>> {
-        let id = self.new_document(true)?;
+        let id = self.new_document(Other::html(None))?;
         let d = self.doctype("html", "", "")?;
         let html = self.new_html("html")?;
         let head = self.new_html("head")?;
@@ -969,12 +1092,13 @@ impl host::DOMParserHost for Page {
         if kind == host::DOMParserSupportedType::TextHtml {
             return Ok(on(self.read_document(&text)?));
         }
+        let other = Other::xml(kind.as_idl_str(), Some(self.address.clone()));
         match px_dom::xml::read_xml(&text) {
-            Ok(read) => Ok(on(self.take_document(&read, false)?)),
+            Ok(read) => Ok(on(self.take_document(&read, other)?)),
             Err(e) => {
                 // The document says that the text could not be read, and a script knows it by
                 // this element.
-                let id = self.new_document(false)?;
+                let id = self.new_document(other)?;
                 let ns = "http://www.mozilla.org/newlayout/xml/parsererror.xml";
                 let said = self.new_element(px_dom::name_of(ns, None, "parsererror"))?;
                 self.set_text_of(said, &format!("This is no XML: {e}"))?;

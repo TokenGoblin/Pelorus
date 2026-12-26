@@ -27,8 +27,9 @@ pub(crate) fn nowhere() -> UrlExtraData {
     ))
 }
 
-/// The declarations in the text of a `style` attribute.
-pub struct Declarations(PropertyDeclarationBlock);
+/// The declarations in the text of a `style` attribute, and whether they are other ones than
+/// were read.
+pub struct Declarations(PropertyDeclarationBlock, bool);
 
 /// A property by its name in CSS, if this engine has it.
 fn property(name: &str) -> Option<PropertyId> {
@@ -56,13 +57,20 @@ impl Declarations {
     #[must_use]
     pub fn parse(text: &str) -> Declarations {
         crate::engine::enable_the_css_this_engine_claims_to_support();
-        Declarations(declaration_block::parse_style_attribute(
+        let all = declaration_block::parse_style_attribute(
             &lacking::readable(text),
             &nowhere(),
             None,
             style::context::QuirksMode::NoQuirks,
             CssRuleType::Style,
-        ))
+        );
+        Declarations(all, false)
+    }
+
+    /// Whether something has been set to another value, or taken out.
+    #[must_use]
+    pub fn have_changed(&self) -> bool {
+        self.1
     }
 
     /// As text, shorthands put together again (CSSOM, "serialize a CSS declaration block").
@@ -102,6 +110,13 @@ impl Declarations {
         };
         let _ = self.0.property_value_to_css(&id, &mut out);
         if let Some(id) = lacking::names_filter(&out).and_then(|n| property(&n)) {
+            out.clear();
+            let _ = self.0.property_value_to_css(&id, &mut out);
+        }
+        if out == "auto"
+            && let Some(id) = lacking::second_of(name).and_then(|n| property(&n))
+            && self.0.first_declaration_to_remove(&id).is_some()
+        {
             out.clear();
             let _ = self.0.property_value_to_css(&id, &mut out);
         }
@@ -148,9 +163,27 @@ impl Declarations {
         } else {
             Importance::Normal
         };
-        let drain = new.drain();
-        for d in drain.all_shorthand.declarations().chain(drain.declarations) {
-            self.0.push(d, how);
+        // Two addresses that are not known to lead anywhere are the same to stylo.
+        let small = value.to_ascii_lowercase();
+        if small.contains("url(") || small.contains("image-set(") {
+            let drain = new.drain();
+            for d in drain.all_shorthand.declarations().chain(drain.declarations) {
+                let id = match d.id() {
+                    PropertyDeclarationId::Longhand(l) => PropertyId::NonCustom(l.into()),
+                    PropertyDeclarationId::Custom(name) => PropertyId::Custom(name.clone()),
+                };
+                if let Some(first) = self.0.first_declaration_to_remove(&id) {
+                    self.0.remove_property(&id, first);
+                }
+                self.0.push(d, how);
+            }
+            self.1 = true;
+            return true;
+        }
+        let mut updates = Default::default();
+        if self.0.prepare_for_update(&new, how, &mut updates) {
+            self.0.update(new.drain(), how, &mut updates);
+            self.1 = true;
         }
         true
     }
@@ -160,10 +193,14 @@ impl Declarations {
         for one in lacking::said_by(name).unwrap_or_default() {
             self.remove(one);
         }
+        if let Some(second) = lacking::second_of(name) {
+            self.remove(&second);
+        }
         if let Some(id) = property(name)
             && let Some(first) = self.0.first_declaration_to_remove(&id)
         {
             self.0.remove_property(&id, first);
+            self.1 = true;
         }
     }
 }
@@ -306,6 +343,24 @@ impl StyleEngine {
             Ok(s) => shorthand(&style, s),
             Err(longhand) => style.computed_value_to_string(longhand),
         }
+    }
+
+    /// The properties of a page's own (`--x`) that an element has a value of.
+    #[must_use]
+    pub fn own_properties(&self, arena: &Arena, root: &StyleRoot, id: NodeId) -> Vec<String> {
+        let data = root.data().borrow(id);
+        let own = data.and_then(|d| d.styles.get_primary().cloned());
+        let Some(style) = own.or_else(|| self.undisplayed(arena, root, id)) else {
+            return Vec::new();
+        };
+        let all = style.custom_properties();
+        let maps = [&all.inherited, &all.non_inherited].into_iter();
+        let named = |m: &style::custom_properties_map::CustomPropertiesMap| {
+            let all = (0..m.len()).filter_map(|i| m.get_index(i));
+            let has = all.filter(|(_, value)| value.is_some());
+            has.map(|(name, _)| format!("--{name}")).collect::<Vec<_>>()
+        };
+        maps.flat_map(named).collect()
     }
 
     /// What a reader who cannot see it has to know of an element, without the detour of

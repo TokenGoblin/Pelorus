@@ -19,7 +19,8 @@ Written by Pillow (`Image.save(..., "JPEG", ...)`):
   exif_orientation6    EXIF orientation 6 present (must be ignored)
   adobe_rgb            a 4:4:4 file with the JFIF segment replaced by an Adobe
                        APP14 segment, transform 0: components are RGB
-  cmyk                 mode CMYK                            (must be Unsupported)
+  cmyk                 mode CMYK
+  ycck                 cmyk with the transform in its Adobe segment set to 2
   arith_sof9, twelve_bit, lossless_sof3
                        a baseline file with the SOF marker changed to SOF9
                        (arithmetic), the precision byte set to 12, or the marker

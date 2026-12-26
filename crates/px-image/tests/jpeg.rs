@@ -126,7 +126,7 @@ fn unsupported_variants_are_rejected_not_misdecoded() {
         );
         n += 1;
     }
-    assert_eq!(n, 4); // cmyk, arithmetic, 12-bit, lossless
+    assert_eq!(n, 3); // arithmetic, 12-bit, lossless
 }
 
 #[test]
@@ -202,9 +202,31 @@ fn hand_built_two_block_gray_jpeg() {
 }
 
 #[test]
-fn entropy_data_that_ends_early_is_an_error() {
+fn entropy_data_that_ends_early_leaves_the_rest_grey() {
+    // The first block is as in the one above, the second is not there.
     let j = tiny_gray_jpeg(16, &[0xA8]);
-    assert!(jpeg::decode(&j, &Limits::default()).is_err());
+    let img = jpeg::decode(&j, &Limits::default()).unwrap();
+    for row in img.rgba.chunks(16 * 4) {
+        let grey: Vec<u8> = row.chunks(4).map(|p| p[0]).collect();
+        assert_eq!(grey, [[133; 8], [128; 8]].concat());
+    }
+}
+
+#[test]
+fn a_file_without_its_end_marker_is_whole() {
+    for name in ["base_420.jpg", "prog_420.jpg"] {
+        let bytes = std::fs::read(format!("{}/{name}", dir())).unwrap();
+        let l = Limits::default();
+        let whole = jpeg::decode(&bytes, &l).unwrap();
+        assert_eq!(jpeg::decode(&bytes[..bytes.len() - 2], &l).unwrap(), whole);
+        // Half of it is a picture too.
+        let half = jpeg::decode(&bytes[..bytes.len() - 100], &l).unwrap();
+        assert_eq!(half.rgba.len(), whole.rgba.len());
+        assert_eq!(
+            half.rgba[..4 * 8] == whole.rgba[..4 * 8],
+            name.starts_with("base")
+        );
+    }
 }
 
 #[test]

@@ -202,6 +202,8 @@ pub struct ScrollTree {
     document: LogicalSize,
     /// Along which of its axes the page does not scroll by hand.
     held: (bool, bool),
+    /// How far right and down what is in a box reaches, for those that it reaches past.
+    past: BTreeMap<FragmentId, (Au, Au)>,
 }
 
 impl ScrollTree {
@@ -419,6 +421,33 @@ impl ScrollTree {
     }
 }
 
+impl ScrollTree {
+    /// How far right and down what is in a box reaches, if that is past the box.
+    #[must_use]
+    pub fn past(&self, f: FragmentId) -> Option<(Au, Au)> {
+        self.past.get(&f).copied()
+    }
+
+    /// How far what moves with `space` is held back by what sticks, unless what moves with
+    /// `around` is too. `offsets` are what [`ScrollTree::offsets`] says.
+    #[must_use]
+    pub fn stuck(&self, space: SpaceId, around: SpaceId, offsets: &[(Au, Au)]) -> (Au, Au) {
+        let up = |s: &SpaceId| self.spaces.get(s.index()).and_then(|s| s.parent);
+        let outer: Vec<SpaceId> = std::iter::successors(Some(around), up).collect();
+        let (mut across, mut down) = (Au(0), Au(0));
+        for s in std::iter::successors(Some(space), up).take_while(|s| !outer.contains(s)) {
+            let sticks = self.spaces.get(s.index()).map(|s| (s.moves, s.parent));
+            if let Some((Moves::Sticky(_), Some(parent))) = sticks {
+                let at = |s: SpaceId| offsets.get(s.index()).copied().unwrap_or_default();
+                let ((x, y), (left, top)) = (at(s), at(parent));
+                across += x - left;
+                down += y - top;
+            }
+        }
+        (across, down)
+    }
+}
+
 /// The first and the last position of something that scrolls. It begins at 0: what is read
 /// from the right goes to the left from there (cssom-view-1, section 6).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -572,6 +601,7 @@ pub(crate) fn build(tree: &FragmentTree, inputs: &Inputs<'_, '_>) -> ScrollTree 
                 let held = |o| matches!(o, Overflow::Hidden | Overflow::Clip);
                 (held(s.clone_overflow_x()), held(s.clone_overflow_y()))
             }),
+        past: facts.past(tree),
     };
     // The scrolling space each space is in, or is.
     let mut ports = vec![SpaceId::VIEWPORT, SpaceId::DOCUMENT];
@@ -699,8 +729,9 @@ impl Facts {
             };
             fact.sticky = style.clone_position() == Position::Sticky;
             let (x, y) = (style.clone_overflow_x(), style.clone_overflow_y());
+            let apart = px_css::paint::shows_inside_only(&style);
             if fragment.node == inputs.viewport_overflow
-                || (x == Overflow::Visible && y == Overflow::Visible)
+                || (x == Overflow::Visible && y == Overflow::Visible && !apart)
             {
                 continue;
             }
@@ -813,6 +844,16 @@ impl Facts {
                 to.left = Some(to.left.map_or(left, |had| had.min(left)));
             }
         }
+    }
+
+    /// What reaches past the box that it is in, by that box.
+    fn past(&self, tree: &FragmentTree) -> BTreeMap<FragmentId, (Au, Au)> {
+        let past = tree.in_layout_order().into_iter().filter_map(|(_, f)| {
+            let inside = self.of.get(f.index())?.inside?;
+            let own = Area::of(tree, f);
+            (inside.0 > own.right || inside.1 > own.bottom).then_some((f, inside))
+        });
+        past.collect()
     }
 
     fn document(

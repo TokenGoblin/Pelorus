@@ -14,19 +14,24 @@ use super::{H, Held, Holds, Kind, Page, R, boa};
 impl Page {
     /// What is wrong with a control, and what to say of it. `None` when nobody checks it.
     pub(crate) fn flaws_of(&mut self, id: NodeId) -> Option<(Vec<Flaw>, String)> {
+        self.flaws_in(id, false)
+    }
+
+    /// The same, `anyway` also of one that is not checked, like one that is disabled.
+    fn flaws_in(&mut self, id: NodeId, anyway: bool) -> Option<(Vec<Flaw>, String)> {
         if self.arena.borrow().own(id).is_some() {
             return self.arena.borrow().own_flaws(id);
         }
         if self.is_shown(id) {
             self.hand_over();
-            return self.outside.flaws(id);
+            return self.outside.flaws(id, anyway);
         }
         // Nothing outside knows of it, and it is only looked at for what can be told from
         // its markup.
         let has = |name: &str| self.attribute_of(id, name).is_some();
         let kind = self.input_type(id);
         let idle = has("disabled") || has("readonly") || ["hidden", "button"].contains(&&*kind);
-        if idle
+        if idle && !anyway
             || !["input", "select", "textarea"]
                 .iter()
                 .any(|n| self.is_html(id, n))
@@ -43,8 +48,13 @@ impl Page {
             says.clone_from(text);
         }
         let held = self.text_held(id);
-        let alone =
-            px_dom::form::flaws_alone(&self.arena.borrow(), id, &held, crate::pattern::fits);
+        let alone = px_dom::form::flaws_alone(
+            &self.arena.borrow(),
+            id,
+            &held,
+            crate::pattern::fits,
+            anyway,
+        );
         if let Some((more, why)) = alone {
             all.extend(more);
             if says.is_empty() {
@@ -70,7 +80,7 @@ impl Page {
     fn is_wrong(&mut self, this: H<ValidityState>, flaw: Flaw) -> R<bool> {
         let id = self.node(this)?;
         Ok(self
-            .flaws_of(id)
+            .flaws_in(id, true)
             .is_some_and(|(all, _)| all.contains(&flaw)))
     }
 
@@ -195,6 +205,8 @@ impl host::ValidityStateHost for Page {
 
     fn valid(&mut self, this: State) -> R<bool> {
         let id = self.node(this)?;
-        Ok(self.flaws_of(id).is_none_or(|(all, _)| all.is_empty()))
+        Ok(self
+            .flaws_in(id, true)
+            .is_none_or(|(all, _)| all.is_empty()))
     }
 }

@@ -18,7 +18,7 @@
 //! |--------|-----------|----------------------------|
 //! | PNG    | all colour types and depths, Adam7, tRNS, APNG | none known |
 //! | GIF    | 87a/89a, interlace, local/global palettes, transparency, disposal 0-3, NETSCAPE loop | none |
-//! | JPEG   | baseline and progressive Huffman, 8-bit, grey and YCbCr, any 1/2/4 sampling, restart markers | arithmetic, 12-bit, lossless, CMYK/YCCK, hierarchical |
+//! | JPEG   | baseline and progressive Huffman, 8-bit, grey, YCbCr, RGB, CMYK and YCCK, any 1/2/4 sampling, restart markers | arithmetic, 12-bit, lossless, hierarchical |
 //! | BMP    | 1/4/8/16/24/32 bit, RLE4/RLE8, bit fields, top-down and bottom-up, core/V3/V4/V5 headers | JPEG/PNG-in-BMP |
 //! | ICO    | the largest frame, BMP or PNG encoded | cursors |
 //! | WebP   | lossy, lossless, alpha, animations | none known |

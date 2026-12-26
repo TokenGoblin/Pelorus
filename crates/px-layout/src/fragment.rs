@@ -310,6 +310,8 @@ pub struct FragmentTree {
     tracks: std::collections::BTreeMap<FragmentId, Arc<[Vec<Au>; 2]>>,
     /// The paddings that go by the box around, as they came out.
     paddings: std::collections::BTreeMap<FragmentId, [Au; 4]>,
+    /// The margins that do.
+    margins: std::collections::BTreeMap<FragmentId, [Au; 4]>,
 }
 
 impl FragmentTree {
@@ -336,6 +338,12 @@ impl FragmentTree {
 
     pub(crate) fn set_line_text(&mut self, line: FragmentId, text: crate::prose::LineText) {
         self.line_texts.insert(line, text);
+    }
+
+    /// The inline elements that are on a line.
+    #[must_use]
+    pub fn held(&self, line: FragmentId) -> &[crate::prose::Held] {
+        self.line_texts.get(&line).map_or(&[], |l| &l.held)
     }
 
     pub(crate) fn line_text(&self, line: FragmentId) -> Option<&crate::prose::LineText> {
@@ -365,6 +373,16 @@ impl FragmentTree {
     #[must_use]
     pub fn padding(&self, id: FragmentId) -> Option<[Au; 4]> {
         self.paddings.get(&id).copied()
+    }
+
+    /// The same of its margins.
+    #[must_use]
+    pub fn margin(&self, id: FragmentId) -> Option<[Au; 4]> {
+        self.margins.get(&id).copied()
+    }
+
+    pub(crate) fn set_margin(&mut self, id: FragmentId, margin: [Au; 4]) {
+        self.margins.insert(id, margin);
     }
 
     pub(crate) fn set_padding(&mut self, id: FragmentId, padding: [Au; 4]) {

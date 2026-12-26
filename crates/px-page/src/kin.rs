@@ -41,6 +41,8 @@ enum At {
     Frame(NodeId),
     /// In the window that a script opened by this number.
     Window(u32),
+    /// In a frame that is not in the page any more. Some script may still be running there.
+    Nowhere,
 }
 
 /// An empty page in a frame or a window. What it is, is lent to its scripts until it has a number.
@@ -72,6 +74,7 @@ pub(crate) fn has_frames(kin: &Kin, page: PageId, frames: &Frames) {
         At::Frame(node) if m.early => frames.is_fresh(node),
         At::Frame(node) => frames.is_own(node),
         At::Window(_) => true,
+        At::Nowhere => false,
     };
     let gone = |m: &Made| m.of == page && !stays(m);
     let gone: Vec<Made> = kin.made.extract_if(.., |m| gone(m)).collect();
@@ -79,6 +82,16 @@ pub(crate) fn has_frames(kin: &Kin, page: PageId, frames: &Frames) {
     drop(kin);
     // Their scripts let go of what they have here.
     drop(gone);
+}
+
+/// These frames of a page are not in it any more: what was made for them is for nothing.
+pub(crate) fn has_left(kin: &Kin, page: PageId, frames: &[NodeId]) {
+    let mut kin = kin.borrow_mut();
+    let is =
+        |m: &&mut Made| m.of == page && matches!(m.at, At::Frame(node) if frames.contains(&node));
+    for m in kin.made.iter_mut().filter(is) {
+        m.at = At::Nowhere;
+    }
 }
 
 pub(crate) fn is_gone(kin: &Kin, page: PageId) {
@@ -135,7 +148,7 @@ fn is_open(live: &Live, frame: NodeId) -> bool {
 }
 
 /// Whether nothing is in this frame and nothing is to be.
-fn is_empty(live: &Live, frame: NodeId) -> bool {
+pub(crate) fn is_empty(live: &Live, frame: NodeId) -> bool {
     let Some(doc) = &live.doc else { return false };
     let arena = doc.arena.borrow();
     let blank = |src: &str| {
@@ -249,7 +262,7 @@ pub(crate) fn blank(
     scripts.host_mut().is_within(around, None);
     scripts.lend(&mut inner);
     // Of what is to come it hears when it comes.
-    let told = early || live.frames.number_of(frame).is_some();
+    let told = early || live.frames.has_heard(frame);
     if !early {
         live.frames.holds(frame);
         live.frames_old = true;

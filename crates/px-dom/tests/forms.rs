@@ -12,7 +12,7 @@ struct Page {
 
 fn page(html: &str) -> Page {
     let dom = px_dom::parse_with(html, px_dom::ParseOptions { scripting: false });
-    let forms = Forms::read(&dom.arena, &dom.form_owners);
+    let forms = Forms::read(&dom.arena);
     Page { dom, forms }
 }
 

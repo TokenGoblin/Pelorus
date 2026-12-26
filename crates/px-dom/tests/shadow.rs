@@ -146,7 +146,7 @@ fn controls_belong_to_the_form_and_the_label_of_their_own_tree() {
         "<label id=lin for=in><i id=tin></i></label><input id=in><slot></slot><form id=g><button id=b><u id=u></u></button></form>\
          <input form=f id=no><input form=g id=yes><input type=radio name=r id=r2 checked>",
     );
-    let forms = px_dom::form::Forms::read(&a, &[]);
+    let forms = px_dom::form::Forms::read(&a);
     let form = |id: &str| forms.get(find(&a, id)).unwrap().form;
     let (f, g) = (Some(find(&a, "f")), Some(find(&a, "g")));
     assert_eq!(
@@ -178,7 +178,7 @@ fn a_control_that_nothing_shows_is_one_in_a_shadow_tree_too() {
     hang(&mut a, "o", "<div id=h><input id=in value=v></div>");
     let input = find(&a, "in");
     let value = |a: &Arena| {
-        let forms = px_dom::form::Forms::read(a, &[]);
+        let forms = px_dom::form::Forms::read(a);
         forms.get(input).map(|c| c.value.clone())
     };
     assert_eq!(value(&a).as_deref(), Some("v"));

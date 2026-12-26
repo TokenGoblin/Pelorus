@@ -1,7 +1,7 @@
 //! Events: who listens, and the way an event takes (DOM, "dispatching events").
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use boa_engine::native_function::NativeFunction;
@@ -32,6 +32,8 @@ pub(crate) struct Event {
     pub canceled: bool,
     pub passive: bool,
     pub dispatching: bool,
+    /// Made by `createEvent()` and not told yet what it is.
+    pub blank: bool,
     pub at_ms: f64,
     pub path: Vec<Key>,
 }
@@ -59,6 +61,7 @@ impl Event {
             canceled: false,
             passive: false,
             dispatching: false,
+            blank: false,
             at_ms,
             path: Vec::new(),
         }
@@ -174,7 +177,7 @@ impl Listener {
     fn handler(event: &str) -> Listener {
         Listener {
             id: 0,
-            kind: event.to_owned(),
+            kind: kind_of(event).to_owned(),
             callee: Callee::Handler,
             capture: false,
             once: false,
@@ -191,6 +194,10 @@ pub(crate) struct Listening {
     handlers: HashMap<(Key, String), Handler>,
     /// An error is being reported, and one in that is not reported again.
     reporting: bool,
+    /// The address of a script that could not be read, until that is reported.
+    pub unread: Option<String>,
+    /// Those of scripts of other sites that keep what is wrong with them to themselves.
+    pub strangers: HashSet<String>,
 }
 
 /// Those who listen to something that goes to another page.
@@ -242,6 +249,44 @@ const OF_THE_WINDOW: &[&str] = &[
     "unload",
 ];
 
+/// Events that had another name while they were new, and the name of the handler for that
+/// (DOM, "inner invoke"; Compatibility Standard).
+const RENAMED: &[(&str, &str, &str)] = &[
+    ("animationend", "webkitAnimationEnd", "webkitanimationend"),
+    (
+        "animationiteration",
+        "webkitAnimationIteration",
+        "webkitanimationiteration",
+    ),
+    (
+        "animationstart",
+        "webkitAnimationStart",
+        "webkitanimationstart",
+    ),
+    (
+        "transitionend",
+        "webkitTransitionEnd",
+        "webkittransitionend",
+    ),
+];
+
+/// The event that a handler of this name is for.
+fn kind_of(handler: &str) -> &str {
+    let old = RENAMED.iter().find(|r| r.2 == handler);
+    old.map_or(handler, |r| r.1)
+}
+
+/// The name of the handler for an event.
+fn handler_for(kind: &str) -> &str {
+    let old = RENAMED.iter().find(|r| r.1 == kind);
+    old.map_or(kind, |r| r.2)
+}
+
+/// What an event was called when it was new.
+fn old_name(kind: &str) -> Option<&'static str> {
+    RENAMED.iter().find(|r| r.0 == kind).map(|r| r.1)
+}
+
 impl Listening {
     fn add(&mut self, at: Key, mut listener: Listener) {
         self.next += 1;
@@ -288,7 +333,7 @@ impl Listening {
     fn listen_with_handler(&mut self, at: Key, event: &str) {
         let known = self.by.get(&at).is_some_and(|l| {
             l.iter()
-                .any(|l| l.callee == Callee::Handler && l.kind == event)
+                .any(|l| l.callee == Callee::Handler && l.kind == kind_of(event))
         });
         if !known {
             self.add(at, Listener::handler(event));
@@ -390,9 +435,10 @@ impl Page {
             .cloned()
             .collect();
         // An attribute that was there when the page was read has not been put down.
-        if !all.iter().any(|l| l.callee == Callee::Handler) && self.handler_text(at, kind).is_some()
+        if !all.iter().any(|l| l.callee == Callee::Handler)
+            && self.handler_text(at, handler_for(kind)).is_some()
         {
-            all.insert(0, Listener::handler(kind));
+            all.insert(0, Listener::handler(handler_for(kind)));
         }
         all
     }
@@ -429,9 +475,11 @@ impl Page {
 
     /// Whether anybody would hear an event.
     pub fn heard(&self, at: Key, kind: &str) -> bool {
-        self.path_from(at, kind, true, None)
-            .into_iter()
-            .any(|k| !self.listeners(k.at, kind).is_empty())
+        self.path_from(at, kind, true, None).into_iter().any(|k| {
+            let old = old_name(kind);
+            !self.listeners(k.at, kind).is_empty()
+                || old.is_some_and(|o| !self.listeners(k.at, o).is_empty())
+        })
     }
 }
 
@@ -649,6 +697,13 @@ pub(crate) fn dispatch(
         }
         path
     };
+    // Whoever still has the event afterwards is told of nothing in a shadow tree.
+    let inside = path.last().is_none_or(|s| {
+        let p = page.borrow();
+        p.is_under_shadow(s.target)
+            || s.related
+                .is_some_and(|r| p.is_under_shadow(Page::target_of(r)))
+    });
     let bubbles = page.borrow_mut().event(handle).is_ok_and(|e| e.bubbles);
     let way_down = path.iter().rev().map(|s| (*s, true));
     let way_up = path.iter().filter(|s| bubbles || s.is_target());
@@ -660,21 +715,36 @@ pub(crate) fn dispatch(
             e.target = Some(step.target);
             e.set_related(step.related);
         }
-        invoke(
-            ctx,
-            page,
-            step.at,
-            handle,
-            &object,
-            capture,
-            step.is_target(),
-            from_script,
-        )?;
+        let mut tell = || {
+            invoke(
+                ctx,
+                page,
+                step.at,
+                handle,
+                &object,
+                capture,
+                step.is_target(),
+                from_script,
+            )
+        };
+        if tell()? {
+            continue;
+        }
+        // Whoever only listens to the name from when it was new is told by that.
+        let rename = |to: &str| match page.borrow_mut().event(handle) {
+            Ok(e) if e.trusted => Some(std::mem::replace(&mut e.kind, to.to_owned())),
+            _ => None,
+        };
+        let kind = page.borrow_mut().event(handle).map(|e| e.kind.clone());
+        if let Some(old) = kind.ok().and_then(|k| old_name(&k))
+            && let Some(now) = rename(old)
+        {
+            let told = tell();
+            rename(&now);
+            told?;
+        }
     }
     let mut p = page.borrow_mut();
-    // Whoever still has the event is told of nothing in a shadow tree.
-    let last = path.last().map(|s| s.target);
-    let inside = last.is_some_and(|t| p.is_under_shadow(t));
     let Ok(e) = p.event(handle) else {
         return Ok(true);
     };
@@ -695,6 +765,7 @@ pub(crate) fn dispatch(
     clippy::too_many_arguments,
     reason = "the parts of one step of dispatch"
 )]
+/// Tell those who listen here. Returns whether there was anybody.
 fn invoke(
     ctx: &mut Context,
     page: &Rc<RefCell<Page>>,
@@ -704,11 +775,11 @@ fn invoke(
     capture: bool,
     at_target: bool,
     from_script: bool,
-) -> JsResult<()> {
+) -> JsResult<bool> {
     let listeners: Vec<Listener> = {
         let mut p = page.borrow_mut();
         let Ok(e) = p.event(event) else {
-            return Ok(());
+            return Ok(false);
         };
         let kind = e.kind.clone();
         e.current = Some(here);
@@ -722,7 +793,7 @@ fn invoke(
         all
     };
     if listeners.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let this = wrap_target(ctx, here)?;
     for l in listeners {
@@ -776,7 +847,7 @@ fn invoke(
             break;
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 pub(crate) fn wrap_target(ctx: &mut Context, at: Key) -> JsResult<JsValue> {
@@ -895,7 +966,7 @@ fn call_handler(
     this: &JsValue,
     object: &JsValue,
 ) -> JsResult<JsValue> {
-    let f = handler_of(ctx, page, here, kind)?;
+    let f = handler_of(ctx, page, here, handler_for(kind))?;
     let Some(f) = f.as_object().filter(JsObject::is_callable) else {
         return Ok(JsValue::undefined());
     };
@@ -933,35 +1004,85 @@ fn call_handler(
     Ok(JsValue::undefined())
 }
 
-/// Tell the page of an error nobody caught (HTML, "report an exception"). Returns whether
-/// the page dealt with it.
-pub(crate) fn report(ctx: &mut Context, page: &Rc<RefCell<Page>>, error: JsValue) -> bool {
+/// Where an error came from, by what the engine says of it: the address of the script, and the
+/// line and the column in it.
+fn place_of(said: &str) -> Option<(&str, u32, u32)> {
+    said.lines().find_map(|line| {
+        // What is the engine's own has no address.
+        let (_, at) = line.strip_prefix("    at ")?.split_once(" (")?;
+        let (at, column) = at.strip_suffix(')')?.rsplit_once(':')?;
+        let (at, line) = at.rsplit_once(':')?;
+        Some((at, line.parse().ok()?, column.parse().ok()?))
+    })
+}
+
+/// The line and the column that a script could not be read at.
+fn unread_at(said: &str) -> Option<(u32, u32)> {
+    let (_, at) = said.lines().next()?.rsplit_once(" at line ")?;
+    let (line, column) = at.split_once(", col ")?;
+    Some((line.parse().ok()?, column.parse().ok()?))
+}
+
+/// Tell the page of an error nobody caught (HTML, "report an exception"), of which the engine
+/// has said so much. Returns whether the page dealt with it.
+pub(crate) fn report(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    mut error: JsValue,
+    said: Option<&str>,
+) -> bool {
     if std::mem::replace(&mut page.borrow_mut().events.reporting, true) {
         return false;
     }
-    let message = match error.as_object() {
+    let unread = page.borrow_mut().events.unread.take();
+    let place = said.and_then(place_of);
+    let (mut at, mut line, mut column) = match (place, &unread) {
+        (Some((at, line, column)), _) => (at.to_owned(), line, column),
+        (None, at) => {
+            let (line, column) = said.and_then(unread_at).unwrap_or((0, 0));
+            (at.clone().unwrap_or_default(), line, column)
+        }
+    };
+    let is_a_strangers = page.borrow().events.strangers.contains(&at);
+    let mut message = match error.as_object() {
         Some(o) => {
             let mut part = |name: &'static str| {
                 let v = o.get(JsString::from(name), ctx).ok()?;
                 let v = v.as_string()?;
                 Some(v.to_std_string_lossy())
             };
-            let (name, message) = (part("name"), part("message"));
-            format!(
-                "Uncaught {}: {}",
-                name.unwrap_or_else(|| "Error".to_owned()),
-                message.unwrap_or_default()
-            )
+            match (part("name"), part("message")) {
+                (None, None) => "Uncaught [object Object]".to_owned(),
+                (name, message) => format!(
+                    "Uncaught {}: {}",
+                    name.unwrap_or_else(|| "Error".to_owned()),
+                    message.unwrap_or_default()
+                ),
+            }
         }
-        None => format!("Uncaught {}", error.display()),
+        None => match error.as_string() {
+            Some(s) => format!("Uncaught {}", s.to_std_string_lossy()),
+            None => format!("Uncaught {}", error.display()),
+        },
     };
-    let said = message.clone();
+    let told = message.clone();
+    if is_a_strangers {
+        // What is wrong with it says what is in it.
+        (message, at) = ("Script error.".to_owned(), String::new());
+        (line, column) = (0, 0);
+        error = JsValue::null();
+    } else if !at.contains(':') {
+        // What was made of a text is the page's.
+        at = page.borrow().without_fragment();
+    }
     let kept = boa::keep(ctx, &error).map(|id| rt::ScriptValue::Object(rt::ObjectHandle(id)));
     let event = {
         let mut p = page.borrow_mut();
         let members = vec![
             ("message", rt::ScriptValue::String(message)),
-            ("filename", rt::ScriptValue::String(p.address.clone())),
+            ("filename", rt::ScriptValue::String(at)),
+            ("lineno", rt::ScriptValue::Number(f64::from(line))),
+            ("colno", rt::ScriptValue::Number(f64::from(column))),
             ("error", kept.unwrap_or(rt::ScriptValue::Null)),
         ];
         let at_ms = (p.now_ms)();
@@ -974,7 +1095,7 @@ pub(crate) fn report(ctx: &mut Context, page: &Rc<RefCell<Page>>, error: JsValue
     let left = dispatch(ctx, page, at, event, true).unwrap_or(true);
     page.borrow_mut().events.reporting = false;
     if left {
-        super::worker::tell_of_error(page, &said);
+        super::worker::tell_of_error(page, &told);
     }
     !left
 }
@@ -1238,6 +1359,10 @@ impl host::EventHost for Page {
             e.bubbles = bubbles;
             e.cancelable = cancelable;
             e.canceled = false;
+            e.stop = false;
+            e.stop_now = false;
+            e.trusted = false;
+            e.blank = false;
             e.target = None;
         }
         Ok(())

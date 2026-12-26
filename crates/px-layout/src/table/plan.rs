@@ -62,8 +62,10 @@ impl Table {
             let sur = surround(&self.cells[i].edges);
             let spec = match (&self.cells[i].src, self.cells[i].spec_w) {
                 (CellSrc::Node(n), Spec::Length(l)) => {
-                    let bb = computed_style(dom, *n).is_some_and(|s| border_box_sizing(&s));
-                    Spec::Length(if bb { l } else { l + sur })
+                    let style = computed_style(dom, *n);
+                    let bb = style.as_ref().is_some_and(|s| border_box_sizing(s));
+                    let bounds = style.map_or(Bounds::NONE, |s| outer_bounds(&s, sur));
+                    Spec::Length(bounds.clamp(if bb { l } else { l + sur }))
                 }
                 (_, s) => s,
             };
@@ -207,6 +209,16 @@ fn style_node_of(arena: &Arena, node: Option<NodeId>, run: &[NodeId]) -> Option<
     }
 }
 
+/// What `min-width` and `max-width` let the width of a border box be, `around` of which is
+/// its borders and paddings. A share says nothing here.
+fn outer_bounds(style: &ComputedValues, around: Au) -> Bounds {
+    let b = crate::block::stated_inline_bounds(style);
+    Bounds {
+        min: if b.min > Au(0) { b.min + around } else { Au(0) },
+        max: b.max.map(|m| m + around),
+    }
+}
+
 /// The intrinsic border-box widths of the table (real or anonymous) at `node`.
 pub(crate) fn intrinsic(
     dom: px_css::view::Dom<'_>,
@@ -257,6 +269,10 @@ pub(crate) fn intrinsic(
             max = w;
         }
     }
+    let around = t.edges.border.inline_sum() + t.edges.padding.inline_sum();
+    let bounds = outer_bounds(style, around);
+    min = min.max(bounds.min);
+    max = bounds.clamp(max).max(min);
     // One whose columns do not go by what is in them, and that is a share of what is around
     // it, takes all the room there is (css-tables-3, section 4.1).
     if matches!(width_spec(style), Spec::Percent(_))

@@ -138,7 +138,7 @@ impl StyleEngine {
     /// keyboard; [`Self::style_document_with`] is for a page somebody is using.
     pub fn style_document(&self, arena: &mut Arena) -> Option<StyleRoot> {
         strip_generated(arena);
-        let forms = Forms::read(arena, &[]);
+        let forms = Forms::read(arena);
         self.style_document_with(arena, &forms, Attention::default())
     }
 

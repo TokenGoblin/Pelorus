@@ -89,7 +89,7 @@ pub struct Memo {
     pub(super) tables: Tables,
     pub(super) entries: Vec<Option<Entry>>,
     pub(super) exits: Vec<Option<Exit>>,
-    pub(super) centred: Vec<(FragmentId, Au, Au)>,
+    pub(super) centred: Vec<super::Leaning>,
     /// For each fragment the first of those that something in it waits for the height of.
     /// One before the fragment itself is outside it.
     lowest: Vec<u32>,
@@ -110,7 +110,7 @@ impl Memo {
         fragments: Vec<Fragment>,
         tables: Tables,
         made: Made,
-        centred: Vec<(FragmentId, Au, Au)>,
+        centred: Vec<super::Leaning>,
         relay: Relay,
         natures: Natures,
         view: (Au, Option<Au>),
@@ -426,7 +426,7 @@ impl<'a> Past<'a> {
         tree: &mut FragmentTree,
         tables: &mut Tables,
         made: &mut Made,
-        centred: &mut Vec<(FragmentId, Au, Au)>,
+        centred: &mut Vec<super::Leaning>,
         relay: &mut Relay,
         node: NodeId,
         at: FragmentId,
@@ -530,9 +530,12 @@ impl<'a> Past<'a> {
                 relay.mind(self.name(n));
             }
         }
-        for (button, taken, spare) in &memo.centred {
-            if let Some(now) = self.went.get(button.index()).copied().flatten() {
-                centred.push((now, *taken, *spare));
+        for lean in &memo.centred {
+            if let Some(now) = self.went.get(lean.fragment.index()).copied().flatten() {
+                centred.push(super::Leaning {
+                    fragment: now,
+                    ..*lean
+                });
             }
         }
         for (was, _) in &copied {

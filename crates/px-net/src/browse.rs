@@ -535,6 +535,9 @@ pub enum ScriptAs {
 pub struct FetchedScript {
     /// Where it was in the end.
     pub url: String,
+    /// It is of the document's own origin or is shared with it, so the scripts there may know
+    /// what is wrong with it.
+    pub own: bool,
     pub body: Vec<u8>,
 }
 
@@ -1142,6 +1145,7 @@ impl Loader<'_> {
         }
         Ok(FetchedScript {
             url: resp.url.serialize(true),
+            own: same || how.cors.is_some(),
             body: body.to_vec(),
         })
     }

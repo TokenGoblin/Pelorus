@@ -8,8 +8,8 @@
 
 use px_ipc::gpu::Bounded;
 use px_ipc::page::{
-    Base, FromPage, Input, Look, Mods, Opening, PageId, Pointer, Raw, Shown, TitleText, ToPage,
-    UrlText,
+    Base, FromPage, Input, Look, Mods, Opening, PageId, Pointer, Raw, Scrolled, Shown, TitleText,
+    ToPage, UrlText,
 };
 use px_page::Host;
 
@@ -56,6 +56,12 @@ impl Bench {
                 zoom: 100,
                 active: true,
             }),
+        });
+        // As the window has it, for a page that nobody has been on.
+        b.hear(ToPage::Place {
+            page: PAGE,
+            scrolled: Some(Scrolled::default()),
+            fragment: None,
         });
         b.hear(ToPage::Body {
             page: PAGE,

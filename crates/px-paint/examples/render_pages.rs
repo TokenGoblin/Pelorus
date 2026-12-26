@@ -281,7 +281,7 @@ fn render(root: &Path, path: &Path, dark: bool) -> Result<px_paint::Canvas, Stri
         return Err("parse abandoned".into());
     }
     let quirks = px_css::engine::quirks_mode_of(&dom);
-    let forms = px_dom::form::Forms::read(&dom.arena, &dom.form_owners);
+    let forms = px_dom::form::Forms::read(&dom.arena);
     let mut arena = dom.arena;
     let mut engine = px_css::engine::StyleEngine::new_with_color_scheme(
         WIDTH as f32,
