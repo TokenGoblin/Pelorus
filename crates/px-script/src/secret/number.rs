@@ -279,3 +279,57 @@ pub fn divided(n: &[u64], by: u32) -> (Number, u32) {
     }
     (out, left as u32)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Numbers at whose edges a carry is lost if one can be: parts that are nothing or all
+    /// ones, next to each other.
+    fn edges(parts: usize) -> Vec<Number> {
+        let pattern = |bits: usize| -> Number {
+            let part = |n| match bits >> (2 * n) & 3 {
+                0 => 0,
+                1 => u64::MAX,
+                2 => 1,
+                _ => 1 << 63,
+            };
+            (0..parts).map(part).collect()
+        };
+        (0..1 << (2 * parts)).map(pattern).collect()
+    }
+
+    /// What is left of a product, the slow way, against Montgomery's.
+    #[test]
+    fn products_are_the_same_both_ways() {
+        for parts in [1, 2] {
+            for m in edges(parts) {
+                let Some(own) = Modulus::new(m.clone()) else {
+                    continue;
+                };
+                let all: Vec<Number> = edges(parts).iter().map(|n| own.rest(n)).collect();
+                for a in &all {
+                    for b in &all {
+                        let slow = own.rest(&product(a, b));
+                        let fast = own.leave(&own.times(&own.enter(a), &own.enter(b)));
+                        assert_eq!(slow, fast, "{a:x?} {b:x?} {m:x?}");
+                        assert_eq!(own.sub(&own.add(a, b), b), *a, "{a:x?} {b:x?} {m:x?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn powers_are_the_same_both_ways() {
+        let m = vec![0xffff_ffff_ffff_ff43, u64::MAX, u64::MAX];
+        let own = Modulus::new(m);
+        assert!(own.is_some());
+        for own in own.iter() {
+            for e in edges(3) {
+                let base = own.enter(&vec![7, 1 << 63, 3]);
+                assert_eq!(own.power(&base, &e), own.open_power(&base, &e), "{e:x?}");
+            }
+        }
+    }
+}

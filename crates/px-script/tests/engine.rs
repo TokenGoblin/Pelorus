@@ -1150,6 +1150,35 @@ fn a_group_that_names_itself_is_empty_there() {
     );
 }
 
+/// Sets with the `v` flag, which newer programs use for what may be in an address or a name.
+#[test]
+fn sets_that_are_put_together_hold_what_they_say() {
+    check(
+        r"[/^[:;.,!?]+$/v.test('.,;:'), /[a&b]+/v.exec('xa&b')[0], /[\b]/v.test('\x08'), /[\b]/v.test('b'),
+           /[^\q{a}]/v.test('a'), /^[\q{ab|c|}]$/v.test(''), /[\q{ab|c|}]+/v.exec('abcx')[0],
+           /[^\P{Lu}--#]+/vi.exec('#')[0], /\P{Lu}/vi.test('a'), /\P{Lu}/ui.test('a'),
+           /[\p{L}--[a-z]]+/v.exec('ab\u00e9')[0], /[\w&&\d]+/v.exec('ab12')[0], /[A--a]/vi.test('a'),
+           /s/vi.test('\u017f'), /^.$/v.test('\u{1f600}'), /\p{RGI_Emoji}/v.exec('\u{1f468}\u200d\u{1f469}\u200d\u{1f467}')[0].length,
+           /\u{61}/.test('a'), /\u{61}/u.test('a'), /\u+041/.test('uu041')].join()",
+        "true,a&b,true,false,false,true,abc,#,false,true,\u{e9},12,false,true,true,8,false,true,true",
+    );
+    for bad in [
+        r"[^\\q{ab}]",
+        "[a::]",
+        "[a&&&b]",
+        "[a-z&&b]",
+        "[(]",
+        r"[^\\p{RGI_Emoji}]",
+    ] {
+        check(
+            &format!(
+                "(() => {{ try {{ new RegExp('{bad}', 'v') }} catch (e) {{ return e.name }} }})()"
+            ),
+            "SyntaxError",
+        );
+    }
+}
+
 /// Numbers that were compared with what another engine makes of them.
 #[test]
 fn numbers_come_out_as_they_do_elsewhere() {

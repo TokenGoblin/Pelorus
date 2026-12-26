@@ -85,6 +85,12 @@ Nothing on our side of the engine can put these right.
    - `[\ud800-\udbff\u0000-\u00ff]` lost what comes after the half of a pair, and an
      optional half of a pair could not be left out in a text of ASCII.
    - A group that names itself (`(a*\1b)`) had what it held in a turn that was given up.
+   - With the `v` flag two different signs could not be next to each other in a set (`[:;]`), so
+     that a file with such a pattern did not run at all. `[a&b]` lost the `a`, `[\b]` was the
+     letter, `\q{a}` stayed in a set that is turned over, `\q{}` was dropped, `\P{Lu}` and sets
+     that are cut or taken away from each other did not go by every case with `i`, and outside a
+     set the flag did not count as one that `u` is like. 6,000 made-up sets were compared.
+   - `\u{61}` without a flag is `u{61}`, and `\u+041` is no escape.
 
    Of the patterns that still differ, all but one are a mistake of the other engine, which
    finds a place in the middle of a pair with `u`. The one that is left is a reference with
