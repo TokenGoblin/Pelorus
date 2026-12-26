@@ -109,7 +109,7 @@ fn px_paint_overflow_clip_along_one_axis_has_no_end_along_the_other() {
          <div id=a><div id=b></div></div>",
     );
     let clip = list.items.iter().find_map(|i| match i {
-        Item::PushClip { rect } => Some(rect.clone()),
+        Item::PushClip { rect } => Some(*rect),
         _ => None,
     });
     let clip = clip.expect("a clip without corners");
