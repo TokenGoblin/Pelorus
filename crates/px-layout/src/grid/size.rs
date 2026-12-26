@@ -623,7 +623,7 @@ pub(crate) fn size_tracks(
     }
 
     // 11.6 Maximize tracks.
-    maximize(tracks, gaps, avail, limits, fuel);
+    maximize(tracks, gaps, avail, fuel);
 
     // 11.7 Expand flexible tracks.
     expand_flexible(tracks, gaps, items, avail, limits);
@@ -734,21 +734,14 @@ fn share_of(space: i64, part: i64, total: i64) -> i64 {
 }
 
 /// Section 11.6.
-fn maximize(tracks: &mut [Track], gaps: &[Au], avail: Avail, limits: Limits, fuel: &mut Fuel) {
+fn maximize(tracks: &mut [Track], gaps: &[Au], avail: Avail, fuel: &mut Fuel) {
     match avail {
         Avail::MinContent => {}
         Avail::MaxContent | Avail::Indefinite => {
-            let before: Vec<Au> = tracks.iter().map(|t| t.base).collect();
+            // The section has them share the `max-height` of the grid if they come to more
+            // than that. No other browser does: what does not fit is scrolled to.
             for t in tracks.iter_mut() {
                 t.base = t.limit.unwrap_or(t.base).max(t.base);
-            }
-            if let Some(max) = limits.max
-                && sum_bases(tracks, gaps) > max
-            {
-                for (t, b) in tracks.iter_mut().zip(before) {
-                    t.base = b;
-                }
-                maximize_into(tracks, gaps, max, fuel);
             }
         }
         Avail::Definite(a) => maximize_into(tracks, gaps, a, fuel),

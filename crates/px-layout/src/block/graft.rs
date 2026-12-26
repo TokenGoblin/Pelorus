@@ -575,6 +575,12 @@ impl<'a> Past<'a> {
             *own = *m;
         }
         if let (Some(m), Some(own)) = (
+            memo.tables.by_content.get(i),
+            tables.by_content.get_mut(at.index()),
+        ) {
+            *own = *m;
+        }
+        if let (Some(m), Some(own)) = (
             memo.tables.self_collapsing.get(i),
             tables.self_collapsing.get_mut(at.index()),
         ) {

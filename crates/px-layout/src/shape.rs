@@ -44,7 +44,8 @@ fn scaled(v: Au, num: i64, den: i64) -> Au {
 
 /// Border and padding of the box that has the shape, along each axis.
 fn around(style: &ComputedValues, edges: &Edges) -> (Au, Au) {
-    if is_border_box(style) {
+    // With `auto` it is that of the content (css-sizing-4, section 4.1).
+    if is_border_box(style) && !style.clone_aspect_ratio().auto {
         inner(edges)
     } else {
         (Au(0), Au(0))
@@ -94,6 +95,12 @@ pub(crate) fn definite_height(
         let auto = matches!(style.clone_height(), Size::Auto);
         let away = is_absolutely_positioned(&style);
         let above = around_it(dom, arena, at, away)?;
+        // An item of a grid is in a row of that.
+        let rows = (!away && crate::grid::is_grid_container(&above.1))
+            .then(|| crate::grid::rows_of(&above.1, &style));
+        if rows == Some(crate::grid::Rows::Unknown) {
+            return None;
+        }
         let by = match (auto, away) {
             (false, _) => By::Share,
             (true, true) => By::Insets,
@@ -107,6 +114,9 @@ pub(crate) fn definite_height(
             Au(0)
         };
         asked.push((style, edges, by, pad));
+        if let Some(crate::grid::Rows::Known(tall)) = rows {
+            break tall;
+        }
         (at, style) = above;
     };
     while let Some((style, edges, by, pad)) = asked.pop() {
@@ -157,9 +167,15 @@ fn around_it(
     }
 }
 
-/// How tall the content box is whose `height` is `auto` and that is `width` wide.
-pub(crate) fn height_for(style: &ComputedValues, width: Au, edges: &Edges) -> Option<Au> {
-    if !matches!(style.clone_height(), Size::Auto) {
+/// How tall the content box is whose `height` is `auto`, or comes to that where a percentage is
+/// of `basis`, and that is `width` wide.
+pub(crate) fn height_for(
+    style: &ComputedValues,
+    basis: Option<Au>,
+    width: Au,
+    edges: &Edges,
+) -> Option<Au> {
+    if resolve_block_size(style, basis, Au(0)).is_some() {
         return None;
     }
     let (w, h) = ratio(style)?;
@@ -167,9 +183,13 @@ pub(crate) fn height_for(style: &ComputedValues, width: Au, edges: &Edges) -> Op
     Some((scaled(width + beside, h, w) - above).max(Au(0)))
 }
 
-/// How wide the content box is whose `width` is `auto` and that is `height` tall.
+/// How wide the content box is whose `width` is `auto`, or a word for what is in it, and that
+/// is `height` tall.
 pub(crate) fn width_for(style: &ComputedValues, height: Au, edges: &Edges) -> Option<Au> {
-    if !matches!(style.clone_width(), Size::Auto) {
+    if !matches!(
+        style.clone_width(),
+        Size::Auto | Size::MinContent | Size::MaxContent | Size::FitContent
+    ) {
         return None;
     }
     let (w, h) = ratio(style)?;
@@ -193,7 +213,7 @@ pub(crate) fn own_width(style: &ComputedValues, basis: Option<Au>, edges: &Edges
 /// What `min-height` and `max-height` say of the width of a box that has neither a `width`
 /// nor a `height`.
 pub(crate) fn carried(style: &ComputedValues, basis: Option<Au>, edges: &Edges) -> Bounds {
-    if ratio(style).is_none() || !matches!(style.clone_height(), Size::Auto) {
+    if ratio(style).is_none() || resolve_block_size(style, basis, Au(0)).is_some() {
         return Bounds::NONE;
     }
     let tall = block_bounds(style, basis, inner(edges).1);

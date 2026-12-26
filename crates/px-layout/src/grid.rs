@@ -59,7 +59,7 @@ use props::{
     Align, Aligned, Breadth, ContainerStyle, Content as Distribution, Explicit, ItemStyle,
     MAX_TRACKS, SizeKind, TrackSpec, justified, resolve, self_align,
 };
-pub(crate) use props::{asks_lines, is_rtl};
+pub(crate) use props::{Rows, asks_lines, is_rtl, rows_of};
 use size::{Avail, Limits, MaxFn, MinFn, Track};
 use sub::{ColumnShare, Lent, Lines, Room, RowShare};
 
@@ -445,6 +445,10 @@ fn align_in_area(
 ) -> (Au, Au, Au) {
     let (mut a, mut b) = margin;
     let free = space - size - a - b;
+    if (auto.0 || auto.1) && free <= Au(0) {
+        // One that is `auto` is nothing then, and nothing else moves the box (section 10.2).
+        return (a, a, b);
+    }
     if (auto.0 || auto.1) && free > Au(0) {
         if auto.0 && auto.1 {
             let half = free / 2;

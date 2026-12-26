@@ -185,3 +185,103 @@ fn a_row_moves_with_its_cells_and_contains() {
     assert_eq!(table("", moved), [(7, 26, 100, 30)]);
     assert_eq!(table(moved, moved), [(14, 22, 100, 30)]);
 }
+
+/// css-sizing-4, section 4: a box with a shape has its height from its width also where it says
+/// a share of a height that nobody knows, and between four sides.
+#[test]
+fn a_shape_holds_where_a_height_comes_to_nothing() {
+    let shape = "display: block; aspect-ratio: 1";
+    let one = |around: &str, css: &str, inside: &str| {
+        let i = format!("<i style='{shape}; {css}'>{inside}</i>");
+        marks(&format!("<div class=r style='{around}'>{i}</div>"))[0]
+    };
+    assert_eq!(one("width: 50px", "height: 100%", ""), (0, 0, 50, 50));
+    let words = "width: 60px; height: fit-content";
+    assert_eq!(one("", words, ""), (0, 0, 60, 60));
+    let words = "height: 60px; width: min-content";
+    assert_eq!(one("", words, ""), (0, 0, 60, 60));
+    let grid = "display: grid; width: 70px";
+    assert_eq!(one(grid, "width: 100%; height: 100%", ""), (0, 0, 70, 70));
+    let tall = "width: 40px; height: 300px";
+    assert_eq!(
+        one(tall, "position: absolute; inset: 0", ""),
+        (0, 0, 40, 40)
+    );
+    let wide = "width: 300px; height: 40px";
+    let css = "position: absolute; inset: 0; height: 40px";
+    assert_eq!(one(wide, css, ""), (0, 0, 40, 40));
+    // As wide as the longest thing in it, where that is wider, unless it is cut.
+    assert_eq!(one("", "height: 40px", "aaaaaa"), (0, 0, 60, 40));
+    assert_eq!(
+        one("", "height: 40px; min-width: 0", "aaaaaa"),
+        (0, 0, 40, 40)
+    );
+    let float = "float: left; height: 40px";
+    assert_eq!(one("", float, "aaaaaa"), (0, 0, 60, 40));
+}
+
+/// css-flexbox-1, section 4.5: an item that is a column with a height of its own gives way
+/// down to what is in it, wherever that is in it.
+#[test]
+fn a_column_in_a_column_gives_way() {
+    let line = "<b style='display: block; flex: none; height: 30px'></b>";
+    let page = |more: &str| {
+        let i = format!("display: flex; flex-direction: column; height: 100%; {more}");
+        let f = "display: flex; flex-direction: column; height: 100px";
+        marks(&format!(
+            "<div style='{f}'>{line}<i style='{i}'>{line}</i></div>"
+        ))[0]
+    };
+    for side in ["flex-start", "flex-end", "space-between", "center"] {
+        let got = page(&format!("justify-content: {side}"));
+        assert_eq!(got, (0, 30, 400, 70), "{side}");
+    }
+    // A share of what nobody knows is no height at all (section 7.2.3).
+    let f = "display: flex; flex-direction: column";
+    let i = "display: block; flex: 1; height: 90px";
+    let got = marks(&format!("<div style='{f}'><i style='{i}'>{line}</i></div>"));
+    assert_eq!(got, [(0, 0, 400, 30)]);
+}
+
+/// A word for how tall what is in a box is, as a bound of its height.
+#[test]
+fn a_height_is_bound_by_what_is_in_it() {
+    let one = |css: &str| {
+        let i = format!("<i style='display: block; {css}'><p style='height: 50px'></p></i>");
+        marks(&i)[0].3
+    };
+    assert_eq!(one("height: 0; min-height: max-content"), 50);
+    assert_eq!(one("height: 90px; max-height: fit-content"), 50);
+    assert_eq!(
+        one("height: 90px; max-height: min-content; display: flex"),
+        50
+    );
+    assert_eq!(one("height: 90px; min-height: min-content"), 90);
+}
+
+/// A share of the height of a row that is said is known before anything is laid out, and that
+/// of another is not that of the grid.
+#[test]
+fn a_shape_is_as_wide_as_a_row_makes_it() {
+    let one = |rows: &str, css: &str| {
+        let i = format!("<i style='display: block; aspect-ratio: 1; {css}'></i>");
+        let g = format!("float: left; display: grid; {rows}");
+        marks(&format!("<div style='{g}'>{i}</div>"))[0]
+    };
+    let rows = "grid-template-rows: 60px";
+    assert_eq!(one(rows, "height: 100%"), (0, 0, 60, 60));
+    assert_eq!(one(rows, "height: 50%"), (0, 0, 30, 30));
+    let rows = "grid-template-rows: 40px 70px; height: 200px";
+    assert_eq!(one(rows, "height: 100%; grid-row: 2"), (0, 40, 70, 70));
+    let rows = "grid-auto-rows: 50px; height: 200px";
+    assert_eq!(one(rows, "height: 100%"), (0, 0, 50, 50));
+}
+
+/// css-grid-1, section 10.2: an auto margin is nothing where there is no room for it.
+#[test]
+fn an_auto_margin_moves_nothing_out() {
+    let css = "display: block; width: 90px; height: 9px; margin-left: auto; justify-self: end";
+    let g = "display: grid; grid-template-columns: 50px";
+    let got = marks(&format!("<div style='{g}'><i style='{css}'></i></div>"));
+    assert_eq!(got, [(0, 0, 90, 9)]);
+}

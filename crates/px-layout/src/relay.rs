@@ -41,6 +41,9 @@ pub(crate) struct Natural {
     pub(crate) border_padding: Au,
     /// Its first baseline, from the top of that box.
     pub(crate) first: Option<Au>,
+    /// How tall its border box would be by what is in it, where it says how tall it is and
+    /// what is in it is placed by that.
+    pub(crate) content: Option<Au>,
 }
 
 /// An item: an element, or the text in a slot of a container.
@@ -205,4 +208,6 @@ pub(crate) struct Had {
     pub(crate) definite: bool,
     /// Whether it had been told how tall it is.
     pub(crate) again: bool,
+    /// See [`Natural::content`].
+    pub(crate) content: Option<Au>,
 }

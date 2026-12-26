@@ -335,6 +335,8 @@ struct Tables {
     reach: Vec<Au>,
     /// How wide it was made because of floats.
     room: Vec<Option<Au>>,
+    /// How tall a flex container is by its items that has a height of its own.
+    by_content: Vec<Option<Au>>,
     /// Whether it comes from the layout before.
     copied: Vec<bool>,
 }
@@ -495,6 +497,7 @@ impl Tables {
             hanging: vec![Vec::new()],
             reach: vec![Au(0)],
             room: vec![None],
+            by_content: vec![None],
             copied: vec![false],
         }
     }
@@ -528,6 +531,7 @@ impl Tables {
         self.hanging.reserve(rows);
         self.reach.reserve(rows);
         self.room.reserve(rows);
+        self.by_content.reserve(rows);
         self.copied.reserve(rows);
     }
 
@@ -561,6 +565,7 @@ impl Tables {
             self.hanging.push(Vec::new());
             self.reach.push(Au(0));
             self.room.push(None);
+            self.by_content.push(None);
             self.copied.push(false);
         }
     }
@@ -612,6 +617,7 @@ impl Tables {
         copy(&mut self.cut, &from.cut, was, now);
         copy(&mut self.in_columns, &from.in_columns, was, now);
         copy(&mut self.room, &from.room, was, now);
+        copy(&mut self.by_content, &from.by_content, was, now);
         self.copy_floats(from, was, now);
     }
 
@@ -763,6 +769,25 @@ impl Bounds {
         let wide = |w| intrinsic_width(w, inside, (containing - surround).max(Au(0)));
         self.min = least.map_or(self.min, wide);
         self.max = most.map(wide).or(self.max);
+        self
+    }
+
+    /// And with a `min-height` or `max-height` that is a word for how tall the box is by what
+    /// is in it, which is this much.
+    fn with_heights(mut self, style: Option<&ComputedValues>, content: Au) -> Self {
+        use style::values::computed::{MaxSize, Size};
+        // For one with a shape such a word is the height that this gives it.
+        let Some(style) = style.filter(|s| !crate::shape::has_one(s)) else {
+            return self;
+        };
+        if let Size::MinContent | Size::MaxContent | Size::FitContent = style.clone_min_height() {
+            self.min = self.min.max(content);
+        }
+        if let MaxSize::MinContent | MaxSize::MaxContent | MaxSize::FitContent =
+            style.clone_max_height()
+        {
+            self.max = Some(content);
+        }
         self
     }
 
@@ -1324,11 +1349,12 @@ fn lay_out(
                         }
                         let left = inline_inset(&style.clone_left(), containing);
                         let right = inline_inset(&style.clone_right(), containing);
-                        if absolute && left.is_some() && right.is_some() {
+                        let own = crate::shape::own_width(&style, basis, &resolved);
+                        // One between `left` and `right` has its height from that.
+                        if own.is_none() && absolute && left.is_some() && right.is_some() {
                             return None;
                         }
-                        let own = crate::shape::own_width(&style, basis, &resolved);
-                        own.or_else(|| {
+                        let own = own.or_else(|| {
                             // Between `top` and `bottom`.
                             let auto =
                                 matches!(style.clone_height(), style::values::computed::Size::Auto);
@@ -1339,7 +1365,8 @@ fn lay_out(
                             let tall = tall.clamp((room - around.1).max(Au(0)));
                             (absolute && auto)
                                 .then(|| crate::shape::width_for(&style, tall, &resolved))?
-                        })
+                        });
+                        Some(own?.max(least_inside(dom, arena, node, &style)))
                     };
                     let shaped = shaped();
                     // A button is as wide as what it says, whatever its `display`
@@ -1537,8 +1564,11 @@ fn lay_out(
                         height_auto: matches!(
                             style.clone_height(),
                             style::values::computed::Size::Auto
-                        ) && Lean::of(style.clone_align_self().0, (false, false))
-                            .is_none()
+                        ) && !(crate::shape::has_one(&style)
+                            && (definite_inline_size(&style, Some(containing), Au(0)).is_some()
+                                || (inline_inset(&style.clone_left(), containing).is_some()
+                                    && inline_inset(&style.clone_right(), containing).is_some())))
+                            && Lean::of(style.clone_align_self().0, (false, false)).is_none()
                             // A table is as tall as its rows.
                             && table_plan.is_none(),
                         leans: [None; 2],
@@ -1703,22 +1733,23 @@ fn lay_out(
                         tables.percent_basis[fragment.index()] = s.definite.then_some(s.height);
                     } else if flex.is_item(node) {
                         // At least as tall as its shape makes it.
-                        let least = crate::shape::height_for(&style, content_inline, &resolved);
+                        let least =
+                            crate::shape::height_for(&style, basis, content_inline, &resolved);
                         if let Some(min) = least.filter(|_| replaced_size.is_none()) {
+                            tables.percent_basis[fragment.index()] = Some(min);
                             if grows(&style) {
                                 tables.block_bounds[fragment.index()] = Bounds { min, max: None };
                             } else {
                                 tables.specified_block_sizes[fragment.index()] = Some(min);
-                                tables.percent_basis[fragment.index()] = Some(min);
                             }
                         } else if px_css::paint::sized_as_empty(&style).1 {
                             tables.specified_block_sizes[fragment.index()] = Some(Au(0));
                         }
                     } else if !sized_elsewhere || forced.is_some_and(|f| f.honour_height) {
                         let own = resolve_block_size(&style, basis, inner);
-                        let shaped = own
-                            .is_none()
-                            .then(|| crate::shape::height_for(&style, content_inline, &resolved));
+                        let shaped = own.is_none().then(|| {
+                            crate::shape::height_for(&style, basis, content_inline, &resolved)
+                        });
                         let mut bounds = block_bounds(&style, basis, inner);
                         let mut specified = own.or(shaped.flatten());
                         let known = specified.map(|h| bounds.clamp(h));
@@ -2381,10 +2412,19 @@ fn lay_out(
                             if let Some(slot) = tables.collapsed_margins.get_mut(fragment.index()) {
                                 *slot = (edges.margin.block_start, edges.margin.block_end);
                             }
+                            if let Some(slot) = tables.by_content.get_mut(fragment.index()) {
+                                *slot = done.content.map(|h| h + edges.block_surround());
+                            }
                             tree.set_children(fragment, &done.kids);
                             if let Some(f) = tree.get_mut(fragment) {
-                                f.size.block = done.height + edges.block_surround();
                                 let style = f.node.and_then(|n| computed_style(dom, n));
+                                let told = tables.again.get(fragment.index()).copied();
+                                let own = done.content.filter(|_| told != Some(true));
+                                let height = own.map_or(done.height, |own| {
+                                    let bounds = Bounds::NONE.with_heights(style.as_deref(), own);
+                                    bounds.clamp(done.height)
+                                });
+                                f.size.block = height + edges.block_surround();
                                 let cut = style.is_some_and(|s| !shows_outside(&s));
                                 f.baseline = if cut {
                                     done.first.max(Au(0)).min(f.size.block)
@@ -3118,6 +3158,12 @@ fn lay_out(
                     // §10.7, after §10.6: the content height is resolved first and
                     // bounded second.
                     let auto_height = specified.unwrap_or(cursor);
+                    let told = tables.again.get(fragment.index()).copied().unwrap_or(false);
+                    let own = specified.filter(|_| !told);
+                    let bounds = match own.and(tree.get(fragment).and_then(|f| f.node)) {
+                        Some(n) => bounds.with_heights(computed_style(dom, n).as_deref(), cursor),
+                        None => bounds,
+                    };
                     let content = bounds.clamp(auto_height);
 
                     // §10.7's re-run rule, and the whole of what
@@ -4135,6 +4181,31 @@ fn first_baseline(tree: &FragmentTree, tables: &Tables, root: FragmentId) -> Opt
     None
 }
 
+/// Whether a box that its height makes as wide as it is, is wider for what is in it.
+fn minds_inside(style: &ComputedValues) -> bool {
+    use style::values::computed::{Overflow, Size};
+    matches!(style.clone_min_width(), Size::Auto) && style.clone_overflow_x() == Overflow::Visible
+}
+
+/// How wide a box is at least, without what is around its content, that has its width from its
+/// height: as wide as the longest thing in it, unless its style says something else or that is
+/// cut (css-sizing-4, section 5.3).
+pub(crate) fn least_inside(
+    dom: px_css::view::Dom<'_>,
+    arena: &Arena,
+    node: NodeId,
+    style: &ComputedValues,
+) -> Au {
+    if !minds_inside(style) {
+        return Au(0);
+    }
+    let inside = partition_content(dom, arena, node);
+    if inside.is_empty() {
+        return Au(0);
+    }
+    intrinsic_walk(dom, arena, node, true, Some(inside)).min
+}
+
 /// Whether what is in a box with a shape makes it taller than that says (css-sizing-4,
 /// section 5.3).
 fn grows(style: &ComputedValues) -> bool {
@@ -4149,6 +4220,7 @@ fn had(tables: &Tables, fragment: FragmentId, height: Au) -> Option<Had> {
         height: height - tables.edges.get(i)?.block_surround(),
         definite: tables.percent_basis.get(i)?.is_some(),
         again: *tables.again.get(i)?,
+        content: *tables.by_content.get(i)?,
     })
 }
 
@@ -4302,6 +4374,7 @@ fn exit_grid(
             margin: (kid_edges.margin.block_start, kid_edges.margin.block_end),
             border_padding: kid_edges.block_surround(),
             first: first_baseline(tree, tables, kid),
+            content: tables.by_content.get(kid.index()).copied().flatten(),
         };
         let who = node.map(Who::Element);
         let who = who.or_else(|| owner.map(|o| Who::Text(o, slot)));
@@ -5343,6 +5416,8 @@ impl Intrinsic {
 struct IntrinsicFrame {
     /// Everything outside the content box along the inline axis.
     surround: Au,
+    /// How wide its height makes the content box, at least.
+    by_shape: Option<Au>,
     /// The widest contribution seen so far, from text or from a child.
     min: Au,
     max: Au,
@@ -5645,9 +5720,12 @@ impl IntrinsicWalk<'_, '_> {
                 .flatten();
             let wide = |unsized_container: bool| {
                 let mut bounds = inline_bounds(&style, Au(0), around.0);
-                if unsized_container && node == self.root && self.ignore_root_width {
+                if node == self.root && self.ignore_root_width {
                     // Who asks sees to the bounds.
-                    bounds = Bounds::NONE;
+                    bounds.min = Au(0);
+                    if unsized_container {
+                        bounds.max = None;
+                    }
                 } else if unsized_container && max_width_is_relative(&style) {
                     bounds.max = None;
                 }
@@ -5714,7 +5792,8 @@ impl IntrinsicWalk<'_, '_> {
             return None;
         }
 
-        // Nor one that its height makes as wide as it is.
+        // Nor one that its height makes as wide as it is, but for what is wider in it.
+        let mut by_shape = None;
         if own_contents.is_none()
             && let Some(width) = crate::shape::own_width(&style, None, &edges).or_else(|| {
                 // A share of a height that is known.
@@ -5727,12 +5806,15 @@ impl IntrinsicWalk<'_, '_> {
                 crate::shape::width_for(&style, height.flatten()?, &edges)
             })
         {
-            let same = Intrinsic {
-                min: width,
-                max: width,
-            };
-            self.contribute(within(&style, same).around(surround));
-            return None;
+            if !minds_inside(&style) {
+                let same = Intrinsic {
+                    min: width,
+                    max: width,
+                };
+                self.contribute(within(&style, same).around(surround));
+                return None;
+            }
+            by_shape = Some(width);
         }
 
         let text_style = crate::text::TextStyle::of(&style);
@@ -5764,6 +5846,7 @@ impl IntrinsicWalk<'_, '_> {
             }
             self.frames.push(IntrinsicFrame {
                 surround,
+                by_shape,
                 min: Au(0),
                 max: Au(0),
                 sum_min: false,
@@ -5789,6 +5872,7 @@ impl IntrinsicWalk<'_, '_> {
         }
         let mut frame = IntrinsicFrame {
             surround,
+            by_shape,
             min: Au(0),
             max: Au(0),
             sum_min,
@@ -5934,6 +6018,10 @@ impl IntrinsicWalk<'_, '_> {
             min: frame.min,
             max: frame.max,
         };
+        if let Some(wide) = frame.by_shape {
+            let wide = wide.max(value.min);
+            (value.min, value.max) = (wide, wide);
+        }
         if let Some(style) = style.filter(|_| whole) {
             value = within(&style, value);
         }

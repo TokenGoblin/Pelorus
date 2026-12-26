@@ -337,6 +337,8 @@ struct Cont {
     cross_gap: Au,
     inner_inline: Au,
     def_h: Option<Au>,
+    /// That is by its style, or by what is around it.
+    said: bool,
     /// That is by its shape: more in it makes it taller.
     grows: bool,
     /// The element whose container this is, for the names of its items of text.
@@ -471,7 +473,8 @@ impl Cont {
             .or_else(|| size_of(&style.clone_height(), basis).map(|h| inner(border_box, h, bp_b)));
         // Its shape says how tall it is, or at least is.
         let (by_shape, least) = shaped;
-        let grows = def_h.is_none() && by_shape.is_some_and(|h| h <= least);
+        let said = def_h.is_some();
+        let grows = !said && by_shape.is_some_and(|h| h <= least);
         let def_h = def_h.or(by_shape);
         let min_h = size_of(&style.clone_min_height(), basis)
             .map_or(Au(0), |h| inner(border_box, h, bp_b))
@@ -520,6 +523,7 @@ impl Cont {
             cross_gap,
             inner_inline,
             def_h,
+            said,
             grows,
             owner,
             min_h,
@@ -647,8 +651,12 @@ fn read_item(
     let main_bp = if cont.row { bp_i } else { bp_b };
     it.basis = match style.clone_flex_basis() {
         FlexBasis::Content => Basis::Content,
-        FlexBasis::Size(s) => size_of(&s, main_basis)
-            .map_or(Basis::Auto, |v| Basis::Len(inner(border_box, v, main_bp))),
+        FlexBasis::Size(s) => match size_of(&s, main_basis) {
+            Some(v) => Basis::Len(inner(border_box, v, main_bp)),
+            // A share of what is not known (section 7.2.3).
+            None if matches!(s, Size::LengthPercentage(_)) => Basis::Content,
+            None => Basis::Auto,
+        },
     };
     // An item of a column shares no baseline and goes where it is read from
     // (css-align-3, section 9.3).
@@ -709,6 +717,10 @@ fn read_item(
             .map(|(h, (a, b))| (h - a - b - bp_b).max(Au(0)));
         let line = line.filter(|_| cont.row && !cont.wrap && it.align == Al::Stretch);
         let line = line.filter(|_| matches!(style.clone_height(), Size::Auto));
+        let by_height = |h: Au| {
+            let wide = crate::shape::width_for(style, h, &edges)?;
+            Some(wide.max(crate::block::least_inside(dom, arena, node, style)))
+        };
         let shaped = if it.ax[0].size.is_some() {
             None
         } else if crate::replaced::is_replaced(node) {
@@ -720,9 +732,9 @@ fn read_item(
             let h = h
                 .min(it.ax[1].max.unwrap_or(h))
                 .max(it.ax[1].min.unwrap_or(h.min(Au(0))));
-            crate::shape::width_for(style, h, &edges)
+            by_height(h)
         } else {
-            line.and_then(|h| crate::shape::width_for(style, h, &edges))
+            line.and_then(by_height)
         };
         if let Some(w) = shaped {
             (it.min_i, it.max_i) = (w, w);
@@ -943,26 +955,38 @@ impl FlexState {
             let height = laid.and_then(|f| tree.get(f)).map(|f| f.size.block);
             let first = laid.and_then(|f| first(tree, f));
             heights.push(height.map(|height| {
-                let Some((who, width)) = cont.name(i) else {
-                    return Tall { height, first };
+                let had = laid.and_then(|f| had(f, height));
+                let content = had.and_then(|h| h.content);
+                let tall = Tall {
+                    height,
+                    first,
+                    content,
                 };
-                if laid.and_then(|f| had(f, height)).is_some_and(|h| h.again) {
+                let Some((who, width)) = cont.name(i) else {
+                    return tall;
+                };
+                if had.is_some_and(|h| h.again) {
                     // It is as tall as it was told to be.
                     let natural = relay.natural(who, width);
-                    return natural.map_or(Tall { height, first }, Tall::of);
+                    return natural.map_or(tall, Tall::of);
                 }
                 let natural = Natural {
                     height,
                     margin: (Au(0), Au(0)),
                     border_padding: it.ax[1].bp,
                     first,
+                    content,
                 };
                 relay.note(who, width, natural);
                 Tall::of(natural)
             }));
         }
         let before = cont.clone();
-        let (content, spots) = place(&mut cont, &heights);
+        let Placed {
+            height: content,
+            own: own_height,
+            spots,
+        } = place(&mut cont, &heights);
 
         let mut again = Vec::new();
         for (slot, it) in cont.items.iter().enumerate() {
@@ -1039,6 +1063,7 @@ impl FlexState {
         };
         Some(Finished::Done(Done {
             height: content,
+            content: cont.said.then_some(own_height),
             kids,
             first: own.unwrap_or(Au(0)),
             away,
@@ -1058,6 +1083,8 @@ pub(crate) enum Finished {
 pub(crate) struct Done {
     /// Its inner height.
     pub height: Au,
+    /// The same by its items alone, if it has one of its own.
+    pub content: Option<Au>,
     pub kids: Vec<FragmentId>,
     /// Its first baseline, from the top of its border box.
     pub first: Au,
@@ -1073,6 +1100,8 @@ struct Tall {
     height: Au,
     /// Its first baseline, from its top.
     first: Option<Au>,
+    /// See [`Natural::content`].
+    content: Option<Au>,
 }
 
 impl Tall {
@@ -1080,8 +1109,19 @@ impl Tall {
         Self {
             height: natural.height,
             first: natural.first,
+            content: natural.content,
         }
     }
+}
+
+/// What [`place`] came to.
+struct Placed {
+    /// How tall the content box is.
+    height: Au,
+    /// And how tall by the items alone.
+    own: Au,
+    /// Where each item goes.
+    spots: Vec<Option<Spot>>,
 }
 
 /// Where an item goes: its border box from the content box of its container.
@@ -1413,7 +1453,7 @@ fn shared_baseline(
 
 /// Size and place the items, whose border boxes are `heights` tall by themselves; one
 /// that has none has no box. Returns the inner block size and where each item goes.
-fn place(cont: &mut Cont, heights: &[Option<Tall>]) -> (Au, Vec<Option<Spot>>) {
+fn place(cont: &mut Cont, heights: &[Option<Tall>]) -> Placed {
     let m = cont.m();
     let x = cont.x();
     let has_box = |i: usize| heights.get(i).copied().flatten().is_some();
@@ -1428,21 +1468,21 @@ fn place(cont: &mut Cont, heights: &[Option<Tall>]) -> (Au, Vec<Option<Spot>>) {
     // Content sizes, from the laid-out items.
     let flow = cont.flow.clone();
     for &i in &flow {
-        let Some(Tall {
-            height: content_h, ..
-        }) = heights.get(i).copied().flatten()
-        else {
+        let Some(tall) = heights.get(i).copied().flatten() else {
             continue;
         };
         let Some(it) = cont.items.get_mut(i) else {
             continue;
         };
-        let content_h = (content_h - it.ax[1].bp).max(Au(0));
+        let content_h = (tall.content.unwrap_or(tall.height) - it.ax[1].bp).max(Au(0));
         if it.by_content[0] {
             it.ax[1].size = Some(content_h);
         }
         if it.by_content[1] {
-            it.ax[1].min = Some(content_h);
+            // The height that its width makes it, for a picture.
+            let by_width = it.shape.filter(|_| !cont.row);
+            let by_width = by_width.map(|(w, h)| from_raw(mul_div(raw(it.cross), h, w)));
+            it.ax[1].min = Some(by_width.unwrap_or(content_h));
         }
         if cont.row {
             let h = it.ax[1].size.unwrap_or(content_h);
@@ -1456,6 +1496,7 @@ fn place(cont: &mut Cont, heights: &[Option<Tall>]) -> (Au, Vec<Option<Spot>>) {
     }
 
     // The main size, and for a column the lines and flexible lengths.
+    let mut own = 0;
     let main_size = if cont.row {
         cont.inner_inline
     } else {
@@ -1473,6 +1514,7 @@ fn place(cont: &mut Cont, heights: &[Option<Tall>]) -> (Au, Vec<Option<Spot>>) {
             })
             .max()
             .unwrap_or(0);
+        own = longest;
         let m_size = cont.height(longest);
         let lines = cont.lines.clone();
         for line in &lines {
@@ -1510,6 +1552,9 @@ fn place(cont: &mut Cont, heights: &[Option<Tall>]) -> (Au, Vec<Option<Spot>>) {
     let n_lines = cont.lines.len();
     let cross_gap = raw(cont.cross_gap);
     let gaps_total = cross_gap * i64::try_from(n_lines.saturating_sub(1)).unwrap_or(0);
+    if cont.row {
+        own = hyp_cross.iter().sum::<i64>() + gaps_total;
+    }
 
     let (cross_total, mut line_cross): (i64, Vec<i64>) = if cont.row {
         if !cont.wrap {
@@ -1709,5 +1754,9 @@ fn place(cont: &mut Cont, heights: &[Option<Tall>]) -> (Au, Vec<Option<Spot>>) {
     } else {
         main_size
     };
-    (size, spots)
+    Placed {
+        height: size,
+        own: from_raw(own.max(0)),
+        spots,
+    }
 }

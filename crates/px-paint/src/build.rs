@@ -405,9 +405,7 @@ fn build_units(
                     ..Unit::default()
                 });
                 units[carried].atomics.push(u);
-                for kid in tree.children(id).iter().rev() {
-                    stack.push((*kid, u, false));
-                }
+                stack.extend(inside(tree, facts, arena, id, u));
                 continue;
             } else if let Some(s) = facts.style[id.index()] {
                 if s.positioned

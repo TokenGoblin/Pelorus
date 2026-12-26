@@ -394,6 +394,59 @@ fn raw_list(component: GridTemplateComponent<LengthPercentage, i32>) -> RawList 
     }
 }
 
+/// How tall the part of a grid is that an item is in, before anything is laid out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Rows {
+    /// So tall, by the track list.
+    Known(Au),
+    /// All of the grid, as far as the styles say.
+    Whole,
+    /// By what is in the rows.
+    Unknown,
+}
+
+/// See [`Rows`].
+pub(crate) fn rows_of(grid: &ComputedValues, item: &ComputedValues) -> Rows {
+    let list = raw_list(grid.clone_grid_template_rows());
+    if list.as_ref().is_some_and(|l| l.has_auto_repeat()) || asks_lines(grid).1 {
+        return Rows::Unknown;
+    }
+    let fixed = |t: &TrackSpec| match (&t.min, &t.max) {
+        (Breadth::Len(a), Breadth::Len(b)) if t.fit_content.is_none() => {
+            let (least, most) = (resolve(a, None)?, resolve(b, None)?);
+            (least == most).then_some(most)
+        }
+        _ => None,
+    };
+    let tracks = expand(&list, 1).tracks;
+    let (start, end) = (
+        line(&item.clone_grid_row_start()),
+        line(&item.clone_grid_row_end()),
+    );
+    let one = matches!(end, Line::Auto | Line::Span(1, None));
+    // The track that it is in, if there is only one that this can be.
+    let first = match start {
+        Line::Num(n, None) if n > 0 && one => usize::try_from(n - 1).ok(),
+        Line::Auto if one => None,
+        _ => return Rows::Unknown,
+    };
+    let (Some(some), first) = (tracks.first(), first.unwrap_or(0)) else {
+        let rest = implicit(&grid.clone_grid_auto_rows().0);
+        let known = rest.first().filter(|_| rest.len() == 1).and_then(fixed);
+        return known.map_or(Rows::Whole, Rows::Known);
+    };
+    let all = fixed(some).filter(|h| tracks.iter().all(|t| fixed(t) == Some(*h)));
+    let own = match start {
+        Line::Auto => all,
+        _ => tracks.get(first).and_then(fixed),
+    };
+    match own {
+        Some(h) => Rows::Known(h),
+        None if tracks.len() == 1 && first == 0 => Rows::Whole,
+        None => Rows::Unknown,
+    }
+}
+
 /// Whether `style` wants the columns and the rows of the grid around it.
 pub(crate) fn asks_lines(style: &ComputedValues) -> (bool, bool) {
     let asks = |c: &GridTemplateComponent<LengthPercentage, i32>| {
