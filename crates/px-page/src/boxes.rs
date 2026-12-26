@@ -282,14 +282,15 @@ impl Kept {
         Some(found)
     }
 
-    /// The elements whose boxes clip this one, from the inside out.
-    pub fn cut_by(&self, node: NodeId) -> Vec<NodeId> {
+    /// The elements whose boxes clip this one, from the inside out, and whether each does
+    /// across and down.
+    pub fn cut_by(&self, node: NodeId) -> Vec<(NodeId, (bool, bool))> {
         let Some(p) = self.place(node) else {
             return Vec::new();
         };
         let out = |f: &FragmentId| self.tree.scroll().clip_of(*f);
         std::iter::successors(out(&p.at), out)
-            .filter_map(|f| self.tree.get(f)?.node)
+            .filter_map(|f| Some((self.tree.get(f)?.node?, self.tree.scroll().clips_along(f))))
             .collect()
     }
 

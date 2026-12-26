@@ -328,7 +328,7 @@ impl Outside for Around {
             ..Boxed::default()
         })
     }
-    fn cut_by(&mut self, _: NodeId) -> Vec<NodeId> {
+    fn cut_by(&mut self, _: NodeId) -> Vec<(NodeId, (bool, bool))> {
         Vec::new()
     }
     fn all_at_point(&mut self, x: f64, y: f64) -> Vec<NodeId> {

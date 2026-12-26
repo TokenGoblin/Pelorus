@@ -62,6 +62,15 @@ impl Edges {
         (l <= r && t <= b).then_some(Edges(new))
     }
 
+    /// Without an end along the axes that nothing is cut off along.
+    fn along(self, (across, down): (bool, bool)) -> Edges {
+        let Edges([l, t, r, b]) = self;
+        let (none, far) = (f64::NEG_INFINITY, f64::INFINITY);
+        let (l, r) = if across { (l, r) } else { (none, far) };
+        let (t, b) = if down { (t, b) } else { (none, far) };
+        Edges([l, t, r, b])
+    }
+
     fn wider(self, by: &Margin) -> Edges {
         let [_, _, w, h] = self.rect();
         let Edges([l, t, r, b]) = self;
@@ -333,7 +342,7 @@ impl Page {
         }
         let cuts = self.outside.cut_by(target);
         let stops = match root {
-            Some(r) => match cuts.iter().position(|c| *c == r) {
+            Some(r) => match cuts.iter().position(|(c, _)| *c == r) {
                 Some(at) => at,
                 // It goes past a box that would cut it off if it were in it.
                 None if self.cuts_off(r) => return (own, None),
@@ -341,15 +350,15 @@ impl Page {
                     // Those in the root only: what cuts off the root cuts off nothing in it.
                     let arena = self.arena.borrow();
                     let is_in = |c: &NodeId| arena.on_the_way(*c).any(|a| a == r);
-                    cuts.iter().take_while(|c| is_in(c)).count()
+                    cuts.iter().take_while(|(c, _)| is_in(c)).count()
                 }
             },
             None => cuts.len(),
         };
         let mut left = own;
-        for c in cuts.into_iter().take(stops) {
+        for (c, along) in cuts.into_iter().take(stops) {
             let Some(b) = self.boxed(c) else { continue };
-            match left.both(Page::padding_box(&b).wider(scroll_margin)) {
+            match left.both(Page::padding_box(&b).wider(scroll_margin).along(along)) {
                 Some(l) => left = l,
                 None => return (own, None),
             }

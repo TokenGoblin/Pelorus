@@ -99,6 +99,7 @@ pub struct Memo {
     earlier: Vec<Option<FragmentId>>,
     pub(super) minds: Set<NodeId>,
     pub(super) widths: Map<(NodeId, bool), Intrinsic>,
+    heights: crate::pass::Heights,
     pub(super) natures: Natures,
     pub(super) view: (Au, Option<Au>),
     pub(super) scroller: Option<NodeId>,
@@ -119,6 +120,7 @@ impl Memo {
         let mut tables = tables;
         // Text that has been laid out.
         tables.inline_runs = Vec::new();
+        let (widths, heights) = crate::pass::widths();
         Self {
             fragments,
             tables,
@@ -129,7 +131,8 @@ impl Memo {
             last: Vec::new(),
             earlier: Vec::new(),
             minds: relay.into_minds(),
-            widths: crate::pass::widths(),
+            widths,
+            heights,
             natures,
             view,
             scroller,
@@ -404,12 +407,31 @@ impl<'a> Past<'a> {
         self.names.get(&was).copied().unwrap_or(was)
     }
 
-    /// How wide each element that is as it was wants to be.
-    pub(super) fn recall(&self) {
+    /// How wide each element that is as it was wants to be, but for those with something in
+    /// them that is as wide as a height makes it which is another now.
+    pub(super) fn recall(&self, dom: px_css::view::Dom<'_>, arena: &Arena) {
         let memo = self.before.memo;
         let now = |was: NodeId| Some(self.name(was)).filter(|n| self.was(*n) == Some(was));
-        let widths = memo.widths.iter();
-        crate::pass::recall(widths.filter_map(|((was, own), w)| Some(((now(*was)?, *own), *w))));
+        let mut other: Set<NodeId> = Set::default();
+        let mut heights = Vec::new();
+        for (was, height) in &memo.heights {
+            let Some(node) = now(*was) else { continue };
+            if crate::shape::definite_height(dom, arena, node) == *height {
+                heights.push((node, *height));
+                continue;
+            }
+            let above = |n: &NodeId| arena.get(*n).and_then(px_dom::Node::parent);
+            for n in std::iter::successors(Some(node), above) {
+                if !other.insert(n) {
+                    break;
+                }
+            }
+        }
+        let widths = memo.widths.iter().filter_map(|((was, own), w)| {
+            let node = now(*was).filter(|n| !other.contains(n))?;
+            Some(((node, *own), *w))
+        });
+        crate::pass::recall(widths, heights.into_iter());
     }
 
     /// There will be about as much as there was.

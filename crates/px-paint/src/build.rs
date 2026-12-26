@@ -994,10 +994,13 @@ fn set_clips(
     for g in want.iter().skip(common) {
         if let (Some(gf), Some(gs)) = (tree.get(*g), facts.style[g.index()]) {
             let border_box = frag_rect(gf);
-            let inside = padding_box(border_box, &gs);
+            let along = tree.scroll().clips_along(*g);
+            let inside = cut_along(padding_box(border_box, &gs), along);
+            // One that clips along one axis has no corners.
+            let shape = border_shape(border_box, &gs, (true, true));
             scene
                 .list
-                .push(match border_shape(border_box, &gs, (true, true)) {
+                .push(match shape.filter(|_| along == (true, true)) {
                     Some(shape) => Item::PushRoundedClip {
                         shape: shape.inset(border_widths(&gs)),
                     },
@@ -1039,6 +1042,22 @@ fn emit_bars(
 
 /// How far what is behind a box of the top layer goes: past the end of any window.
 const BACKDROP: Au = Au(16_384 * 60);
+
+/// How far a box that clips along one axis lets what is in it show along the other: past the
+/// end of any page.
+const FAR: Au = Au(1 << 26);
+
+/// `rect`, without an end along the axes that nothing is clipped along.
+fn cut_along(rect: Rect, (across, down): (bool, bool)) -> Rect {
+    let mut r = rect;
+    if !across {
+        (r.x, r.width) = (Au(0) - FAR, FAR + FAR);
+    }
+    if !down {
+        (r.y, r.height) = (Au(0) - FAR, FAR + FAR);
+    }
+    r
+}
 
 /// Cover all that is seen of the page behind a box of the top layer. Under a dialog that
 /// has to be answered nothing can be touched: what is, is the dialog.

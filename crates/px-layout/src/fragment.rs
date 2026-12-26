@@ -571,7 +571,9 @@ impl FragmentTree {
                 let _ = write!(out, " {:?}", self.glyphs(run));
             }
             if let Some(t) = self.line_text(*id) {
-                let atomics: Vec<_> = t.atomics.iter().map(|(n, f)| (n, at.get(f))).collect();
+                // One that an ellipsis has taken the place of is not in the tree.
+                let there = |(n, f): &(usize, FragmentId)| Some((*n, at.get(f)?));
+                let atomics: Vec<_> = t.atomics.iter().filter_map(there).collect();
                 let text = self.paragraph(t.paragraph);
                 let _ = write!(
                     out,

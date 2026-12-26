@@ -62,6 +62,7 @@ pub(crate) struct Relay {
     floats: Map<NodeId, FloatContext>,
     seen: Map<NodeId, (FloatContext, Au)>,
     fits: Map<NodeId, Within>,
+    confined: Map<NodeId, Au>,
 }
 
 impl Relay {
@@ -122,6 +123,15 @@ impl Relay {
 
     pub(crate) fn take_fit(&mut self, node: NodeId) -> Option<Within> {
         self.fits.remove(&node)
+    }
+
+    /// Lay `node`, which is out of the flow, out in this much room when it is entered next.
+    pub(crate) fn confine(&mut self, node: NodeId, room: Au) {
+        self.confined.insert(node, room);
+    }
+
+    pub(crate) fn take_confined(&mut self, node: NodeId) -> Option<Au> {
+        self.confined.remove(&node)
     }
 
     /// `who`, whose content box is `width` wide, is this tall by itself.

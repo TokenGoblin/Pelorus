@@ -100,6 +100,23 @@ fn px_paint_nested_boxes_paint_parent_before_child_and_siblings_in_order() {
     );
 }
 
+/// One that clips along one axis lets all show along the other, and has no round corners.
+#[test]
+fn px_paint_overflow_clip_along_one_axis_has_no_end_along_the_other() {
+    let list = list_for(
+        "<style>#a { width: 100px; height: 40px; overflow-x: clip; border: 3px solid #000; \
+         border-radius: 9px } #b { width: 10px; height: 90px; background: #0a0a0a }</style>\
+         <div id=a><div id=b></div></div>",
+    );
+    let clip = list.items.iter().find_map(|i| match i {
+        Item::PushClip { rect } => Some(rect.clone()),
+        _ => None,
+    });
+    let clip = clip.expect("a clip without corners");
+    assert_eq!((clip.x, clip.width), (px(3), px(100)));
+    assert!(clip.y < px(-99_999) && clip.y + clip.height > px(99_999));
+}
+
 #[test]
 fn px_paint_overflow_hidden_clips_descendants_at_the_padding_box_and_balances() {
     let list = list_for(

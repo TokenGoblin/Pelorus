@@ -6,6 +6,7 @@
 
 use std::cell::RefCell;
 
+use app_units::Au;
 use px_dom::NodeId;
 use style::properties::ComputedValues;
 
@@ -21,7 +22,12 @@ struct Known {
     /// Of an element, and whether that is without what it says of its own width.
     intrinsic: Map<(NodeId, bool), Intrinsic>,
     content: Map<NodeId, Vec<Content>>,
+    /// How tall an element is by the boxes around it, where a width was made from that.
+    heights: Heights,
 }
+
+/// See [`height`].
+pub(crate) type Heights = Map<NodeId, Option<Au>>;
 
 thread_local! {
     static KNOWN: RefCell<Option<Known>> = const { RefCell::new(None) };
@@ -70,15 +76,34 @@ pub(crate) fn keep_intrinsic(node: NodeId, bare: bool, size: Intrinsic) {
     known(|k| k.intrinsic.insert((node, bare), size));
 }
 
-/// Everything [`intrinsic`] knows, for the next pass.
-pub(crate) fn widths() -> Map<(NodeId, bool), Intrinsic> {
-    known(|k| Some(std::mem::take(&mut k.intrinsic))).unwrap_or_default()
+/// The height of `node` that the styles around it say, which `find` finds: how wide it wants
+/// to be follows from it, and so what [`intrinsic`] says of it and of what it is in.
+pub(crate) fn height(node: NodeId, find: impl FnOnce() -> Option<Au>) -> Option<Au> {
+    if let Some(had) = known(|k| k.heights.get(&node).copied()) {
+        return had;
+    }
+    let found = find();
+    known(|k| k.heights.insert(node, found));
+    found
+}
+
+/// Everything [`intrinsic`] knows, and [`height`], for the next pass.
+pub(crate) fn widths() -> (Map<(NodeId, bool), Intrinsic>, Heights) {
+    let take = |k: &mut Known| {
+        let widths = std::mem::take(&mut k.intrinsic);
+        Some((widths, std::mem::take(&mut k.heights)))
+    };
+    known(take).unwrap_or_default()
 }
 
 /// What another pass found that holds in this one.
-pub(crate) fn recall(all: impl Iterator<Item = ((NodeId, bool), Intrinsic)>) {
+pub(crate) fn recall(
+    all: impl Iterator<Item = ((NodeId, bool), Intrinsic)>,
+    heights: impl Iterator<Item = (NodeId, Option<Au>)>,
+) {
     known(|k| {
         k.intrinsic.extend(all);
+        k.heights.extend(heights);
         Some(())
     });
 }

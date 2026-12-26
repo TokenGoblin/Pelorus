@@ -12,9 +12,7 @@ use std::ops::Add as _;
 use app_units::Au;
 use px_dom::{Arena, NodeId};
 
-use super::{
-    Blocks, Step, Tables, Waiting, computed_style, is_in_the_text, is_positioned, resolve_edges,
-};
+use super::{Step, Tables, again, computed_style, is_in_the_text, is_positioned, resolve_edges};
 use crate::fragment::{FragmentId, FragmentKind, FragmentTree};
 use crate::relay::Relay;
 
@@ -297,19 +295,4 @@ pub(super) fn fit(
         relay.fit(w.node, within);
         again(stack, &w);
     }
-}
-
-fn again(stack: &mut Vec<Step>, w: &Waiting) {
-    stack.push(Step::Swap {
-        parent: w.parent,
-        slot: w.slot,
-        old: w.fragment,
-    });
-    let blocks: Blocks = w.blocks;
-    stack.push(Step::Enter {
-        node: w.node,
-        parent: w.parent,
-        slot: w.slot,
-        blocks,
-    });
 }

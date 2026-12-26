@@ -2230,6 +2230,33 @@ fn what_a_script_plays_is_seen() {
     assert_eq!(w.title(), "250px 100px 150px 1150px 40 32px 32px end0.5");
 }
 
+/// A picture is as wide as a height makes it that is said far above it. Another height there
+/// makes another width of all that is as wide as what is in it.
+#[test]
+fn a_height_far_above_is_heard_of() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<title>x</title><style>.f { float: left } .t { height: 100% }\
+             canvas { height: 100%; display: block }</style>\
+             <div id=a style='display: inline-flex; height: 50px'><div>\
+             <canvas width=10 height=10></canvas></div></div>\
+             <div id=b class=f style='height: 50px'><div class=t>\
+             <canvas width=10 height=10></canvas></div></div>\
+             <div id=c class=f><div class=t><canvas width=10 height=10></canvas></div></div>\
+             <script>\
+             const all = [a, b, c], said = [], wide = () => all.map(x => x.offsetWidth);\
+             said.push(...wide()); all.forEach(x => x.style.height = '80px');\
+             said.push(...wide()); a.style.height = '';\
+             said.push(...wide()); document.title = said.join()</script>",
+        )],
+        "/",
+    );
+    w.settle();
+    assert_eq!(w.title(), "50,50,10,80,80,80,10,80,80");
+}
+
 /// Tiles that a script fades in one after the other are each where they are, though they are
 /// alike. That what moved is gone is told soon, also when nothing else moves.
 #[test]

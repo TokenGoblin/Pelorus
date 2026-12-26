@@ -280,8 +280,11 @@ fn sandbox_pages_sites_do_not_share_a_process_and_a_closed_one_leaves_none() {
         let peak = status.lines().find_map(|l| l.strip_prefix("VmPeak:"));
         let peak = peak.unwrap().trim().trim_end_matches(" kB");
         assert!(peak.parse::<u32>().unwrap() < 256 << 10, "{peak}");
-        let own = std::fs::read(format!("/proc/{id}/environ")).unwrap();
-        assert_eq!(own, b"MALLOC_ARENA_MAX=1\0", "nothing of the window's own");
+        // Who is not root may not even look into one.
+        match std::fs::read(format!("/proc/{id}/environ")) {
+            Ok(own) => assert_eq!(own, b"MALLOC_ARENA_MAX=1\0", "nothing of the window's own"),
+            Err(e) => assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied),
+        }
     }
     key(&mut s, &mut w, Key::Char('w'), true);
     s.frame();

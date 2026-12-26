@@ -26,10 +26,18 @@ pub(crate) enum Sched {
     /// An anonymous cell, already created: lay out `nodes` in it.
     Anon {
         fragment: FragmentId,
+        parent: FragmentId,
         container: NodeId,
         nodes: Vec<NodeId>,
         width: Au,
     },
+}
+
+/// A row, or a group of rows.
+pub(crate) struct RowPart {
+    pub fragment: FragmentId,
+    pub node: Option<NodeId>,
+    pub around: FragmentId,
 }
 
 /// Tables between their `Children` and `Exit` visits, and the cells' forced sizes.
@@ -184,6 +192,7 @@ impl State {
                         ));
                         out.push(Sched::Anon {
                             fragment: f,
+                            parent: row_frag,
                             container: cell.around.unwrap_or(t.style_node),
                             nodes: nodes.clone(),
                             width,
@@ -202,6 +211,29 @@ impl State {
             self.slots.insert(k, v);
         }
         out
+    }
+
+    /// The groups of the table at `fragment` that have rows and then the rows, each with the
+    /// one around it, and how wide they all are.
+    pub(crate) fn parts(&self, fragment: FragmentId) -> (Vec<RowPart>, Au) {
+        let Some(t) = self.tables.get(&fragment.index()) else {
+            return (Vec::new(), Au(0));
+        };
+        let gaps = i32::try_from(t.col_widths.len()).unwrap_or(0) - 1;
+        let wide = t.col_widths.iter().copied().sum::<Au>() + t.spacing.inline * gaps.max(0);
+        let part = |fragment: Option<FragmentId>, node, around| {
+            Some(RowPart {
+                fragment: fragment?,
+                node,
+                around,
+            })
+        };
+        let groups = t.groups.iter().map(|g| part(g.frag, g.node, fragment));
+        let rows = t.rows.iter().map(|r| {
+            let group = t.groups.get(r.group).and_then(|g| g.frag);
+            part(r.frag, r.node, group.unwrap_or(fragment))
+        });
+        (groups.chain(rows).flatten().collect(), wide)
     }
 
     /// Whether `fragment` is a cell, or a caption.

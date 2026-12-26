@@ -626,8 +626,9 @@ pub trait Outside: Easel {
     /// Of a control with more in it than it shows: how much more, across and down, and how
     /// far that is scrolled.
     fn overflow(&mut self, node: NodeId) -> Option<[(f64, f64); 2]>;
-    /// The elements that cut off what of it is past their padding box, from the inside out.
-    fn cut_by(&mut self, node: NodeId) -> Vec<NodeId>;
+    /// The elements that cut off what of it is past their padding box, from the inside out, and
+    /// whether each does that across and down.
+    fn cut_by(&mut self, node: NodeId) -> Vec<(NodeId, (bool, bool))>;
     /// The element seen at a point.
     fn at_point(&mut self, x: f64, y: f64) -> Option<NodeId>;
     /// The elements of all that is at a point, the front first. One may be there twice.

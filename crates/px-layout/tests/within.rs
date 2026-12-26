@@ -12,7 +12,11 @@ type Box4 = (i32, i32, i32, i32);
 const CSS: &str = "html, body, div, p { display: block; margin: 0 } \
      body { font: 10px/20px Ahem } .r { position: relative } .f { float: right } \
      .b { position: absolute; width: 4px; height: 6px } .ib { display: inline-block } \
-     .all { position: absolute; top: 0; left: 0; right: 0; bottom: 0 }";
+     .all { position: absolute; top: 0; left: 0; right: 0; bottom: 0 } \
+     .tip { position: absolute; display: block } .tip2 { inset: auto } \
+     table { display: table; border-spacing: 0 } tr { display: table-row } \
+     tbody { display: table-row-group } \
+     td { display: table-cell; padding: 0; width: 50px; height: 30px }";
 
 /// Where each `<i>` is, in the order of the page.
 fn marks(body: &str) -> Vec<Box4> {
@@ -120,4 +124,64 @@ fn an_empty_element_with_a_side_makes_a_line() {
     // What is before it may end a line, and it stands on the next then.
     let got = there(format!("<div style='width: 30px'>aa {icon}</div>"));
     assert_eq!(got, [(0, 24, 18, 12)]);
+}
+
+const TIP: &str = "<i class=tip>aaa bbb ccc</i>";
+
+/// CSS 2.1 section 10.3.7, css-position-3 section 4: what does not say where it is has the
+/// room from where it would be to the end of what contains it.
+#[test]
+fn a_tip_has_the_room_from_where_it_is() {
+    let tip = |css: &str, inside: &str| {
+        let body = format!("<div class=r style='width: 200px'><div style='{css}'>{inside}</div>");
+        marks(&format!("{body}</div>"))
+    };
+    assert_eq!(tip("margin-left: 50px", TIP), [(50, 0, 110, 20)]);
+    assert_eq!(tip("margin-left: 120px", TIP), [(120, 0, 80, 40)]);
+    // No less than its longest word.
+    assert_eq!(tip("margin-left: 190px", TIP), [(190, 0, 30, 60)]);
+    // To the left of where it ends, and to both sides of its middle.
+    let to = |side: &str| format!("display: flex; width: 80px; justify-content: {side}");
+    assert_eq!(tip(&to("flex-end"), TIP), [(0, 0, 80, 40)]);
+    assert_eq!(tip(&to("center"), TIP), [(0, 0, 80, 40)]);
+    // One in it is below what is before it.
+    let two = "<i class=tip>aaa bbb <i class=tip>ddd eee</i></i>";
+    let got = tip("margin-left: 100px", two);
+    assert_eq!(got, [(100, 0, 70, 20), (100, 20, 70, 20)]);
+    // As tall as what contains it, all the same.
+    let tall = "<i class=tip style='top: 0; bottom: 0'><i class=tip style='height: 50%; left: 0'>\
+                a</i>aaa bbb ccc</i><div style='height: 90px'></div>";
+    let got = tip("margin-left: 120px", tall);
+    assert_eq!(got, [(120, 0, 80, 90), (120, 0, 10, 45)]);
+    // In an inline element, from where that ends.
+    let on_line = TIP.replace("tip", "'all tip2'");
+    let got = marks(&format!("<div>x <a class=r>yyy{on_line}</a></div>"));
+    assert_eq!(got, [(50, 0, 30, 60)]);
+}
+
+/// `inset: 0; margin: auto` puts a table in the middle, and does not make it larger.
+#[test]
+fn a_table_does_not_fill_what_contains_it() {
+    let css = "display: table; position: absolute; top: 0; left: 0; right: 0; bottom: 0; \
+               margin: auto";
+    let got = marks(&format!(
+        "<div class=r style='width: 200px; height: 100px'><i style='{css}'>aaa</i></div>"
+    ));
+    assert_eq!(got, [(85, 40, 30, 20)]);
+}
+
+/// css-position-3 sections 2.1 and 3.4: rows and groups of them are moved and contain.
+#[test]
+fn a_row_moves_with_its_cells_and_contains() {
+    let table = |group: &str, row: &str| {
+        let all = "<td><i class=all></i></td><td></td>";
+        marks(&format!(
+            "<table><tbody {group}><tr><td></td></tr><tr {row}>{all}</tr></tbody></table>"
+        ))
+    };
+    assert_eq!(table("", "class=r"), [(0, 30, 100, 30)]);
+    assert_eq!(table("class=r", ""), [(0, 0, 100, 60)]);
+    let moved = "class=r style='left: 7px; top: -4px'";
+    assert_eq!(table("", moved), [(7, 26, 100, 30)]);
+    assert_eq!(table(moved, moved), [(14, 22, 100, 30)]);
 }

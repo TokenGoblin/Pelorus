@@ -187,6 +187,28 @@ fn scroll_a_box_scrolls_what_is_in_it() {
     assert_eq!(p.document(), (800, 910));
 }
 
+/// css-overflow-3 section 3.1: `clip` along one axis leaves the other as it is, and what
+/// shows past the box along that one can be scrolled to.
+#[test]
+fn scroll_a_box_can_clip_along_one_axis() {
+    let along = |axis: &str| {
+        page(
+            &format!("<div id=box style='overflow-{axis}: clip'><div id=in></div></div>"),
+            "#box { width: 100px; height: 50px } #in { width: 2000px; height: 3000px }",
+        )
+    };
+    let p = along("x");
+    let scroll = p.tree.scroll();
+    assert_eq!(scroll.clip_of(p.frag("in")), Some(p.frag("box")));
+    assert_eq!(scroll.clips_along(p.frag("box")), (true, false));
+    assert_eq!(p.document(), (800, 3000));
+    let p = along("y");
+    let scroll = p.tree.scroll();
+    assert_eq!(scroll.clips_along(p.frag("box")), (false, true));
+    assert_eq!(p.document().0, 2000);
+    assert!(p.document().1 < 3000);
+}
+
 /// css-overflow-3 section 2.2: one can scroll to the end of the tracks of a grid, with
 /// nothing in them too.
 #[test]
@@ -307,7 +329,7 @@ fn scroll_a_sticky_box_sticks_to_the_nearest_scroller() {
 }
 
 #[test]
-fn scroll_a_sticky_grid_item_stays_in_its_area() {
+fn scroll_a_sticky_grid_item_stays_in_the_grid() {
     let p = page(
         "<div id=g><div id=side></div><div id=main></div><div id=foot></div></div>
          <div id=rest></div>",
@@ -318,8 +340,8 @@ fn scroll_a_sticky_grid_item_stays_in_its_area() {
     );
     let y = |scroll: i32| p.seen("side", (0, scroll), &[]).1;
     assert_eq!((y(0), y(500), y(900)), (0, 0, 0));
-    // The first row ends at 1000, above the footer.
-    assert_eq!(y(950), -50);
+    // The first row ends at 1000, and the grid at 1300.
+    assert_eq!((y(950), y(1250)), (0, -50));
 }
 
 #[test]

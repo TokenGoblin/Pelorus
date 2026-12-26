@@ -149,7 +149,8 @@ fn seen(tree: &FragmentTree, id: FragmentId) -> Option<(&Fragment, Part)> {
     }
     let own = Area::of(tree, id);
     let mut part = (own.top, own.bottom);
-    if let Some(clip) = tree.scroll().clip_of(id) {
+    let clips = std::iter::successors(tree.scroll().clip_of(id), |c| tree.scroll().clip_of(*c));
+    if let Some(clip) = { clips }.find(|c| tree.scroll().clips_along(*c).1) {
         let clip = Area::of(tree, clip);
         part = (part.0.max(clip.top), part.1.min(clip.bottom));
     }

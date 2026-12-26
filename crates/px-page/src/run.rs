@@ -891,7 +891,7 @@ impl Outside for Around {
         })
     }
 
-    fn cut_by(&mut self, node: NodeId) -> Vec<NodeId> {
+    fn cut_by(&mut self, node: NodeId) -> Vec<(NodeId, (bool, bool))> {
         self.page(Vec::new(), |p| {
             p.lay_out();
             let kept = p.laid.as_ref().map(|l| &l.kept);

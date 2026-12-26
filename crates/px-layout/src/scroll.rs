@@ -204,6 +204,8 @@ pub struct ScrollTree {
     held: (bool, bool),
     /// How far right and down what is in a box reaches, for those that it reaches past.
     past: BTreeMap<FragmentId, (Au, Au)>,
+    /// Those that clip along one of their axes only: whether across, and whether down.
+    one_way: BTreeMap<FragmentId, (bool, bool)>,
 }
 
 impl ScrollTree {
@@ -226,7 +228,8 @@ impl ScrollTree {
             })
         };
         format!(
-            "{:?} {:?} {:?} {:?} {:?} {:?}",
+            "{:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+            self.clips_along(f),
             p.own,
             p.content,
             space(p.own),
@@ -265,6 +268,12 @@ impl ScrollTree {
     #[must_use]
     pub fn clip_of(&self, f: FragmentId) -> Option<FragmentId> {
         self.place(f).clip
+    }
+
+    /// Along which axes a box that clips does: across, and down.
+    #[must_use]
+    pub fn clips_along(&self, f: FragmentId) -> (bool, bool) {
+        self.one_way.get(&f).copied().unwrap_or((true, true))
     }
 
     fn place(&self, f: FragmentId) -> Place {
@@ -566,7 +575,6 @@ pub(crate) struct Inputs<'a, 'd> {
     pub out_of_flow: &'a dyn Fn(FragmentId) -> Option<(FragmentId, bool)>,
     /// The edges of a box, with its block-axis margins as they collapsed.
     pub edges: &'a dyn Fn(FragmentId) -> Edges,
-    pub grid_areas: &'a GridAreas,
     /// How far left, right and down the tracks of a grid go, from its border box: one scrolls
     /// to their ends, whatever is in them.
     pub grid_ends: &'a dyn Fn(FragmentId) -> Option<(Au, Au, Au)>,
@@ -602,6 +610,7 @@ pub(crate) fn build(tree: &FragmentTree, inputs: &Inputs<'_, '_>) -> ScrollTree 
                 (held(s.clone_overflow_x()), held(s.clone_overflow_y()))
             }),
         past: facts.past(tree),
+        one_way: facts.one_way(&order),
     };
     // The scrolling space each space is in, or is.
     let mut ports = vec![SpaceId::VIEWPORT, SpaceId::DOCUMENT];
@@ -679,6 +688,8 @@ struct Fact {
     /// It clips what is in it; and, if it is a scroll container, whether the reader
     /// can scroll it along each axis.
     clips: Option<Option<(bool, bool)>>,
+    /// Along which of its axes it clips.
+    cuts: (bool, bool),
     /// How far right and down what is in it reaches.
     inside: Option<(Au, Au)>,
     /// How far left.
@@ -741,6 +752,10 @@ impl Facts {
             // `clip` and `visible` go together, and so do the other three.
             let scrolls = !matches!(x, Overflow::Clip | Overflow::Visible);
             fact.clips = Some(scrolls.then_some((hand(x), hand(y))));
+            fact.cuts = (
+                x != Overflow::Visible || apart,
+                y != Overflow::Visible || apart,
+            );
         }
         Self { of }
     }
@@ -787,7 +802,7 @@ impl Facts {
             let mut reach = (own.right, own.bottom);
             let mut flow = reach;
             let mut left = own.left;
-            if fact.clips.is_none()
+            if !fact.cuts.0
                 && let Some(inside) = fact.left
             {
                 left = left.min(inside);
@@ -799,14 +814,18 @@ impl Facts {
                 flow.0 = flow.0.max(end);
                 empty = false;
             }
-            if fact.clips.is_none()
+            if fact.cuts != (true, true)
                 && let Some(inside) = fact.inside
             {
-                reach = if empty {
-                    inside
-                } else {
-                    (reach.0.max(inside.0), reach.1.max(inside.1))
-                };
+                if empty && fact.clips.is_none() {
+                    reach = inside;
+                }
+                if !fact.cuts.0 {
+                    reach.0 = reach.0.max(inside.0);
+                }
+                if !fact.cuts.1 {
+                    reach.1 = reach.1.max(inside.1);
+                }
                 empty = false;
             }
             if empty || matches!(fact.out_of_flow, Some((b, true)) if b == root) {
@@ -856,6 +875,14 @@ impl Facts {
         past.collect()
     }
 
+    fn one_way(&self, order: &[FragmentId]) -> BTreeMap<FragmentId, (bool, bool)> {
+        let ways = order.iter().filter_map(|f| {
+            let fact = self.of.get(f.index())?;
+            (fact.clips.is_some() && fact.cuts != (true, true)).then_some((*f, fact.cuts))
+        });
+        ways.collect()
+    }
+
     fn document(
         &self,
         tree: &FragmentTree,
@@ -884,7 +911,19 @@ fn sticky(
     style: &ComputedValues,
     port: SpaceId,
 ) -> Sticky {
-    let margin = (inputs.edges)(f).margin;
+    let mut margin = (inputs.edges)(f).margin;
+    // What one that is `auto` came to is room that it may take.
+    let auto = |m: &style::values::computed::Margin| {
+        matches!(m, style::values::generics::length::GenericMargin::Auto)
+    };
+    for (own, said) in [
+        (&mut margin.inline_start, &style.get_margin().margin_left),
+        (&mut margin.inline_end, &style.get_margin().margin_right),
+    ] {
+        if auto(said) {
+            *own = Au(0);
+        }
+    }
     let own = Area::of(tree, f);
     let port_size = out.scroller(port).map_or(inputs.viewport, |b| {
         LogicalSize::new(b.port.right - b.port.left, b.port.bottom - b.port.top)
@@ -895,38 +934,34 @@ fn sticky(
     };
     let fact = |f: FragmentId| facts.of.get(f.index()).copied().unwrap_or_default();
     let mut parent = fact(f).parent;
-    let within = if let Some(area) = inputs.grid_areas.get(&f)
-        && let Some(p) = parent.and_then(|p| tree.get(p))
-    {
-        area.shifted((p.inline_offset, p.block_offset))
-    } else {
-        // A cell, row or row group stays inside its table.
-        if crate::table::is_internal(style) {
-            for _ in 0..TABLE_DEPTH {
-                let up = parent.filter(|p| {
-                    fact(*p)
-                        .style(tree, inputs, *p)
-                        .is_some_and(|s| crate::table::is_internal(&s))
-                });
-                match up {
-                    Some(p) => parent = fact(p).parent,
-                    None => break,
-                }
+    // For an item of a grid too this is the grid, and not its own part of that, as it is in
+    // all other browsers: the headings of a table that is made of a grid stay with it.
+    // A cell, row or row group stays inside its table.
+    if crate::table::is_internal(style) {
+        for _ in 0..TABLE_DEPTH {
+            let up = parent.filter(|p| {
+                fact(*p)
+                    .style(tree, inputs, *p)
+                    .is_some_and(|s| crate::table::is_internal(&s))
+            });
+            match up {
+                Some(p) => parent = fact(p).parent,
+                None => break,
             }
         }
-        parent.map_or(own, |p| {
-            let e = (inputs.edges)(p);
-            let mut area = Area::of(tree, p).inset(e.border);
-            // Straight inside its scroller, it has the whole of what scrolls.
-            if matches!(fact(p).clips, Some(Some(_)))
-                && let Some((right, bottom)) = fact(p).inside
-            {
-                area.right = area.right.max(right);
-                area.bottom = area.bottom.max(bottom);
-            }
-            area.inset(e.padding)
-        })
-    };
+    }
+    let within = parent.map_or(own, |p| {
+        let e = (inputs.edges)(p);
+        let mut area = Area::of(tree, p).inset(e.border);
+        // Straight inside its scroller, it has the whole of what scrolls.
+        if matches!(fact(p).clips, Some(Some(_)))
+            && let Some((right, bottom)) = fact(p).inside
+        {
+            area.right = area.right.max(right);
+            area.bottom = area.bottom.max(bottom);
+        }
+        area.inset(e.padding)
+    });
     Sticky {
         area: Area {
             left: own.left - margin.inline_start,
