@@ -110,6 +110,7 @@ pub use fetch::{Answer, AnswerKind, Asked, Cached, Redirect, Referrer};
 pub use framed::Whom;
 pub use host::{CanvasLineCap, CanvasLineJoin};
 pub use idb::Shelf;
+pub use kin::Beside;
 pub use locks::{There as LockThere, Wish as LockWish};
 pub use modules::{How, Import};
 pub(crate) use modules::{Loader, Modules};
@@ -544,6 +545,11 @@ pub trait Outside: Easel {
     /// its way there.
     fn blank(&mut self, frame: NodeId, around: Vec<Option<u32>>, early: bool) -> Option<Blank> {
         let _ = (frame, around, early);
+        None
+    }
+    /// The number of the scripts of a page that the window said is beside this one.
+    fn scripts_of(&mut self, page: u64) -> Option<u32> {
+        let _ = page;
         None
     }
     /// Put an empty page of the page's own origin into the window that its script has just
@@ -1385,6 +1391,15 @@ impl ScriptHost for Page {
 
     fn look_into(&mut self, index: u32, generation: u32) -> Option<u32> {
         self.reach_by(index, generation)
+    }
+
+    fn frame_there(
+        &mut self,
+        index: u32,
+        _: u32,
+        at: Result<u32, String>,
+    ) -> Option<(u32, NonZeroU32, &'static str)> {
+        self.frame_beside(index, at)
     }
 
     fn take_in(

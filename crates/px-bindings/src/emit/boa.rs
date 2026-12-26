@@ -2071,6 +2071,12 @@ const HOST_QUESTIONS: &str = r#"    /// The most derived interface of the object
     fn look_into(&mut self, index: u32, generation: u32) -> Option<u32> {
         self.stands_for(index, generation)
     }
+    /// The window of a frame that is in the page in this window, by its number or its name,
+    /// with the interface it has, as far as that is to be known.
+    fn frame_there(&mut self, index: u32, generation: u32, at: Result<u32, String>) -> Option<(u32, NonZeroU32, &'static str)> {
+        let _ = (index, generation, at);
+        None
+    }
     /// A node or an event of another host becomes one of this one, or is copied.
     fn take_in(ctx: &mut Context, from: (&Rc<RefCell<Self>>, &Glue), to: &Rc<RefCell<Self>>, which: (u32, NonZeroU32), copy: bool) -> JsResult<(u32, NonZeroU32)> {
         let _ = (ctx, from, to, which, copy);

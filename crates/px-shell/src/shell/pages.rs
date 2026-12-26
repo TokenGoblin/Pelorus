@@ -152,6 +152,8 @@ pub(super) struct Doc {
     pub(super) next: Next,
     /// The pages that have sent it a message and that it could reach in no other way.
     pub(super) known: Vec<DocId>,
+    /// What it was told of the pages beside it, by how far around it the one is that they are in.
+    pub(super) beside: BTreeMap<u8, Vec<px_ipc::page::Beside>>,
     /// The tabs that its scripts opened, by the numbers they gave them.
     pub opened: BTreeMap<u32, TabId>,
     /// How many bytes of messages it has been given and may not have read.
@@ -340,6 +342,9 @@ impl Shell {
             self.drop_frames(d.frames);
             self.is_gone_from_site(doc);
             self.opener_is_gone(doc);
+            if let Some((around, _)) = d.inside {
+                self.tell_beside(around);
+            }
         }
         self.held.take_if(|d| *d == doc);
         self.pointed.take_if(|d| *d == doc);
@@ -1317,6 +1322,7 @@ impl Doc {
             order: Vec::new(),
             next: Next::default(),
             known: Vec::new(),
+            beside: BTreeMap::new(),
             opened: BTreeMap::new(),
             unread: 0,
             turned: (0, 0),

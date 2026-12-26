@@ -87,6 +87,8 @@ pub(crate) struct Live {
     pub told_focus: Option<NodeId>,
     /// The page is being asked about what a form sends, and sends none meanwhile.
     pub gathering: bool,
+    /// The pages of its origin in the frames of those around it.
+    pub beside: std::collections::BTreeMap<u8, Vec<px_script::Beside>>,
     pub selectors: Selectors,
     states: Option<States>,
     /// The site's cookies, as scripts see them.

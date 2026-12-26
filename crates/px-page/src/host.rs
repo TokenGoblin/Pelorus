@@ -221,6 +221,9 @@ impl Host {
                 opens,
                 number,
             } => self.near = Some((page, opens, number)),
+            ToPage::Beside { page, around, all } => on(page, &mut |v| {
+                v.are_beside(around, all.as_slice());
+            }),
             ToPage::Closed { page, whom } => on(page, &mut |v| v.window_closed(whom)),
             ToPage::Posted {
                 page,

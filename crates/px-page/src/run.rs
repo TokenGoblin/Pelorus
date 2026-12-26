@@ -148,6 +148,9 @@ impl Scripts {
             if let Some((around, frame)) = of.and_then(|of| kin::around(&means.kin, of)) {
                 host.is_within(around, Some(frame));
             }
+            if !live.beside.is_empty() {
+                host.are_beside(live.beside.clone());
+            }
             if let Some((by, window)) = place.near
                 && let Some(by) = kin::scripts_of(&means.kin, by)
             {
@@ -1116,6 +1119,10 @@ impl Outside for Around {
     fn blank(&mut self, frame: NodeId, around: Vec<Option<u32>>, early: bool) -> Option<Blank> {
         let of = (frame, early);
         self.page(None, |p| kin::blank(p, &self.2, &self.1, of, around))
+    }
+
+    fn scripts_of(&mut self, page: u64) -> Option<u32> {
+        kin::scripts_of(&self.1.kin, PageId(page))
     }
 
     fn blank_window(&mut self, number: u32, name: &str, by: u32) -> Option<u32> {

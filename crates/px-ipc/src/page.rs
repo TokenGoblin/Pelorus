@@ -1029,6 +1029,25 @@ pub enum ToPage {
         opens: PageId,
         number: u32,
     },
+    /// Which frames are in the page so many around this one, of those that have a page of this
+    /// one's origin. The others are not told of.
+    Beside {
+        /// The page, which is in a frame.
+        page: PageId,
+        around: u8,
+        all: Bounded<Beside, MAX_FRAMES>,
+    },
+}
+
+/// A page beside another in the same tab, of its origin and in its process.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Beside {
+    /// Which.
+    pub page: PageId,
+    /// How the other knows it ([`Whom::Known`]); `None` for the other itself.
+    pub known: Option<u32>,
+    /// The name of its frame.
+    pub name: ShortText,
 }
 
 /// How much of an answer a script may see. The other side has taken the rest away.
@@ -1998,6 +2017,7 @@ impl ToPage {
             | Self::Posted { page, .. }
             | Self::Closed { page, .. }
             | Self::Near { page, .. }
+            | Self::Beside { page, .. }
             | Self::Stop { page }
             | Self::Show { page, .. }
             | Self::Place { page, .. }

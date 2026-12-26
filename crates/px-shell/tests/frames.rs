@@ -1283,6 +1283,46 @@ fn a_page_of_the_same_site_in_an_opened_window_is_reached_and_reaches_back() {
     assert_eq!(asked, 2);
 }
 
+/// The fields for a card are each a frame of whoever takes the payment. They find each other in
+/// the shop's page, which is not theirs. A stranger there sees none of them.
+#[test]
+fn frames_of_one_site_find_each_other_in_a_page_of_another() {
+    let shop = page(
+        "<title>shop</title><iframe name=number src=//pay.test/number></iframe>\
+         <iframe name=other src=//d.test/other></iframe><iframe name=code src=//pay.test/code></iframe>\
+         <script>const all = []; onmessage = e => { all.push(e.data);\
+         document.title = all.sort().join(' ') }</script>",
+    );
+    let look = "const f = parent.frames; const seen = [f.length, !!f[0], !!f[1], !!f[2], !!f.number,\
+        'code' in f, !!f.nothing].join()";
+    let number = format!(
+        "<script>window.kept = 7; onmessage = e => {{ {look};\
+           top.postMessage('number ' + [seen, f[0] === window, f.code === e.source, e.data, f.code.kept], '*') }}\
+         </script>"
+    );
+    // It tells everybody, as those do that do not know who is who.
+    let code = "<script>window.kept = 8; const t = setInterval(() => { if (!parent.frames.number) return;\
+        clearInterval(t); for (let i = 0, w; w = parent.frames[i]; i++) if (w !== window)\
+          w.postMessage('to ' + w.kept, '*') }, 5)</script>";
+    let other = format!(
+        "<script>setTimeout(() => {{ {look}; top.postMessage('other ' + seen, '*') }}, 60)</script>"
+    );
+    let (addr, _) = serve(&[
+        ("a.test/", "", &shop),
+        ("pay.test/number", "", &number),
+        ("pay.test/code", "", code),
+        ("d.test/other", "", &other),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    std::thread::sleep(Duration::from_millis(80));
+    r.settle();
+    assert_eq!(
+        r.tabs().0,
+        ["number 2,true,true,false,true,true,false,true,true,to 7,8 \
+          other 1,true,false,false,false,false,false"]
+    );
+}
+
 #[test]
 fn a_page_behind_another_is_still_heard() {
     let shop = "<title>shop</title><a id=go>in</a><script>go.onclick = () => {\

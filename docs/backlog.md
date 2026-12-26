@@ -2225,3 +2225,5 @@ ones that sites miss most first:
   so of such levels a box may keep the width it would have without the float.
 - A box that contains its floats and is wider than the room beside one, by a stated width, goes
   below it as it should. One with `min-width` alone does so only by what it comes to.
+- A window opened by a page does not see the frames of that page that are of its origin
+  (`opener.top.frames`, ADR 131), so payment libraries that look for them there wait in vain.

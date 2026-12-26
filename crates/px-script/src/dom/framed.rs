@@ -339,9 +339,13 @@ impl host::FramedWindowHost for Page {
         })
     }
 
-    fn length(&mut self, _: H<FramedWindow>) -> R<u32> {
-        // How many frames another site has is a way to tell what its reader sees there.
-        Ok(0)
+    fn length(&mut self, this: H<FramedWindow>) -> R<u32> {
+        // How many frames another site has is a way to tell what its reader sees there. So it
+        // is told of those only that are of whoever asks.
+        Ok(match whom(this)? {
+            Whom::Around(n) => u32::try_from(self.frames_around(n)).unwrap_or(u32::MAX),
+            _ => 0,
+        })
     }
 
     fn location(&mut self, this: H<FramedWindow>) -> R<H<FramedLocation>> {

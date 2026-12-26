@@ -1191,12 +1191,43 @@ fn over_get<H: ScriptHost>(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> 
     {
         return Ok(target.into());
     }
+    if there.is_none()
+        && let Some(frame) = frame_in::<H>(ctx, &target, &key)?
+    {
+        return Ok(frame);
+    }
     there.unwrap_or(target).get(key, ctx)
+}
+
+/// A frame of the page in a window of another page, by its number there or its name: see
+/// `ScriptHost::frame_there`.
+#[allow(dead_code)]
+fn frame_in<H: ScriptHost>(ctx: &mut Context, window: &JsObject, key: &PropertyKey) -> JsResult<Option<JsValue>> {
+    let at = match key {
+        PropertyKey::Index(i) => Ok(i.get()),
+        PropertyKey::String(s) if !window.has_property(key.clone(), ctx)? => Err(s.to_std_string_lossy()),
+        _ => return Ok(None),
+    };
+    let Some((index, generation, _, whose)) = window.downcast_ref::<Wrapped>().map(|d| *d) else {
+        return Ok(None);
+    };
+    let Some(host) = host_numbered::<H>(whose) else {
+        return Ok(None);
+    };
+    let frame = host.borrow_mut().frame_there(index, generation, at);
+    let Some((index, generation, interface)) = frame else {
+        return Ok(None);
+    };
+    let window = over_there(ctx, whose, |ctx| wrap::<H, ()>(ctx, interface, rt::Handle::new(index, generation)))?;
+    Ok(Some(window))
 }
 
 #[allow(dead_code)]
 fn over_has<H: ScriptHost>(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let (target, key, there) = over::<H>(ctx, args)?;
+    if there.is_none() && frame_in::<H>(ctx, &target, &key)?.is_some() {
+        return Ok(true.into());
+    }
     Ok(there.unwrap_or(target).has_property(key, ctx)?.into())
 }
 
@@ -2477,6 +2508,12 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     /// [`ScriptHost::stands_for`], for somebody who looks into it now.
     fn look_into(&mut self, index: u32, generation: u32) -> Option<u32> {
         self.stands_for(index, generation)
+    }
+    /// The window of a frame that is in the page in this window, by its number or its name,
+    /// with the interface it has, as far as that is to be known.
+    fn frame_there(&mut self, index: u32, generation: u32, at: Result<u32, String>) -> Option<(u32, NonZeroU32, &'static str)> {
+        let _ = (index, generation, at);
+        None
     }
     /// A node or an event of another host becomes one of this one, or is copied.
     fn take_in(ctx: &mut Context, from: (&Rc<RefCell<Self>>, &Glue), to: &Rc<RefCell<Self>>, which: (u32, NonZeroU32), copy: bool) -> JsResult<(u32, NonZeroU32)> {

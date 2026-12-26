@@ -312,6 +312,18 @@ impl View {
         }
     }
 
+    /// These are in frames of the page so many around it.
+    pub(crate) fn are_beside(&mut self, around: u8, all: &[px_ipc::page::Beside]) {
+        let all = all.iter().map(|b| px_script::Beside {
+            page: b.page.0,
+            known: b.known,
+            name: b.name.as_str().to_owned(),
+        });
+        self.live.beside.insert(around, all.collect());
+        let all = self.live.beside.clone();
+        self.with_scripts(|h| h.are_beside(all));
+    }
+
     /// It is in the window that a page of its origin opened by this number.
     pub(crate) fn is_near(&mut self, to: Option<(PageId, u32)>) {
         self.load.near = to;
