@@ -353,6 +353,9 @@ impl Motion {
     /// When the next one begins or ends that is waited for, in seconds on the page's clock.
     #[must_use]
     pub fn next(&self) -> Option<f64> {
+        if !self.told.borrow().is_empty() {
+            return Some(0.0);
+        }
         let done = self.done.borrow();
         let sets = self.sets.sets.read();
         let mut out: Option<f64> = None;

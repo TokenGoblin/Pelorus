@@ -22,7 +22,7 @@ use style::values::computed::{BorderStyle, ZIndex};
 use style::values::generics::length::GenericLengthPercentageOrAuto as OrAuto;
 use style::values::generics::text::GenericTextDecorationLength as Thickness;
 
-use crate::image_style::{LenPct, len_pct};
+use crate::image_style::{LenPct, RefBox, len_pct};
 use crate::view::Dom;
 
 /// Non-premultiplied sRGB, 8 bits per channel: `[r, g, b, a]`.
@@ -708,6 +708,18 @@ fn says(
     style.is_some_and(|s| f(s))
 }
 
+/// Whether the background of the root element, or of the body in its place, is that of the whole
+/// page: not if it has no box, or keeps what it has to itself (CSS Backgrounds 3, section 2.11).
+#[must_use]
+pub fn is_seen_behind_all(root: &crate::view::StyleRoot, id: NodeId) -> bool {
+    use style::values::specified::box_::Contain;
+    says(root, id, |s| {
+        let d = s.clone_display();
+        let has_box = !d.is_none() && !d.is_contents();
+        has_box && s.get_box().contain == Contain::empty()
+    })
+}
+
 /// Whether an element is a part of lines and no box in them.
 #[must_use]
 pub fn is_inline(root: &crate::view::StyleRoot, id: NodeId) -> bool {
@@ -800,13 +812,11 @@ const SQUIRCLE: CornerKind = CornerKind::Convex(64);
 #[must_use]
 pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
     let b = style.get_border();
-    let clip = {
-        use style::properties::longhands::background_clip::single_value::computed_value::T as Clip;
-        match style.get_background().background_clip.0.last() {
-            Some(Clip::PaddingBox) => BackgroundClip::PaddingBox,
-            Some(Clip::ContentBox) => BackgroundClip::ContentBox,
-            _ => BackgroundClip::BorderBox,
-        }
+    let on = crate::image_style::clip_of_color(style);
+    let clip = match on {
+        Some(RefBox::Padding) => BackgroundClip::PaddingBox,
+        Some(RefBox::Content) => BackgroundClip::ContentBox,
+        _ => BackgroundClip::BorderBox,
     };
     let look = std::cell::OnceCell::new();
     let keeps_look = || *look.get_or_init(|| crate::controls::keeps_look(style));
@@ -876,7 +886,7 @@ pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
         ),
         resizes: crate::lacking::resizes(style) != (false, false),
         text_stroke: crate::lacking::text_stroke(style).map(|(w, c)| (w, rgba(c))),
-        background_on_text: crate::lacking::on_text(style),
+        background_on_text: on.is_none(),
         has_text_shadows: !style.get_inherited_text().text_shadow.0.is_empty(),
         // Rounded like a colour's alpha, and never up to opaque: a stacking
         // context stays one.

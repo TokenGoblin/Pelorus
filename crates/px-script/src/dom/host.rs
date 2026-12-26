@@ -3953,6 +3953,8 @@ pub trait DocumentHost: NodeHost {
     fn caret_range_from_point(&mut self, this: rt::Handle<Document>, x: i32, y: i32) -> rt::HostResult<::std::option::Option<rt::Handle<Range>>>;
     /// Operation.
     fn clear(&mut self, this: rt::Handle<Document>) -> rt::HostResult<()>;
+    /// Static operation.
+    fn parse_html_unsafe(&mut self, html: DOMString) -> rt::HostResult<rt::Handle<Document>>;
     /// Operation.
     fn capture_events(&mut self, this: rt::Handle<Document>) -> rt::HostResult<()>;
     /// Operation.

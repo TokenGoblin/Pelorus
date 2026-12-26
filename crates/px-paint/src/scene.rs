@@ -175,9 +175,9 @@ impl Scene {
         }
     }
 
-    /// The items between these moved with the window, among those of a box in `space`.
-    pub(crate) fn mark_still(&mut self, still: Range<usize>, space: SpaceId) {
-        for (end, space) in [(still.start, space), (still.end, SpaceId::VIEWPORT)] {
+    /// The items between these move with `to`, among those of a box in `space`.
+    pub(crate) fn mark_apart(&mut self, own: Range<usize>, space: SpaceId, to: SpaceId) {
+        for (end, space) in [(own.start, space), (own.end, to)] {
             match self.runs.last_mut() {
                 Some((e, s)) if *s == space => *e = end.max(*e),
                 Some((e, _)) if *e >= end => {}

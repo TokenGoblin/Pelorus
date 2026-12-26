@@ -2228,6 +2228,7 @@ partial interface Document {
   attribute [LegacyNullToEmptyString] DOMString alinkColor;
   attribute [LegacyNullToEmptyString] DOMString bgColor;
   undefined clear();
+  static Document parseHTMLUnsafe(DOMString html);
   undefined captureEvents();
   undefined releaseEvents();
   boolean queryCommandIndeterm(DOMString commandId);

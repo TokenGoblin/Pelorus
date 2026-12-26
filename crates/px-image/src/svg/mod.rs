@@ -86,6 +86,24 @@ pub const MAX_SOURCE_BYTES: usize = 16 << 20;
 /// The size used when a document gives none (the CSS default object size).
 const DEFAULT_SIZE: (i64, i64) = (300, 150);
 
+/// The same shape in numbers that can be multiplied.
+fn simple((mut w, mut h): (i64, i64)) -> Option<(i64, i64)> {
+    while w.max(h) > 1 << 24 {
+        (w, h) = (w >> 1, h >> 1);
+    }
+    (w > 0 && h > 0).then_some((w, h))
+}
+
+/// What a drawing says of its size ([`Document::own_size`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OwnSize {
+    /// In CSS pixels.
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    /// So wide for so high.
+    pub shape: Option<(i64, i64)>,
+}
+
 /// A parsed SVG document, ready to render at any size.
 #[derive(Debug)]
 pub struct Document {
@@ -170,6 +188,26 @@ impl Document {
                 .is_some_and(|l| !l.pct && l.v.0 > 0)
         };
         view_box(root).is_none() && !(abs("width") && abs("height"))
+    }
+
+    /// What it says of its size: the width and the height, and how those go together.
+    pub fn own_size(&self) -> OwnSize {
+        let Some(root) = self.root() else {
+            return OwnSize::default();
+        };
+        let abs = |n: &str| {
+            let own = root.attr(n).and_then(parse_length);
+            own.filter(|l| !l.pct && l.v.0 >= 0).map(|l| l.v)
+        };
+        let (width, height) = (abs("width"), abs("height"));
+        let from_box = view_box(root).map(|(_, _, w, h)| (w.0, h.0));
+        let both = width.zip(height).map(|(w, h)| (w.0, h.0));
+        let px = |q: Q| u32::try_from(q.round().clamp(0, 1 << 16)).unwrap_or(0);
+        OwnSize {
+            width: width.map(px),
+            height: height.map(px),
+            shape: both.or(from_box).and_then(simple),
+        }
     }
 
     /// Whether anything is written in it, which looks another way with other fonts.

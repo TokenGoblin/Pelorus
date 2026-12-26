@@ -106,6 +106,8 @@ pub struct BgLayer {
     pub nearest: bool,
     /// `background-attachment: fixed`: it stays where it is in the window.
     pub fixed: bool,
+    /// `background-attachment: local`: it is part of what scrolls in the box.
+    pub local: bool,
     /// `background-blend-mode`: how it goes with what is under it in the box.
     pub blend: crate::effects::Blend,
     /// The padding of the box, for what goes by its content.
@@ -283,12 +285,46 @@ fn layers(style: &ComputedValues, images: &Images, lists: &Lists<'_>) -> Vec<(us
             clip: at(&lists.clips, i).copied().unwrap_or(RefBox::Border),
             nearest: nearest_of(style),
             fixed: false,
+            local: false,
             blend: crate::effects::Blend::Normal,
             padding,
         };
         out.push((i, layer));
     }
     out
+}
+
+/// `background-clip` of each layer, by its place in [`crate::behind::CLIPPED`].
+fn clips_of(style: &ComputedValues) -> Vec<usize> {
+    let all = style.get_background().background_clip.0.iter();
+    let all: Vec<usize> = all.map(|c| clip_box(c) as usize).collect();
+    crate::behind::CLIPPED.entries(&all)
+}
+
+/// `background-attachment` of each layer, by its place in [`crate::behind::ATTACHED`].
+fn attached_of(style: &ComputedValues) -> Vec<usize> {
+    use style::computed_values::background_attachment::single_value::T as A;
+    let all = style.get_background().background_attachment.0.iter();
+    let all: Vec<usize> = all.map(|a| usize::from(*a == A::Fixed)).collect();
+    crate::behind::ATTACHED.entries(&all)
+}
+
+/// Which box the colour of a background goes to, or its letters only.
+pub(crate) fn clip_of_color(style: &ComputedValues) -> Option<RefBox> {
+    let last = style.get_background().background_image.0.len();
+    let last = last.saturating_sub(1);
+    // With what scrolls in the box it is seen where that is.
+    let scrolls = || {
+        crate::behind::entry(&attached_of(style), last) == 2
+            && style.get_box().clone_overflow_x() != style::values::computed::Overflow::Visible
+    };
+    match crate::behind::entry(&clips_of(style), last) {
+        0 if scrolls() => Some(RefBox::Padding),
+        0 => Some(RefBox::Border),
+        1 => Some(RefBox::Padding),
+        2 => Some(RefBox::Content),
+        _ => None,
+    }
 }
 
 fn clip_box(c: &style::values::specified::background::BackgroundClip) -> RefBox {
@@ -320,14 +356,16 @@ pub fn background_layers_of(style: &ComputedValues) -> Vec<BgLayer> {
                 O::PaddingBox => RefBox::Padding,
             })
             .collect(),
-        clips: bg.background_clip.0.iter().map(clip_box).collect(),
+        clips: { clips_of(style).into_iter() }
+            .map(|c| match c {
+                1 => RefBox::Padding,
+                2 => RefBox::Content,
+                _ => RefBox::Border,
+            })
+            .collect(),
     };
     let all = layers(style, &bg.background_image.0, &lists);
-    let fixed = |i: usize| {
-        use style::computed_values::background_attachment::single_value::T as A;
-        let all = &bg.background_attachment.0;
-        all.get(i % all.len().max(1)) == Some(&A::Fixed)
-    };
+    let attached = attached_of(style);
     let blends = &bg.background_blend_mode.0;
     let blend = |i: usize| {
         let own = blends.get(i % blends.len().max(1));
@@ -335,7 +373,8 @@ pub fn background_layers_of(style: &ComputedValues) -> Vec<BgLayer> {
     };
     all.into_iter()
         .map(|(i, l)| BgLayer {
-            fixed: fixed(i),
+            fixed: crate::behind::entry(&attached, i) == 1,
+            local: crate::behind::entry(&attached, i) == 2,
             blend: blend(i),
             ..l
         })

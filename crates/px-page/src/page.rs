@@ -61,7 +61,13 @@ impl Document {
     /// Read a whole document. `None` for one that nests past all measure.
     #[must_use]
     pub fn read(source: &str, scripting: bool) -> Option<Document> {
-        let dom = px_dom::parse_with(source, px_dom::ParseOptions { scripting });
+        let dom = px_dom::parse_with(
+            source,
+            px_dom::ParseOptions {
+                scripting,
+                ..Default::default()
+            },
+        );
         (!dom.abandoned).then(|| Document {
             quirks: px_css::engine::quirks_mode_of(&dom),
             arena: Rc::new(RefCell::new(dom.arena)),

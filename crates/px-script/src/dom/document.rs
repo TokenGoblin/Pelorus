@@ -229,11 +229,17 @@ impl Page {
     }
 
     /// A whole document of its own, of text.
-    pub fn read_document(&mut self, html: &str) -> R<NodeId> {
-        let read = px_dom::parse_with(html, px_dom::ParseOptions { scripting: false });
+    pub fn read_document(&mut self, html: &str, shadows: bool) -> R<NodeId> {
+        let options = px_dom::ParseOptions {
+            scripting: false,
+            shadows,
+        };
+        let read = px_dom::parse_with(html, options);
+        // One that may have them is of no address (HTML, "`parseHTMLUnsafe`").
+        let at = (!shadows).then(|| self.address.clone());
         let other = Other {
             quirks: read.is_quirks(),
-            ..Other::html(Some(self.address.clone()))
+            ..Other::html(at)
         };
         self.take_document(&read.arena, other)
     }
@@ -337,6 +343,10 @@ impl host::DocumentHost for Page {
     fn clear(&mut self, _: H<Document>) -> R<()> {
         // Nothing, as the standard has it, and so do the next two.
         Ok(())
+    }
+
+    fn parse_html_unsafe(&mut self, html: String) -> R<H<Document>> {
+        Ok(on(self.read_document(&html, true)?))
     }
 
     fn capture_events(&mut self, _: H<Document>) -> R<()> {
@@ -1090,7 +1100,7 @@ impl host::DOMParserHost for Page {
         kind: host::DOMParserSupportedType,
     ) -> R<H<Document>> {
         if kind == host::DOMParserSupportedType::TextHtml {
-            return Ok(on(self.read_document(&text)?));
+            return Ok(on(self.read_document(&text, false)?));
         }
         let other = Other::xml(kind.as_idl_str(), Some(self.address.clone()));
         match px_dom::xml::read_xml(&text) {

@@ -276,7 +276,13 @@ fn page_fonts(
 fn render(root: &Path, path: &Path, dark: bool) -> Result<px_paint::Canvas, String> {
     let source = std::fs::read_to_string(path).map_err(|e| format!("read: {e}"))?;
     // No script runs here, as in the browser shell: `<noscript>` is markup.
-    let dom = px_dom::parse_with(&source, px_dom::ParseOptions { scripting: false });
+    let dom = px_dom::parse_with(
+        &source,
+        px_dom::ParseOptions {
+            scripting: false,
+            ..Default::default()
+        },
+    );
     if dom.abandoned {
         return Err("parse abandoned".into());
     }

@@ -104,7 +104,6 @@ use px_layout::fragment::{FragmentId, FragmentKind, FragmentTree};
 use px_layout::geom::{Au, px};
 use px_layout::scroll::SpaceId;
 use px_layout::turn::Turn;
-use std::ops::Range;
 
 mod effects;
 mod frame;
@@ -782,7 +781,6 @@ fn emit_ops(
                     };
                     let shape = shadow_edge(rect, &style, (left, right));
                     push_shadows(list, &shadows, false, shape);
-                    let mut stay = Vec::new();
                     // In a box that is turned it scrolls after all (CSS Transforms 1, section 3).
                     let scrolls = scene.is_turned()
                         || style.background_on_text
@@ -794,6 +792,23 @@ fn emit_ops(
                         width,
                         height,
                     });
+                    let within = tree.scroll().inside(id);
+                    let scroller = tree.scroll().scroller(within).filter(|b| b.fragment == id);
+                    let content = scroller.map(|b| Rect {
+                        x: if b.rtl {
+                            b.port.right - b.content.inline
+                        } else {
+                            b.port.left
+                        },
+                        y: b.port.top,
+                        width: b.content.inline,
+                        height: b.content.block,
+                    });
+                    let mut apart = imgpaint::Apart {
+                        window,
+                        content: content.filter(|_| !style.background_on_text),
+                        ..imgpaint::Apart::default()
+                    };
                     let list = &mut scene.list;
                     let (mut layers, content) = image_items(
                         list,
@@ -802,7 +817,7 @@ fn emit_ops(
                         &style,
                         skip_bg,
                         styles,
-                        (window, &mut stay),
+                        &mut apart,
                     );
                     let mut inset = DisplayList::new();
                     push_shadows(
@@ -876,9 +891,10 @@ fn emit_ops(
                     if let Some(legend) = legend {
                         break_border(list, at, rect, legend);
                     }
-                    for r in stay {
-                        let still = from + r.start..from + r.end;
-                        scene.mark_still(still, tree.scroll().space_of(id));
+                    for (r, scrolls) in apart.items {
+                        let own = from + r.start..from + r.end;
+                        let to = if scrolls { within } else { SpaceId::VIEWPORT };
+                        scene.mark_apart(own, tree.scroll().space_of(id), to);
                     }
                     let list = &mut scene.list;
                     list.items.extend(around.unwrap_or_default());
@@ -1147,7 +1163,9 @@ fn push_shadows(
     inset: bool,
     edge: RoundedRect,
 ) {
-    if edge.rect.width <= Au(0) || edge.rect.height <= Au(0) {
+    // A box of nothing casts one all the same, by as much as that is spread.
+    let is_none = edge.rect.width <= Au(0) || edge.rect.height <= Au(0);
+    if inset && is_none {
         return;
     }
     for s in shadows.iter().rev().filter(|s| s.inset == inset) {
@@ -1369,7 +1387,8 @@ pub fn build_scene(
         let style_of = |n| paint_style(dom, n);
         let styles = Styles::new(&style_of, dom, images);
         // The propagated background, colour and image layers, covers the canvas.
-        let propagated = canvas_background(arena, |n| paint_style(dom, n));
+        let is_seen = |n| px_css::paint::is_seen_behind_all(style_root, n);
+        let propagated = canvas_background(arena, is_seen, |n| paint_style(dom, n));
         if let Some(node) = propagated {
             let bg = paint_style(dom, node).map_or([0; 4], |s| s.background);
             if bg[3] > 0 {
@@ -1378,9 +1397,26 @@ pub fn build_scene(
                     color: color(bg),
                 });
             }
-            let layers = px_css::image_style::background_layers(dom, node);
+            let mut layers = px_css::image_style::background_layers(dom, node);
+            // The box of the root element, which has the pictures of the body too.
+            let top = std::iter::once(&root)
+                .chain(tree.children(root))
+                .find_map(|id| {
+                    let f = tree.get(*id).filter(|f| f.node.is_some())?;
+                    let style = paint_style(dom, f.node?)?;
+                    Some((frag_rect(f), border_widths(&style), tree.padding(*id)))
+                });
+            let (own, borders, padding) = top.unwrap_or((canvas, [Au(0); 4], None));
+            let padding = padding.unwrap_or([Au(0); 4]);
+            layers.iter_mut().for_each(|l| l.padding = padding);
             let (stay, move_): (Vec<_>, Vec<_>) = layers.into_iter().partition(|l| l.fixed);
-            let items = imgpaint::canvas_items(list, canvas, &move_, (images, &styles.vectors));
+            let items = imgpaint::canvas_items(
+                list,
+                canvas,
+                (own, borders),
+                &move_,
+                (images, &styles.vectors),
+            );
             list.items.extend(items);
             if !stay.is_empty() {
                 // They are as large as the window, and stay in it.
@@ -1395,6 +1431,7 @@ pub fn build_scene(
                 let items = imgpaint::canvas_items(
                     &mut scene.list,
                     window,
+                    (window, [Au(0); 4]),
                     &stay,
                     (images, &styles.vectors),
                 );
@@ -1419,6 +1456,7 @@ pub fn build_scene(
 /// root is `html` and the body has one (CSS Backgrounds 3 section 2.11.2).
 fn canvas_background(
     arena: &Arena,
+    is_seen: impl Fn(NodeId) -> bool,
     style_of: impl Fn(NodeId) -> Option<PaintStyle>,
 ) -> Option<NodeId> {
     let name_is = |id: NodeId, name: &str| {
@@ -1434,15 +1472,15 @@ fn canvas_background(
         .children(arena.document())
         .and_then(|k| k.into_iter().find(|k| is_element(*k)))?;
     if has(root) {
-        return Some(root);
+        return Some(root).filter(|r| is_seen(*r));
     }
-    if !name_is(root, "html") {
+    if !name_is(root, "html") || !is_seen(root) {
         return None;
     }
     arena
         .children(root)
         .and_then(|k| k.into_iter().find(|k| name_is(*k, "body")))
-        .filter(|b| has(*b))
+        .filter(|b| has(*b) && is_seen(*b))
 }
 
 /// Leave out of the border just drawn, from item `at` on, what is behind a legend.
@@ -1605,7 +1643,7 @@ fn image_items(
     style: &PaintStyle,
     skip_background: bool,
     styles: &Styles<'_, '_>,
-    in_window: (Option<Rect>, &mut Vec<Range<usize>>),
+    apart: &mut imgpaint::Apart,
 ) -> (Vec<Item>, Vec<Item>) {
     let images = styles.images;
     let Some(node) = fragment
@@ -1625,7 +1663,7 @@ fn image_items(
             l.iter_mut().for_each(|l| l.padding = padding);
         }
         let pictures = (images, &styles.vectors);
-        imgpaint::background_items_in(list, rect, shape, borders, &l, pictures, in_window)
+        imgpaint::background_items_in(list, rect, shape, borders, &l, pictures, apart)
     };
     let content = match images.elements.get(&node) {
         Some(img) if fragment.kind == FragmentKind::Block => {

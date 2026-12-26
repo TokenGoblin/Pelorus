@@ -184,9 +184,6 @@ const OLD_SIZES: [(&str, &str); 7] = [
     ("-moz-available", "-webkit-fill-available"),
 ];
 
-/// `background-clip: text`, which no page asks for by this name.
-const ON_TEXT: Lacking = any("background-on-text", false, "no");
-
 /// A `filter` that names a `<filter>`, as it was written: stylo has none of those in this
 /// half. The property itself is then [`BY_NAME`], so that a later one takes its place.
 const FILTER: Lacking = any("filter-by-name", false, "none");
@@ -202,7 +199,7 @@ const BY_NAME: &str = "hue-rotate(7200deg)";
 /// Values that stylo does not know, and what they come to where they are used today: a
 /// `-webkit-box` is a block whose lines are counted, `break-word` breaks as `anywhere`
 /// does (CSS Text 3, section 5.2), and `sticky` once had a prefix.
-const VALUES: [(&str, &str, &str); 28] = [
+const VALUES: [(&str, &str, &str); 26] = [
     ("display", "-webkit-box", "display:flow-root"),
     ("display", "-webkit-inline-box", "display:inline-block"),
     ("position", "-webkit-sticky", "position:sticky"),
@@ -210,16 +207,6 @@ const VALUES: [(&str, &str, &str); 28] = [
     ("page-break-before", "always", "--\u{F8FF}break-before:page"),
     ("page-break-after", "always", "--\u{F8FF}break-after:page"),
     ("word-break", "break-word", "overflow-wrap:anywhere"),
-    (
-        "background-clip",
-        "text",
-        "--\u{F8FF}background-on-text:yes",
-    ),
-    (
-        "-webkit-background-clip",
-        "text",
-        "--\u{F8FF}background-on-text:yes",
-    ),
     // The last lines of a text are not looked at twice here, so `pretty` is as `auto`.
     (
         "text-wrap",
@@ -476,7 +463,7 @@ pub(crate) fn registrations() -> String {
         format!("@property {MARK}{name}{{syntax:\"{syntax}\";inherits:{inherits}{initial}}}")
     };
     ALL.iter()
-        .chain([&ON_TEXT, &FILTER, &TOUCHED])
+        .chain([&FILTER, &TOUCHED])
         .chain(&PAPER)
         .map(one)
         .collect()
@@ -558,6 +545,7 @@ pub(crate) fn written(mut text: String) -> String {
         }
         text.truncate(text.trim_end().len());
     }
+    crate::behind::written(&mut text);
     let text = crate::media::written(text);
     if text.contains(MARK) || text.contains(NOBODYS) {
         text.replace(MARK, "").replace(NOBODYS, "")
@@ -1157,6 +1145,9 @@ fn value_at(css: &str, name: &str, at: usize) -> Option<(Cow<'static, str>, usiz
         let long = named_filter(value)?;
         return Some((long.into(), end));
     }
+    if let Some((long, end)) = crate::behind::declared(css, name, at) {
+        return Some((long.into(), end));
+    }
     if name.eq_ignore_ascii_case("content") {
         return without_words(css, at);
     }
@@ -1329,7 +1320,7 @@ fn line_of(css: &str, at: usize) -> Option<LineOf<'_>> {
 }
 
 /// The parts of a value that have spaces between them.
-fn parts_of(value: &str) -> Vec<&str> {
+pub(crate) fn parts_of(value: &str) -> Vec<&str> {
     let (mut out, mut from, mut deep) = (Vec::new(), 0, 0);
     for (i, b) in value.bytes().enumerate() {
         match b {
@@ -1437,7 +1428,7 @@ fn scan(css: &str, at: usize, mut see: impl FnMut(usize, u8)) -> usize {
     i
 }
 
-fn end_of_value(css: &str, at: usize) -> usize {
+pub(crate) fn end_of_value(css: &str, at: usize) -> usize {
     scan(css, at, |_, _| {})
 }
 
@@ -1495,9 +1486,7 @@ fn four(kind: &str, sides: &[&str], value: &str) -> String {
 
 /// All that the cascade carries.
 fn kept() -> impl Iterator<Item = &'static Lacking> {
-    ALL.iter()
-        .chain([&ON_TEXT, &FILTER, &TOUCHED])
-        .chain(&PAPER)
+    ALL.iter().chain([&FILTER, &TOUCHED]).chain(&PAPER)
 }
 
 /// What the cascade gives a property that is ours, as text.
@@ -1748,12 +1737,6 @@ fn color(style: &ComputedValues, name: &str) -> Option<style::color::AbsoluteCol
     let color = style::values::specified::Color::parse_and_compute(&context, &mut input, None);
     let color: Color = color.ok()?;
     Some(color.resolve_to_absolute(&style.get_inherited_text().clone_color()))
-}
-
-/// Whether `background-clip` is `text`.
-#[must_use]
-pub(crate) fn on_text(style: &ComputedValues) -> bool {
-    value(style, ON_TEXT.name).is_some()
 }
 
 /// `scrollbar-color`: what the scrollbars of a box are drawn in. The second colour, that of

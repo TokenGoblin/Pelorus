@@ -2230,6 +2230,30 @@ fn what_a_script_plays_is_seen() {
     assert_eq!(w.title(), "250px 100px 150px 1150px 40 32px 32px end0.5");
 }
 
+/// Tiles that a script fades in one after the other are each where they are, though they are
+/// alike. That what moved is gone is told soon, also when nothing else moves.
+#[test]
+fn things_alike_move_each_on_their_own() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<title>x</title><style>i { opacity: 1 } #b { transition: margin 9s linear }</style>\
+             <p><i></i><i></i><i></i></p><p id=b>b</p><script>\
+             const all = [...document.querySelectorAll('i')], said = [];\
+             all.forEach((e, n) => { const a = e.animate({ opacity: [0, 1] }, { duration: 100, fill: 'both' });\
+               a.pause(); a.currentTime = 25 * n });\
+             said.push(...all.map(e => getComputedStyle(e).opacity));\
+             b.offsetTop; b.style.marginLeft = '9px';\
+             b.ontransitionrun = () => b.hidden = true;\
+             b.ontransitioncancel = () => document.title = said.join()</script>",
+        )],
+        "/",
+    );
+    w.settle();
+    assert_eq!(w.title(), "0,0.25,0.5");
+}
+
 const CANVASES: &[Route] = &[
     (
         "/",

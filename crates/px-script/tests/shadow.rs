@@ -187,3 +187,20 @@ fn a_part_is_named_by_scripts() {
         "b c d,true,1,true,0",
     );
 }
+
+/// Markup that a script gives has shadow trees only where it says so.
+#[test]
+fn templates_are_shadow_trees_where_a_script_asks_for_it() {
+    check(
+        "<div id=a></div><div id=b></div><div id=c></div>",
+        "const html = '<p><template shadowrootmode=open><i>x</i></template></p>';\
+         const has = e => { const p = e.querySelector('p');\
+           return p.shadowRoot ? p.shadowRoot.textContent : p.firstChild.localName };\
+         a.innerHTML = html; b.setHTMLUnsafe(html);\
+         const root = c.attachShadow({ mode: 'open' }); root.setHTMLUnsafe(html);\
+         const read = new DOMParser().parseFromString(html, 'text/html');\
+         const unsafe = Document.parseHTMLUnsafe(html);\
+         [a, b, root, read, unsafe].map(has).join() + unsafe.URL",
+        "template,x,x,template,xabout:blank",
+    );
+}

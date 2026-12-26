@@ -505,7 +505,7 @@ impl Page {
             let made = read.map(|r| self.take_document(&r, other)).transpose()?;
             return Ok(made.map(on));
         }
-        Ok(Some(on(self.read_document(&text)?)))
+        Ok(Some(on(self.read_document(&text, false)?)))
     }
 }
 

@@ -317,12 +317,25 @@ impl Page {
 
     /// Text of markup as a fragment, in the context of an element.
     pub fn fragment_of(&mut self, context: NodeId, html: &str) -> R<NodeId> {
+        self.fragment_with(context, html, false)
+    }
+
+    /// The same, where templates in it can stand for shadow trees.
+    pub fn fragment_with(&mut self, context: NodeId, html: &str, shadows: bool) -> R<NodeId> {
         let (name, attrs) = self.look(context, |n| {
             let name = n.element_name().cloned();
             (name, n.attrs().unwrap_or_default().to_vec())
         })?;
         let name = name.unwrap_or_else(|| px_dom::name_of(HTML, None, "body"));
-        let made = px_dom::parse_fragment(html, name, attrs, true);
+        let made = px_dom::parse_fragment(
+            html,
+            name,
+            attrs,
+            px_dom::ParseOptions {
+                scripting: true,
+                shadows,
+            },
+        );
         let root = made.arena.children(made.document()).unwrap_or_default();
         let into = self.new_fragment()?;
         let Some(root) = root.first() else {
@@ -484,7 +497,10 @@ impl host::ElementHost for Page {
     }
 
     fn set_html_unsafe(&mut self, this: H<Element>, html: String) -> R<()> {
-        self.set_inner_html(this, html)
+        let id = self.node(this)?;
+        let made = self.fragment_with(id, &html, true)?;
+        let into = self.arena.borrow().template_contents(id).unwrap_or(id);
+        self.replace_all(into, Some(made))
     }
 
     fn attach_shadow(

@@ -793,19 +793,25 @@ pub struct ParseOptions {
     /// they are parsed as markup. A document parsed with the wrong value has
     /// the wrong DOM, not merely a differently rendered one.
     pub scripting: bool,
+    /// Whether a `<template shadowrootmode>` makes a shadow tree.
+    pub shadows: bool,
 }
 
 impl Default for ParseOptions {
     fn default() -> Self {
         // Enabled, because that is what a browser is. Phase 11 makes it true
         // in fact as well as in the parser.
-        Self { scripting: true }
+        Self {
+            scripting: true,
+            shadows: true,
+        }
     }
 }
 
 /// Parse a complete HTML document with explicit options. See [`parse`].
 pub fn parse_with(html: &str, options: ParseOptions) -> Dom {
-    let sink = Sink::new();
+    let mut sink = Sink::new();
+    sink.shadows = options.shadows;
     let truncated = Rc::clone(&sink.truncated);
     let mut opts = html5ever::ParseOpts::default();
     opts.tree_builder.scripting_enabled = options.scripting;
@@ -1010,10 +1016,10 @@ pub fn parse_fragment(
     html: &str,
     context: QualName,
     context_attrs: Vec<Attribute>,
-    scripting: bool,
+    ParseOptions { scripting, shadows }: ParseOptions,
 ) -> Dom {
     let mut sink = Sink::new();
-    sink.shadows = false;
+    sink.shadows = shadows;
     let truncated = Rc::clone(&sink.truncated);
     let mut opts = html5ever::ParseOpts::default();
     opts.tree_builder.scripting_enabled = scripting;

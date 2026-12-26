@@ -254,6 +254,7 @@ fn run(case: &Case) -> String {
                 &case.data,
                 ParseOptions {
                     scripting: case.scripting,
+                    ..ParseOptions::default()
                 },
             );
             let document = dom.document();
@@ -264,7 +265,10 @@ fn run(case: &Case) -> String {
                 &case.data,
                 context_name(context),
                 Vec::new(),
-                case.scripting,
+                ParseOptions {
+                    scripting: case.scripting,
+                    shadows: false,
+                },
             );
             // html5ever puts a fragment's nodes under a synthetic root
             // element beneath the document; the corpus lists them at depth 0.

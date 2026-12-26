@@ -100,9 +100,13 @@ pub struct ImageSet {
 }
 
 impl ImageSet {
+    fn zoom_of(&self) -> i64 {
+        i64::from(if self.zoom == 0 { 100 } else { self.zoom })
+    }
+
     /// The size of a picture at this page's size.
     pub(crate) fn natural(&self, img: &ImageData) -> (i64, i64) {
-        let zoom = i64::from(if self.zoom == 0 { 100 } else { self.zoom });
+        let zoom = self.zoom_of();
         let at = |v: u32| (i64::from(v) * zoom / 100).max(1);
         (at(img.natural.0), at(img.natural.1))
     }
@@ -202,12 +206,15 @@ impl VectorCache {
                 max_frames: 1,
                 max_total_bytes: VECTOR_MAX_BYTES,
             };
-            let made = if v.inline {
+            let letters = if v.inline { &self.page } else { &self.own };
+            // One that does not say how large it is is as large as it is drawn.
+            let own = v.doc.own_size();
+            let is_free = own.width.is_none() || own.height.is_none();
+            let made = if v.inline || is_free && own.shape.is_none() {
                 v.doc
-                    .render_on_page(w, h, self.zoom, v.color, &limits, Some(&self.page))
+                    .render_on_page(w, h, self.zoom, v.color, &limits, Some(letters))
             } else {
-                v.doc
-                    .render_written(w, h, v.color, &limits, Some(&self.own))
+                v.doc.render_written(w, h, v.color, &limits, Some(letters))
             };
             made.ok().and_then(|img| {
                 let data = ImageData {
@@ -427,55 +434,68 @@ pub(crate) fn tiles_1d(
         Repeat::Space => {
             let n = plen / size;
             if n <= 1 {
-                return (vec![p0], size);
+                // There is one, where it would be alone.
+                return (vec![pos], size);
+            }
+            // The first is at the start of its area and the last at the end, and so it goes on
+            // past those for as far as anything is seen.
+            let of = |i: i64| p0 + mul_div(i, plen - size, n - 1);
+            let mut i = (c0 - p0 - size).div_euclid(size.max(1)).min(0);
+            while of(i) + size <= c0 {
+                i += 1;
             }
             let mut v = Vec::new();
-            for i in 0..n {
-                let at = p0 + mul_div(i, plen - size, n - 1);
-                if at < c1 && at + size > c0 {
-                    v.push(at);
-                }
+            while of(i) < c1 && v.len() <= MAX_TILES {
+                v.push(of(i));
+                i += 1;
             }
             (v, size)
         }
     }
 }
 
-/// The size of the tile: CSS Backgrounds 3 section 3.9, with the intrinsic size
-/// `(iw, ih)` in px, `None` for a gradient, which has neither size nor ratio.
-/// One that is `ratio_only` has no size of its own.
-fn layer_size(
-    layer: &BgLayer,
-    intrinsic: Option<(i64, i64)>,
-    ratio_only: bool,
-    (pw, ph): (i64, i64),
-) -> (i64, i64) {
-    let explicit = |wc: SizeComp, hc: SizeComp| {
-        let comp = |c: SizeComp, basis: i64| match c {
-            SizeComp::Auto => None,
-            SizeComp::Len(lp) => Some(i64::from(lp.resolve(au(basis)).0).max(0)),
-        };
-        (comp(wc, pw), comp(hc, ph))
+/// What a picture says of its size, in the unit of layout: a gradient says nothing.
+#[derive(Clone, Copy, Debug, Default)]
+struct Says {
+    width: Option<i64>,
+    height: Option<i64>,
+    /// So wide for so high.
+    shape: Option<(i64, i64)>,
+}
+
+/// The size of the tile: CSS Backgrounds 3 section 3.9, and CSS Images 3 section 4.3 for what
+/// says less than all.
+fn layer_size(layer: &BgLayer, own: Says, (pw, ph): (i64, i64)) -> (i64, i64) {
+    let comp = |c: SizeComp, basis: i64| match c {
+        SizeComp::Auto => None,
+        SizeComp::Len(lp) => Some(i64::from(lp.resolve(au(basis)).0).max(0)),
     };
-    let Some((iw, ih)) = intrinsic else {
-        return match layer.size {
-            BgSize::Contain | BgSize::Cover => (pw, ph),
-            BgSize::Explicit(wc, hc) => {
-                let (w, h) = explicit(wc, hc);
-                (w.unwrap_or(pw), h.unwrap_or(ph))
-            }
-        };
+    let fit = |how: ObjectFit| own.shape.map_or((pw, ph), |s| fitted(how, s, (pw, ph)));
+    let (w, h) = match layer.size {
+        BgSize::Contain => return fit(ObjectFit::Contain),
+        BgSize::Cover => return fit(ObjectFit::Cover),
+        BgSize::Explicit(w, h) => (comp(w, pw), comp(h, ph)),
     };
-    match layer.size {
-        BgSize::Contain => fitted(ObjectFit::Contain, (iw, ih), (pw, ph)),
-        BgSize::Cover => fitted(ObjectFit::Cover, (iw, ih), (pw, ph)),
-        BgSize::Explicit(wc, hc) => match explicit(wc, hc) {
-            (Some(w), Some(h)) => (w, h),
-            (Some(w), None) => (w, mul_div(w, ih, iw)),
-            (None, Some(h)) => (mul_div(h, iw, ih), h),
-            (None, None) if ratio_only => fitted(ObjectFit::Contain, (iw, ih), (pw, ph)),
-            (None, None) => (iw * 60, ih * 60),
+    let (w, h) = match (w, h) {
+        (None, None) => match (own.width, own.height) {
+            (None, None) => return fit(ObjectFit::Contain),
+            it => it,
         },
+        it => it,
+    };
+    let by_width = |w: i64| match own.shape {
+        Some((sw, sh)) => mul_div(w, sh, sw),
+        None => own.height.unwrap_or(ph),
+    };
+    let by_height = |h: i64| match own.shape {
+        Some((sw, sh)) => mul_div(h, sw, sh),
+        None => own.width.unwrap_or(pw),
+    };
+    match (w, h) {
+        (Some(w), Some(h)) => (w, h),
+        (Some(w), None) => (w, by_width(w)),
+        (None, Some(h)) => (by_height(h), h),
+        (None, None) => (pw, ph),
     }
 }
 
@@ -489,20 +509,25 @@ pub(crate) fn background_items(
     layers: &[BgLayer],
     pictures: (&ImageSet, &VectorCache),
 ) -> Vec<Item> {
-    let mut none = Vec::new();
+    let mut none = Apart::default();
     background_items_in(
-        list,
-        border_box,
-        shape,
-        borders,
-        layers,
-        pictures,
-        (None, &mut none),
+        list, border_box, shape, borders, layers, pictures, &mut none,
     )
 }
 
-/// As [`background_items`]. What does not scroll is placed in `window`, if there is one, and
-/// seen through the box; which of the items those are goes to `stay`.
+/// Where the pictures are that do not move with the box: in the window, or with what scrolls in
+/// the box, which is as large as this.
+#[derive(Default)]
+pub(crate) struct Apart {
+    pub window: Option<Rect>,
+    pub content: Option<Rect>,
+    /// The box is that of the root, and what is behind it is seen in all of this.
+    pub canvas: Option<Rect>,
+    /// Which of the items are, and whether they are with what scrolls.
+    pub items: Vec<(Range<usize>, bool)>,
+}
+
+/// As [`background_items`]. What does not move with the box is seen through it.
 pub(crate) fn background_items_in(
     list: &mut DisplayList,
     border_box: Rect,
@@ -510,7 +535,7 @@ pub(crate) fn background_items_in(
     borders: [Au; 4],
     layers: &[BgLayer],
     (images, cache): (&ImageSet, &VectorCache),
-    (window, stay): (Option<Rect>, &mut Vec<Range<usize>>),
+    apart: &mut Apart,
 ) -> Vec<Item> {
     let mut out = Vec::new();
     // Bottom layer first.
@@ -521,6 +546,7 @@ pub(crate) fn background_items_in(
                     img,
                     natural: images.natural(img),
                     vector: images.url_vectors.get(u),
+                    zoom: images.zoom_of(),
                     cache,
                 }),
                 _ => continue,
@@ -538,19 +564,29 @@ pub(crate) fn background_items_in(
             .flatten();
         let at = (Au(0), Au(0));
         out.extend(blend.map(|effect| Item::PushEffect { effect, at }));
-        let window = window.filter(|_| layer.fixed);
+        let window = apart.window.filter(|_| layer.fixed);
+        let content = apart.content.filter(|_| layer.local);
         let from = out.len() + 1;
         layer_items(
             &mut out,
             list,
-            (border_box, window),
+            (
+                border_box,
+                match (apart.canvas, window, content) {
+                    (_, Some(r), _) => Area::Window(r),
+                    (_, None, Some(r)) => Area::Content(r),
+                    (Some(r), None, None) => Area::Canvas(r),
+                    (None, None, None) => Area::Box,
+                },
+            ),
             shape,
             borders,
             layer,
             img,
         );
-        if window.is_some() && out.len() > from {
-            stay.push(from..out.len() - 1);
+        if (window.is_some() || content.is_some()) && out.len() > from {
+            let own = from..out.len() - 1;
+            apart.items.push((own, content.is_some()));
         }
         out.extend(blend.map(|_| Item::PopEffect));
     }
@@ -584,16 +620,48 @@ fn ref_box(
     }
 }
 
+/// What a layer is placed in, and where it is seen.
+#[derive(Clone, Copy)]
+enum Area {
+    /// As the box has it.
+    Box,
+    /// Placed in this, all of which the box may come past, and seen through the box.
+    Window(Rect),
+    /// Placed in what scrolls in the box, which this is, and seen through the padding box.
+    Content(Rect),
+    /// Placed in the box, and seen in all of this.
+    Canvas(Rect),
+}
+
 /// The picture of a layer.
 #[derive(Clone, Copy)]
 struct Picture<'a> {
     img: &'a Arc<ImageData>,
     natural: (i64, i64),
     vector: Option<&'a Vector>,
+    /// How large the page is shown, in percent.
+    zoom: i64,
     cache: &'a VectorCache,
 }
 
 impl Picture<'_> {
+    fn says(&self) -> Says {
+        let (w, h) = self.natural;
+        let Some(own) = self.vector.map(|v| v.doc.own_size()) else {
+            return Says {
+                width: Some(w * 60),
+                height: Some(h * 60),
+                shape: Some((w, h)),
+            };
+        };
+        let at = |v: u32| i64::from(v) * 60 * self.zoom / 100;
+        Says {
+            width: own.width.map(at),
+            height: own.height.map(at),
+            shape: own.shape,
+        }
+    }
+
     /// It as it is drawn on a tile there: a drawing is made for that size, so it is sharp.
     fn for_tile(&self, x: i64, y: i64, w: i64, h: i64) -> Arc<ImageData> {
         let side = |from: i64, long: i64| u32::try_from(snap(from + long) - snap(from)).ok();
@@ -611,7 +679,7 @@ impl Picture<'_> {
 fn layer_items(
     out: &mut Vec<Item>,
     list: &mut DisplayList,
-    (border_box, window): (Rect, Option<Rect>),
+    (border_box, area): (Rect, Area),
     shape: Option<RoundedRect>,
     borders: [Au; 4],
     layer: &BgLayer,
@@ -619,15 +687,43 @@ fn layer_items(
 ) {
     let (pos_rect, _) = ref_box(layer.origin, border_box, shape, borders, layer.padding);
     let (paint_rect, paint_shape) = ref_box(layer.clip, border_box, shape, borders, layer.padding);
-    // What does not scroll goes by the window, all of which the box may come past.
-    let (px0, py0, pw, ph) = r64(window.unwrap_or(pos_rect));
-    let (cx0, cy0, cw, ch) = r64(window.unwrap_or(paint_rect));
-    if pw <= 0 || ph <= 0 || cw <= 0 || ch <= 0 {
+    let mut own_clip = None;
+    let (pos_rect, seen, paint_rect, paint_shape) = match area {
+        Area::Box => (pos_rect, paint_rect, paint_rect, paint_shape),
+        Area::Window(r) => (r, r, paint_rect, paint_shape),
+        Area::Content(r) => {
+            // The boxes are those of what scrolls, whose padding is that of the box.
+            let of = |which| match which {
+                RefBox::Border => {
+                    ref_box(
+                        RefBox::Border,
+                        outset(r, borders),
+                        None,
+                        borders,
+                        layer.padding,
+                    )
+                    .0
+                }
+                _ => ref_box(which, r, None, [Au(0); 4], layer.padding).0,
+            };
+            own_clip = (layer.clip == RefBox::Content).then(|| of(RefBox::Content));
+            let (through, shape) =
+                ref_box(RefBox::Padding, border_box, shape, borders, layer.padding);
+            (of(layer.origin), own_clip.unwrap_or(r), through, shape)
+        }
+        Area::Canvas(r) => (pos_rect, r, r, None),
+    };
+    let (px0, py0, pw, ph) = r64(pos_rect);
+    let (cx0, cy0, cw, ch) = r64(seen);
+    if cw <= 0 || ch <= 0 {
         return;
     }
     let intrinsic = picture.map(|p| p.natural);
-    let ratio_only = picture.is_some_and(|p| p.vector.is_some_and(|v| v.doc.is_ratio_only()));
-    let (w, h) = layer_size(layer, intrinsic, ratio_only, (pw, ph));
+    let (w, h) = layer_size(
+        layer,
+        picture.map_or(Says::default(), |p| p.says()),
+        (pw, ph),
+    );
     if w <= 0 || h <= 0 {
         return;
     }
@@ -663,6 +759,7 @@ fn layer_items(
         return;
     };
     out.push(clip_item(paint_shape, paint_rect));
+    out.extend(own_clip.map(|rect| Item::PushClip { rect }));
     for ty in &ys {
         for tx in &xs {
             let rect = rect_of(*tx, *ty, w, h);
@@ -680,17 +777,31 @@ fn layer_items(
             });
         }
     }
+    out.extend(own_clip.map(|_| Item::PopClip));
     out.push(Item::PopClip);
 }
 
-/// The canvas background's image layers, against the whole canvas.
+/// The border box around a padding box.
+fn outset(r: Rect, borders: [Au; 4]) -> Rect {
+    let (x, y, w, h) = r64(r);
+    let [t, r, b, l] = borders.map(|a| i64::from(a.0.max(0)));
+    rect_of(x - l, y - t, w + l + r, h + t + b)
+}
+
+/// The image layers behind the whole page, which is `canvas`. They are placed as those of the
+/// root element are, in its border box (CSS Backgrounds 3, section 2.11.2).
 pub(crate) fn canvas_items(
     list: &mut DisplayList,
     canvas: Rect,
+    (root, borders): (Rect, [Au; 4]),
     layers: &[BgLayer],
     images: (&ImageSet, &VectorCache),
 ) -> Vec<Item> {
-    background_items(list, canvas, None, [Au(0); 4], layers, images)
+    let mut apart = Apart {
+        canvas: Some(canvas),
+        ..Apart::default()
+    };
+    background_items_in(list, root, None, borders, layers, images, &mut apart)
 }
 
 #[cfg(test)]
@@ -726,9 +837,12 @@ mod tests {
         // 25 wide, tile 10: two fit; the first at 0, the last ending at 25.
         let (v, s) = tiles_1d(Repeat::Space, (0, 25), (0, 25), 0, 10);
         assert_eq!((v, s), (vec![0, 15], 10));
-        // Only one fits: placed at the start.
+        // It goes on in the borders.
+        let (v, _) = tiles_1d(Repeat::Space, (0, 25), (-8, 28), 0, 10);
+        assert_eq!(v, vec![-15, 0, 15]);
+        // Only one fits: where its position says.
         let (v, _) = tiles_1d(Repeat::Space, (0, 15), (0, 15), 4, 10);
-        assert_eq!(v, vec![0]);
+        assert_eq!(v, vec![4]);
         // 25 wide, tile 10: round(2.5) = 3 tiles of 8 (floor of 25/3).
         let (v, s) = tiles_1d(Repeat::Round, (0, 25), (0, 25), 0, 10);
         assert_eq!(s, 8);

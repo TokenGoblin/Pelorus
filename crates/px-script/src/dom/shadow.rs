@@ -344,7 +344,9 @@ impl host::ShadowRootHost for Page {
     }
 
     fn set_html_unsafe(&mut self, this: H<ShadowRoot>, html: String) -> R<()> {
-        self.set_inner_html(this, html)
+        let (host, shadow) = self.shadow(this)?;
+        let made = self.fragment_with(host, &html, true)?;
+        self.replace_all(shadow.root, Some(made))
     }
 
     fn mode(&mut self, this: H<ShadowRoot>) -> R<ShadowRootMode> {

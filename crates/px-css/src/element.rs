@@ -294,7 +294,11 @@ impl<'a> style::dom::TElement for StyleElement<'a> {
     }
 
     fn has_animations(&self, context: &style::context::SharedStyleContext<'_>) -> bool {
-        self.has_css_animations(context, None) || self.has_css_transitions(context, None)
+        // Without this one of many that a script moves one after the other looks as the first.
+        let root = self.as_node().dom().root();
+        root.played(self.node().id()).is_some()
+            || self.has_css_animations(context, None)
+            || self.has_css_transitions(context, None)
     }
 
     fn has_css_animations(

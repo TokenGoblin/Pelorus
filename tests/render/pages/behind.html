@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>What is behind a box, and behind the page</title>
+<style>
+  html { margin: 20px; height: 420px }
+  body { margin: 0; background: linear-gradient(#dfeffa, #fff7dd); font: 14px sans-serif }
+  div { box-sizing: border-box; float: left; margin: 0 16px 16px 0; width: 150px; height: 100px }
+  .more { overflow: auto; padding: 8px; border: 1px solid #888;
+    background:
+      linear-gradient(#fff 30%, transparent) top / 100% 40px no-repeat local,
+      linear-gradient(transparent, #fff 70%) bottom / 100% 40px no-repeat local,
+      radial-gradient(farthest-side at 50% 0, rgba(0, 0, 0, .4), transparent) top / 100% 14px no-repeat scroll,
+      radial-gradient(farthest-side at 50% 100%, rgba(0, 0, 0, .4), transparent) bottom / 100% 14px no-repeat scroll,
+      #fff }
+  .letters { background: linear-gradient(90deg, #c03, #06c) text; color: transparent; font: bold 34px/1.2 sans-serif }
+  .letters.not { background: linear-gradient(90deg, #fc9, #9cf); color: #333 }
+  .spaced { border: 14px solid rgba(0, 0, 0, .3); background: linear-gradient(135deg, #e60, #fd0) 0 0 / 28px 28px space }
+  .wide { background: #fff url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'><rect width='100%' height='100%' fill='%2340a060'/><circle cx='20' cy='20' r='12' fill='white'/></svg>") no-repeat 50% 50% / 90px auto }
+  .high { background: #fff url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='20' height='40' viewBox='0 0 40 40'><rect width='40' height='40' fill='%23a04060'/></svg>") no-repeat 50% 50% / 40px auto }
+  .none { width: 0; height: 0; margin: 40px 80px 40px 60px; box-shadow: 0 0 0 30px #569, 0 0 12px 44px rgba(0, 0, 0, .3) }
+  .little { width: 60px; height: 60px; margin: 20px; border-radius: 3px; background: #fff; box-shadow: 0 0 0 16px #c94 }
+</style>
+<div class="more">There is more in this box than it has room for, and what is left is under the
+  shadow at its lower end, which goes when the last of it is seen. And here it is.</div>
+<div class="letters">Letters in color</div>
+<div class="letters not">A color behind</div>
+<div class="spaced"></div>
+<div class="wide"></div>
+<div class="high"></div>
+<div class="none"></div>
+<div class="little"></div>

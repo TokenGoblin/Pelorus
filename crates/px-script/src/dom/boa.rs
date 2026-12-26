@@ -19517,6 +19517,15 @@ fn document_clear<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Con
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn document_parsehtmlunsafe<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    let _ = this;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as DocumentHost>::parse_html_unsafe(h, a0))?;
+    let r = wrap::<H, _>(ctx, Document::NAME, r)?;
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn document_captureevents<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
     if let Some(realm) = elsewhere_on::<H>(ctx, this, "document")? { return there(ctx, realm, document_captureevents::<H>, this, args); }
@@ -29997,6 +30006,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_method(ctx, &o_document, "caretPositionFromPoint", document_caretpositionfrompoint::<H>, 2)?;
     def_method(ctx, &o_document, "caretRangeFromPoint", document_caretrangefrompoint::<H>, 0)?;
     def_method(ctx, &o_document, "clear", document_clear::<H>, 0)?;
+    def_method(ctx, &o_document_ctor, "parseHTMLUnsafe", document_parsehtmlunsafe::<H>, 1)?;
     def_method(ctx, &o_document, "captureEvents", document_captureevents::<H>, 0)?;
     def_method(ctx, &o_document, "releaseEvents", document_releaseevents::<H>, 0)?;
     def_method(ctx, &o_document, "queryCommandIndeterm", document_querycommandindeterm::<H>, 1)?;

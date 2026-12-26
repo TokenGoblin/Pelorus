@@ -235,10 +235,20 @@ impl RoundedRect {
 
     /// The same shape grown by `d` on every side, or shrunk for a negative `d`
     /// (`box-shadow` spread, `outline-offset`). A square corner stays square; a
-    /// rounded one's radii change by `d`, never below zero.
+    /// rounded one's radii change by `d`, never below zero, and by less if they are smaller
+    /// than `d`, so that a little round corner grows into a little round corner (CSS
+    /// Backgrounds 3, section 6.1.1).
     #[must_use]
     pub fn outset(self, d: Au) -> RoundedRect {
-        let grow = |v: Au| Au(v.0.saturating_add(d.0).max(0));
+        let grow = |v: Au| {
+            let by = if v.0 >= 0 && v.0 < d.0 {
+                let (all, less) = (i128::from(d.0), i128::from(d.0 - v.0));
+                i32::try_from(all - less * less * less / (all * all)).unwrap_or(d.0)
+            } else {
+                d.0
+            };
+            Au(v.0.saturating_add(by).max(0))
+        };
         let twice = d.0.saturating_mul(2);
         let side = |v: Au| Au(v.0.saturating_add(twice).max(0));
         RoundedRect {
