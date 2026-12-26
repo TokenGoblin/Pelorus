@@ -327,7 +327,7 @@ mod tests {
         assert!(own.is_some());
         for own in own.iter() {
             for e in edges(3) {
-                let base = own.enter(&vec![7, 1 << 63, 3]);
+                let base = own.enter(&[7, 1 << 63, 3]);
                 assert_eq!(own.power(&base, &e), own.open_power(&base, &e), "{e:x?}");
             }
         }
