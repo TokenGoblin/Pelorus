@@ -92,7 +92,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use boa_engine::{Context, JsResult, JsValue};
-use px_dom::form::{Flaw, Picked, Sent};
+use px_dom::form::{Flaw, Picked, Sent, Submission};
 use px_dom::{Arena, HTML, MATHML, Node, NodeData, NodeId, SVG, TreeError};
 use px_websec::storage::{Change, Store};
 
@@ -620,6 +620,21 @@ pub trait Outside: Easel {
     fn focus(&mut self, node: Option<NodeId>) -> bool;
     /// What a form would send if it went now, by this button.
     fn entries(&mut self, form: NodeId, by: Option<NodeId>) -> Vec<(String, Sent)>;
+    /// The form that a click on this button sends.
+    fn sent_by(&mut self, button: NodeId) -> Option<NodeId> {
+        let _ = button;
+        None
+    }
+    /// What sending a form with this in it amounts to, as the page is now.
+    fn submission(
+        &mut self,
+        form: NodeId,
+        by: Option<NodeId>,
+        sent: Vec<(String, Sent)>,
+    ) -> Option<Submission> {
+        let _ = (form, by, sent);
+        None
+    }
     /// Fill this with what nobody can guess. Whether there is any to be had.
     /// These bytes, of this kind, can be had at an address; or no longer, with `None`.
     fn made(&mut self, address: String, what: Option<(String, Arc<[u8]>)>);
@@ -783,11 +798,8 @@ pub enum Ask {
     },
     /// The page wrote after it was read, so it starts again with what it writes.
     Rewrite,
-    /// Send a form.
-    Submit {
-        form: NodeId,
-        by: Option<NodeId>,
-    },
+    /// Send what a form had in it when a script sent it. It may be gone by now.
+    Submit(Box<Submission>),
     /// Open what is picked from with a control, as the reader does by pressing on it.
     Show {
         node: NodeId,
@@ -883,6 +895,9 @@ pub(crate) struct Page {
     has_keys: bool,
     /// Those that its scripts opened, and the one that opened it.
     pub windows: framed::Windows,
+    /// What a form sends is being put together, so none is sent (HTML, "constructing entry
+    /// list").
+    pub gathering: bool,
     /// The pages of its origin around it and in it.
     pub kin: kin::Kin,
     pub referrer: String,
@@ -1055,6 +1070,7 @@ impl Page {
             has_keys: o.within.is_none(),
             within: o.within,
             windows: framed::Windows::new(o.opened.is_some()),
+            gathering: false,
             kin: kin::Kin::default(),
             referrer: o.referrer,
             charset: o.charset,
@@ -1542,7 +1558,7 @@ impl ScriptHost for Page {
         }
         let (left, does) = html::send_click(ctx, page, key(this), key(event), true)?;
         if let Some(node) = does {
-            page.borrow_mut().ask(Ask::Activate { node });
+            html::activate(ctx, page, node)?;
         }
         Ok(left)
     }
@@ -2466,6 +2482,14 @@ impl ScriptHost for Page {
         _: String,
     ) -> JsResult<JsValue> {
         fonts::load(ctx, page, &font)
+    }
+
+    fn htmlformelement_submit(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLFormElement>,
+    ) -> JsResult<()> {
+        html::submit(ctx, page, this)
     }
 
     fn htmlformelement_requestsubmit(

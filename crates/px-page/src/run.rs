@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use px_css::script::Declarations;
 use px_css::scripted::{Keyframe, Scripted};
-use px_dom::form::{Flaw, Kind, Sent};
+use px_dom::form::{Flaw, Kind, Sent, Submission};
 use px_dom::{Node, NodeId};
 use px_ipc::page::PageId;
 use px_layout::geom::{Au, LogicalSize, px};
@@ -1067,6 +1067,27 @@ impl Outside for Around {
         self.page(Vec::new(), |p| match p.controls() {
             Some(filling) => filling.forms().sent(form, by, (0, 0)),
             None => Vec::new(),
+        })
+    }
+
+    fn sent_by(&mut self, button: NodeId) -> Option<NodeId> {
+        self.page(None, |p| {
+            let control = p.controls()?.forms().get(button)?;
+            control
+                .form
+                .filter(|_| !control.disabled && control.kind.submits())
+        })
+    }
+
+    fn submission(
+        &mut self,
+        form: NodeId,
+        by: Option<NodeId>,
+        sent: Vec<(String, Sent)>,
+    ) -> Option<Submission> {
+        self.page(None, |p| {
+            let forms = p.controls()?.forms();
+            forms.submission_with(form, by, (0, 0), |_| sent)
         })
     }
 

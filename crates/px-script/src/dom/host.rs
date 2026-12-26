@@ -6234,8 +6234,6 @@ pub trait HTMLFormElementHost: HTMLElementHost {
     fn anonymous_getter(&mut self, this: rt::Handle<HTMLFormElement>, index: u32) -> rt::HostResult<rt::Handle<Element>>;
     /// Special operation: getter.
     fn anonymous_getter_2(&mut self, this: rt::Handle<HTMLFormElement>, name: DOMString) -> rt::HostResult<::std::option::Option<RadioNodeListOrElement>>;
-    /// Operation.
-    fn submit(&mut self, this: rt::Handle<HTMLFormElement>) -> rt::HostResult<()>;
 }
 
 /// Interface `HTMLLabelElement`, exposed in Window.

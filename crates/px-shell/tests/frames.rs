@@ -1112,6 +1112,55 @@ fn a_form_goes_to_the_window_that_was_opened_for_it() {
     assert_eq!(r.address(), "http://b.test/other");
 }
 
+/// How a bank asks for a code within a shop: the shop makes a frame, sends a form there that it
+/// has just made as well, and takes the form away in the next line.
+#[test]
+fn a_form_that_is_gone_at_once_goes_to_a_frame_that_was_just_made() {
+    let shop = page(
+        "<title>shop</title><iframe name=asks style='width:200px;height:200px'></iframe>\
+         <script>\
+         const send = (to, what) => { const f = document.createElement('form');\
+           f.action = '//b.test/' + what; f.target = to; const i = document.createElement('input');\
+           i.type = 'hidden'; i.name = 'q'; i.value = 'first'; f.append(i); document.body.append(f);\
+           f.submit(); i.value = 'later'; f.remove() };\
+         const h = document.createElement('iframe'); h.name = 'quiet'; h.style.display = 'none';\
+         document.body.append(h); send('quiet', 'who');\
+         onmessage = e => { if (e.data == 'who') send('asks', 'code'); else document.title = e.data }\
+         </script>",
+    );
+    let (addr, log) = serve(&[
+        ("a.test/", "", &shop),
+        (
+            "a.test/back?code=5",
+            "",
+            "<script>parent.postMessage('paid', '*')</script>",
+        ),
+        (
+            "b.test/who?q=first",
+            "",
+            "<script>parent.postMessage('who', '*')</script>",
+        ),
+        (
+            "b.test/code?q=first",
+            "",
+            "<body style='margin:0;background:lime'><form action=//a.test/back>\
+                 <button name=code value=5 style='display:block;border:0;width:50px;height:50px'>\
+                 </button></form>",
+        ),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    assert_eq!(r.colour(100, 100), LIME);
+    r.click(10, 10);
+    assert_eq!(r.tabs().0, ["paid"]);
+    let asked = [
+        "a.test/",
+        "b.test/who?q=first",
+        "b.test/code?q=first",
+        "a.test/back?code=5",
+    ];
+    assert_eq!(*log.lock().unwrap(), asked);
+}
+
 #[test]
 fn a_page_behind_another_is_still_heard() {
     let shop = "<title>shop</title><a id=go>in</a><script>go.onclick = () => {\

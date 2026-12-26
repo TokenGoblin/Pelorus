@@ -280,6 +280,22 @@ impl View {
         }
     }
 
+    /// Have the window know of a frame that something is to go into. One with nothing in it was
+    /// nothing to it until now.
+    pub(crate) fn make_known(&mut self, no: FrameNo) {
+        let frame = self.live.frames.all.get_mut(&no);
+        if let Some(n) = frame.filter(|n| !n.known) {
+            n.known = true;
+            self.out.push(FromPage::Frame {
+                page: self.id,
+                frame: no,
+                said: Box::new(n.said.clone()),
+            });
+            // Where it is it has not heard either.
+            self.live.dirty = true;
+        }
+    }
+
     /// Begin a worker.
     pub(crate) fn begin_work(&mut self, w: px_script::Worked) {
         let Ok(url) = UrlText::new(w.address) else {

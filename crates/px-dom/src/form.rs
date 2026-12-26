@@ -143,7 +143,8 @@ impl Kind {
         )
     }
 
-    fn submits(self) -> bool {
+    #[must_use]
+    pub fn submits(self) -> bool {
         matches!(self, Kind::Submit | Kind::Image)
     }
 }

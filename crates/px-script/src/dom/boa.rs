@@ -2870,6 +2870,7 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     fn htmlfieldsetelement_reportvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLFieldSetElement>) -> JsResult<bool>;
     /// The supported property names of a `HTMLFormElement`.
     fn htmlformelement_supported_names(&mut self, this: rt::Handle<HTMLFormElement>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
+    fn htmlformelement_submit(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLFormElement>) -> JsResult<()>;
     fn htmlformelement_requestsubmit(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLFormElement>, submitter: ::std::option::Option<rt::Handle<HTMLElement>>) -> JsResult<()>;
     fn htmlformelement_reset(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLFormElement>) -> JsResult<()>;
     fn htmlformelement_checkvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLFormElement>) -> JsResult<bool>;
@@ -23069,7 +23070,8 @@ fn htmlformelement_submit<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: 
     let _ = args;
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, htmlformelement_submit::<H>, this, args); }
     let this = this_handle::<H, HTMLFormElement>(ctx, this, HTMLFormElement::NAME)?;
-    let r = with_host::<H, _>(ctx, |h| <H as HTMLFormElementHost>::submit(h, this))?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::htmlformelement_submit(ctx, &host, this)?;
     let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
     Ok(r)

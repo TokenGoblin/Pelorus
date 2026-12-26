@@ -496,7 +496,7 @@ HTMLAreaElement includes HTMLHyperlinkElementUtils;
   readonly attribute unsigned long length;
   getter Element (unsigned long index);
   getter (RadioNodeList or Element)? (DOMString name);
-  undefined submit();
+  [PxEngine] undefined submit();
   [PxEngine] undefined requestSubmit(optional HTMLElement? submitter = null);
   [PxEngine, CEReactions] undefined reset();
   [PxEngine] boolean checkValidity();

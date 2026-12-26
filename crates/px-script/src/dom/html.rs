@@ -662,9 +662,22 @@ pub(crate) fn click(ctx: &mut Context, page: &Rc<RefCell<Page>>, at: Key) -> JsR
     };
     let (_, does) = send_click(ctx, page, at, event, true)?;
     if let Some(node) = does {
-        page.borrow_mut().ask(Ask::Activate { node });
+        activate(ctx, page, node)?;
     }
     Ok(())
+}
+
+/// Do what an element does that a script has clicked. A form goes at once, as it is now: the
+/// next thing the script does may be to take it away.
+pub(crate) fn activate(ctx: &mut Context, page: &Rc<RefCell<Page>>, node: NodeId) -> JsResult<()> {
+    let form = page.borrow_mut().outside.sent_by(node);
+    match form {
+        Some(form) => send_filled_in(ctx, page, form, Some(node)),
+        None => {
+            page.borrow_mut().ask(Ask::Activate { node });
+            Ok(())
+        }
+    }
 }
 
 /// Give the keyboard to an element, or take it away, and tell both.
@@ -784,23 +797,78 @@ pub(crate) fn request_submit(
         p.may_submit(this, by)
     };
     match asked {
-        Ok(Some((form, by))) => {
-            let wrong = page.borrow_mut().outside.unready(form, by);
-            if !wrong.is_empty() {
-                let left = super::validity::tell(ctx, page, wrong)?;
-                if let Some(first) = left.first() {
-                    page.borrow_mut().outside.complain(*first);
-                }
-                return Ok(());
-            }
-            if tell_submit(ctx, page, form, by)? {
-                page.borrow_mut().ask(Ask::Submit { form, by });
-            }
-            Ok(())
-        }
+        Ok(Some((form, by))) => send_filled_in(ctx, page, form, by),
         Ok(None) => Ok(()),
         Err(e) => Err(boa::host_error(ctx, e)),
     }
+}
+
+/// Send a form that is filled in as it has to be, if nobody says no.
+fn send_filled_in(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    form: NodeId,
+    by: Option<NodeId>,
+) -> JsResult<()> {
+    let wrong = page.borrow_mut().outside.unready(form, by);
+    if !wrong.is_empty() {
+        let left = super::validity::tell(ctx, page, wrong)?;
+        if let Some(first) = left.first() {
+            page.borrow_mut().outside.complain(*first);
+        }
+        return Ok(());
+    }
+    if tell_submit(ctx, page, form, by)? {
+        send_form(ctx, page, form, by)?;
+    }
+    Ok(())
+}
+
+/// `form.submit()`.
+pub(crate) fn submit(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    this: H<HTMLFormElement>,
+) -> JsResult<()> {
+    let form = page.borrow().node(this);
+    match form {
+        Ok(form) => send_form(ctx, page, form, None),
+        Err(e) => Err(boa::host_error(ctx, e)),
+    }
+}
+
+/// Send a form with what is in it now. Where it goes is for later, and what a script does
+/// with the form until then changes nothing (HTML, "form submission algorithm").
+fn send_form(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    form: NodeId,
+    by: Option<NodeId>,
+) -> JsResult<()> {
+    let sent = {
+        let mut p = page.borrow_mut();
+        if p.gathering || !p.is_shown(form) {
+            return Ok(());
+        }
+        let said = |n: NodeId, name: &str| p.attribute_of(n, name);
+        let method = by.and_then(|b| said(b, "formmethod"));
+        let method = method.or_else(|| said(form, "method"));
+        if method.is_some_and(|m| m.eq_ignore_ascii_case("dialog")) {
+            drop(p);
+            return super::over::answer(ctx, page, form, by).map(drop);
+        }
+        p.gathering = true;
+        p.outside.entries(form, by)
+    };
+    let sent = super::form_data::seen(ctx, page, form, sent);
+    let mut p = page.borrow_mut();
+    p.gathering = false;
+    if p.is_shown(form)
+        && let Some(s) = p.outside.submission(form, by, sent?)
+    {
+        p.ask(Ask::Submit(Box::new(s)));
+    }
+    Ok(())
 }
 
 /// A form, and the button it is sent with.
@@ -2156,14 +2224,6 @@ impl host::HTMLFormElementHost for Page {
     ) -> R<Option<host::RadioNodeListOrElement>> {
         let id = self.node(this)?;
         self.named_control(id, &name)
-    }
-
-    fn submit(&mut self, this: H<HTMLFormElement>) -> R<()> {
-        let form = self.node(this)?;
-        if self.is_shown(form) {
-            self.ask(Ask::Submit { form, by: None });
-        }
-        Ok(())
     }
 }
 

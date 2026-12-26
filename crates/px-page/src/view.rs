@@ -1138,7 +1138,10 @@ impl View {
         } else if within.is_some_and(|w| w.name.as_str() == name) {
             Whom::Own
         } else {
+            // A script that sends a form to one has often just made it.
+            self.see_to_frames();
             if let Some(frame) = self.live.frames.named(name) {
+                self.make_known(frame);
                 return Whom::Frame(frame);
             }
             // Shops open an empty one and send a form there.
