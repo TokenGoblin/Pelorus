@@ -467,3 +467,27 @@ fn layout_inline_gaps_justify_gives_the_remainder_to_the_first_spaces() {
     let f = l.tree.get(line).expect("line");
     assert_eq!(f.size.inline, px(151));
 }
+
+/// css-flexbox-1, section 4: text in a flex box is an item, with the indent that it inherits.
+/// That is how a logo has its name out of sight.
+#[test]
+fn text_in_a_flex_box_is_indented() {
+    for (css, x) in [
+        ("text-indent: 30px", 30),
+        ("text-indent: -300px; display: flex", -300),
+        ("text-indent: 30px; display: grid", 30),
+    ] {
+        let l = lay(&format!("<div style='{css}'>ab</div>"), "");
+        assert_eq!(l.line_rects()[0].0, x, "{css}");
+    }
+}
+
+/// CSS Text 3, section 8.2: a letter and its accents are one, and what is not seen has none.
+#[test]
+fn there_is_no_letter_spacing_within_a_letter() {
+    let l = lay(
+        "<div style='letter-spacing: 5px'>a&#x200b;b&#x2060;c</div>",
+        "",
+    );
+    assert_eq!(l.line_rects()[0].2, 45);
+}

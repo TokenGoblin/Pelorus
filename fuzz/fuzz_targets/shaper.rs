@@ -31,6 +31,11 @@ fuzz_target!(|data: &[u8]| {
             axes: font.axes().iter().map(middle).collect(),
             bold: control & 2 != 0,
             slant: control & 4 != 0,
+            fit: px_text::font::Fit {
+                size: 90_000,
+                ascent: Some(110_000),
+                ..Default::default()
+            },
         });
         for glyph in 0..font.num_glyphs().min(8) {
             let _ = cut.outline(glyph);

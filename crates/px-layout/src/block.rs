@@ -2105,11 +2105,15 @@ fn lay_out(
                         .iter()
                         .position(|i| matches!(i, Content::Block(_)))
                         .unwrap_or(usize::MAX);
+                    // In a flex box or a grid each run is a box of its own, that has it too.
+                    let boxes = style.as_ref().is_some_and(|s| {
+                        crate::flex::is_flex_container(s) || grid::is_grid_container(s)
+                    });
                     let indent_of = |slot: usize| {
                         let hanging_or_none =
                             style.as_ref().is_none_or(|s| s.clone_text_indent().hanging);
                         match style.as_ref() {
-                            Some(s) if slot < first_block && !hanging_or_none => {
+                            Some(s) if (boxes || slot < first_block) && !hanging_or_none => {
                                 s.clone_text_indent().length.to_used_value(available)
                             }
                             _ => Au(0),

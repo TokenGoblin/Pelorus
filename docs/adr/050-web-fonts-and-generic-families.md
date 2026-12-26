@@ -26,6 +26,15 @@
 > how wide a letter is there, comes from the reader the shaper already uses. No dependency
 > is added. The bundled fonts are left as they are in tests and the render corpus.
 
+> **Note, 2026-12-26:** `font-stretch` is matched too, before the style and the weight, and
+> `size-adjust`, `ascent-override`, `descent-override` and `line-gap-override` hold: they are part
+> of how a face is cut (`px_text::font::Fit`). A file that says itself that it is bold, or that it
+> leans, is not made bolder or leant over again, whatever its rule says of it. `font-synthesis`
+> is read with all its words. `local("Arial")` and the other names of the table are the generic
+> that they stand for, as they are in `font-family`: sites declare such a face, with sizes that make
+> it alike, to show until their own font is there. No other name in `local()` is heard, and the
+> table is the same everywhere, so decision 5 holds.
+
 - **Status:** accepted for the interim single-process shell (Phase 18); the
   process placement in decision 9 is a Phase 19 obligation the user should
   confirm.

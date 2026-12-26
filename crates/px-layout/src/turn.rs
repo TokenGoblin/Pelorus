@@ -91,7 +91,7 @@ impl Turn {
     /// Where `at` is in the end.
     #[must_use]
     pub fn there(&self) -> P {
-        let sum = |a: Au, b: Au| Au(a.0.saturating_add(b.0));
+        let sum = |a: Au, b: Au| au(a.0.saturating_add(b.0));
         (sum(self.at.0, self.to.0), sum(self.at.1, self.to.1))
     }
 
@@ -246,7 +246,7 @@ mod tests {
             ..at([ONE, 0, 0, ONE])
         };
         assert_eq!(door.apply((px(10), px(20))), (px(15), px(20)));
-        let near = |a: P, b: P| (a.0 - b.0).0.abs() < 3 && (a.1 - b.1).0.abs() < 3;
+        let near = |(x, y): P, (u, v): P| (x - u).0.abs() < 3 && (y - v).0.abs() < 3;
         let there = door.apply((px(110), px(120)));
         assert!(near(there, (px(10) + au(105 * 30), px(70))), "{there:?}");
         assert!(near(door.undo(there).unwrap(), (px(110), px(120))));

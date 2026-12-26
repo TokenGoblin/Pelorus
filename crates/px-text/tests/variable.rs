@@ -175,6 +175,7 @@ fn a_broken_font_does_no_harm() {
                 axes,
                 bold: i % 2 == 0,
                 slant: i % 3 == 0,
+                ..Cut::default()
             });
             for g in 0..6 {
                 let _ = font.outline(g);

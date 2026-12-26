@@ -63,6 +63,34 @@ pub struct Cut {
     pub bold: bool,
     /// Lean them over, for one without an italic.
     pub slant: bool,
+    /// How large its letters are, and how high its lines.
+    pub fit: Fit,
+}
+
+/// What `@font-face` says of the size of a font (CSS Fonts 5, sections 2 and 3), in
+/// thousandths of a percent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Fit {
+    /// `size-adjust`: of the size that is asked for.
+    pub size: i32,
+    /// `ascent-override`, `descent-override` and `line-gap-override`, of that size then.
+    pub ascent: Option<i32>,
+    pub descent: Option<i32>,
+    pub line_gap: Option<i32>,
+}
+
+/// A whole one, in thousandths of a percent.
+const WHOLE: i32 = 100_000;
+
+impl Default for Fit {
+    fn default() -> Self {
+        Self {
+            size: WHOLE,
+            ascent: None,
+            descent: None,
+            line_gap: None,
+        }
+    }
 }
 
 /// A place on the axes of a variable font.
@@ -89,6 +117,8 @@ pub struct Font {
     outlines: Outlines,
     hmtx: Span,
     units_per_em: u16,
+    /// The same, whatever [`Fit::size`] says.
+    grid: u16,
     ascent: i16,
     descent: i16,
     line_gap: i16,
@@ -97,6 +127,8 @@ pub struct Font {
     place: Option<Place>,
     bold: bool,
     slant: bool,
+    /// Whether its letters are bold ones, and whether they lean, as it says itself.
+    own: (bool, bool),
     /// Whether any of its glyphs may have colours of its own.
     colours: bool,
 }
@@ -186,6 +218,14 @@ impl Font {
             }
             Outlines::Cff(cff)
         };
+        // By `head.macStyle`, and by the weight and `fsSelection` in `OS/2`.
+        let mac = u16_at(h, 44).unwrap_or(0);
+        let os2 = dir.find(b"OS/2").map(|s| s.slice(&data)).unwrap_or(&[]);
+        let (weight, says) = (u16_at(os2, 4).unwrap_or(400), u16_at(os2, 62).unwrap_or(0));
+        let own = (
+            mac & 1 != 0 || says & (1 << 5) != 0 || (600..=1000).contains(&weight),
+            mac & 2 != 0 || says & (1 | 1 << 9) != 0,
+        );
         let cmap = Cmap::parse(&data, cmap_span)?;
         Ok(Font {
             data,
@@ -193,6 +233,7 @@ impl Font {
             outlines,
             hmtx,
             units_per_em,
+            grid: units_per_em,
             ascent,
             descent,
             line_gap,
@@ -201,6 +242,7 @@ impl Font {
             place: None,
             bold: false,
             slant: false,
+            own,
             colours: painted || pictures,
         })
     }
@@ -227,6 +269,24 @@ impl Font {
         let mut out = self.clone();
         out.bold = cut.bold;
         out.slant = cut.slant;
+        let part = |of: i64, by: i64, whole: i64| (of * by + whole / 2) / whole.max(1);
+        // Letters are larger for being on a coarser grid.
+        let units = part(
+            i64::from(self.grid),
+            i64::from(WHOLE),
+            cut.fit.size.max(1).into(),
+        );
+        out.units_per_em = u16::try_from(units.max(1)).unwrap_or(u16::MAX);
+        let units = i64::from(out.units_per_em);
+        let height = |own: i16, said: Option<i32>, sign: i64| {
+            said.map_or(own, |by| {
+                let by = sign * part(units, i64::from(by.max(0)), WHOLE.into());
+                i16::try_from(by).unwrap_or(if sign < 0 { i16::MIN } else { i16::MAX })
+            })
+        };
+        out.ascent = height(self.ascent, cut.fit.ascent, 1);
+        out.descent = height(self.descent, cut.fit.descent, -1);
+        out.line_gap = height(self.line_gap, cut.fit.line_gap, 1);
         out.place = reader(&self.data, 0, &cut.axes).and_then(|reader| {
             let at: Vec<i16> = reader
                 .normalized_coords()
@@ -246,7 +306,7 @@ impl Font {
         &self.data
     }
 
-    /// `head.unitsPerEm`, in `16..=16384`.
+    /// `head.unitsPerEm`, in `16..=16384`, or what that comes to with [`Fit::size`].
     pub fn units_per_em(&self) -> u16 {
         self.units_per_em
     }
@@ -307,12 +367,17 @@ impl Font {
     pub fn outline(&self, glyph: u16) -> Result<Outline, FontError> {
         let mut outline = self.drawn(glyph)?;
         if self.bold {
-            thicken(&mut outline, i32::from(self.units_per_em) / 56);
+            thicken(&mut outline, i32::from(self.grid) / 56);
         }
         if self.slant {
             slant(&mut outline);
         }
         Ok(outline)
+    }
+
+    /// Whether its letters are bold ones, and whether they lean, by what the file says.
+    pub fn is_bold_or_leans(&self) -> (bool, bool) {
+        self.own
     }
 
     /// Whether glyphs of it may have colours of their own.

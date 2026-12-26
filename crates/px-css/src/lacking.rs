@@ -54,6 +54,7 @@ const WRAP: &str = "text-wrap-style";
 const SKIP: &str = "text-decoration-skip-ink";
 const PIECES: &str = "box-decoration-break";
 const FIELD: &str = "field-sizing";
+const LEANT: &str = "font-synthesis-style";
 
 /// What `@page` rules say of the paper. Stylo has them in its other half only, so they are
 /// read as rules for the root, whose cascade is the one that they have among themselves.
@@ -70,7 +71,8 @@ const PAPER: [Lacking; 6] = [
 /// The widths of a line.
 const WIDTH: &str = "<length>|thin|medium|thick";
 
-const ALL: [Lacking; 47] = [
+const ALL: [Lacking; 48] = [
+    any(LEANT, true, "auto"),
     any(PIECES, false, "slice"),
     any(FIELD, false, "fixed"),
     any(SKIP, true, "auto"),
@@ -340,7 +342,8 @@ const OLD_NAMES: [(&str, &str); 18] = [
 
 /// Every property that is only another way to say others which are ours: what it says, in
 /// the order in which it says them.
-const TOGETHER: [(&str, &[&str]); 20] = [
+const TOGETHER: [(&str, &[&str]); 21] = [
+    ("font-synthesis", &["font-synthesis-weight", LEANT]),
     ("container", &["container-name", "container-type"]),
     ("text-wrap", &["text-wrap-mode", WRAP]),
     ("column-rule", &[RULE_WIDTH, RULE_STYLE, RULE_COLOR]),
@@ -1158,6 +1161,29 @@ fn value_at(css: &str, name: &str, at: usize) -> Option<(Cow<'static, str>, usiz
     {
         return rule(css, at);
     }
+    if name.eq_ignore_ascii_case("font-synthesis") {
+        let end = end_of_value(css, at);
+        let value = css.get(at..end)?.trim().to_ascii_lowercase();
+        let words: Vec<&str> = value.split_whitespace().collect();
+        let is_known = |w: &&str| matches!(*w, "weight" | "style" | "small-caps" | "position");
+        let wide = matches!(
+            &*value,
+            "inherit" | "initial" | "unset" | "revert" | "revert-layer"
+        );
+        if !wide && value != "none" && (words.is_empty() || !words.iter().all(is_known)) {
+            return None;
+        }
+        let one = |what: &str| {
+            let on = if words.contains(&what) {
+                "auto"
+            } else {
+                "none"
+            };
+            format!("font-synthesis-{what}:{}", if wide { &value } else { on })
+        };
+        let long = format!("{};{MARK}{}", one("weight"), one("style"));
+        return Some((long.into(), end));
+    }
     if name.eq_ignore_ascii_case("marker") {
         let end = end_of_value(css, at);
         let value = css.get(at..end)?.trim();
@@ -1610,6 +1636,13 @@ pub(crate) fn resizes(style: &ComputedValues) -> (bool, bool) {
         both || own == "horizontal" || own == "inline",
         both || own == "vertical" || own == "block",
     )
+}
+
+/// `font-synthesis-style` (CSS Fonts 4, section 5.2): letters of a font without an italic may be
+/// leant over.
+#[must_use]
+pub fn leans_without(style: &ComputedValues) -> bool {
+    value(style, LEANT).is_none_or(|v| !v.eq_ignore_ascii_case("none"))
 }
 
 /// `text-wrap: balance` (CSS Text 4): the lines are about as long as each other.

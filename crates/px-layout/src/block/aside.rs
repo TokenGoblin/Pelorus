@@ -34,7 +34,7 @@ impl Rounds {
         if tables.asides.is_empty() || self.0 >= ROUNDS {
             return None;
         }
-        self.0 += 1;
+        self.0 = self.0.saturating_add(1);
         narrow(tree, tables, relay, stack);
         stack.pop()
     }

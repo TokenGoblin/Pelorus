@@ -25,4 +25,28 @@ fn what_a_page_draws_does_not_say_which_computer_it_is_on() {
     })));
     assert!(set("a \u{2604}", before).found);
     assert!(!set("words", before).found);
+
+    // What a page declares to show until its own font is there: one that everybody has, made
+    // as large as that.
+    let mut engine =
+        px_css::engine::StyleEngine::new(400.0, 300.0, px_css::engine::QuirksMode::NoQuirks);
+    engine.add_author_stylesheet(
+        "@font-face { font-family: Half; src: local(Georgia); size-adjust: 50% } \
+         @font-face { font-family: Gone; src: url(gone.woff2), local('GEORGIA'); size-adjust: 50% } \
+         @font-face { font-family: Mine; src: local('My Own Font'); size-adjust: 50% }",
+        "https://example.invalid/a.css",
+    );
+    let fonts = fontset::build_page_fonts(&engine.font_faces(), &mut |_, _| None);
+    fontset::with_page_fonts(std::sync::Arc::new(fonts), || {
+        let wide = |font: &str| {
+            set("words", style_of(font, "normal").expect("a style"))
+                .width
+                .0
+        };
+        let half = wide("20px Half, serif");
+        assert!((2 * half - wide("20px serif")).abs() < 10 && half > 0);
+        assert_eq!(wide("20px Gone, serif"), half);
+        // One that only this computer may have is not looked for.
+        assert_eq!(wide("20px Mine, serif"), 2 * half);
+    });
 }

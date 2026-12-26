@@ -270,6 +270,7 @@ pub trait Shaper {
 #[derive(Clone)]
 pub struct HarfrustShaper {
     font: skrifa::Font,
+    units_per_em: u16,
     remembered: Arc<Mutex<Vec<Kind>>>,
 }
 
@@ -307,7 +308,7 @@ impl Kind {
 impl fmt::Debug for HarfrustShaper {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("HarfrustShaper")
-            .field("units_per_em", &self.font.units_per_em())
+            .field("units_per_em", &self.units_per_em)
             .finish_non_exhaustive()
     }
 }
@@ -339,15 +340,28 @@ impl HarfrustShaper {
             return Err(ShapeError::InvalidFont);
         }
         Ok(HarfrustShaper {
+            units_per_em: font.units_per_em(),
             font,
             remembered: Arc::default(),
         })
     }
 }
 
+impl HarfrustShaper {
+    /// For a font whose letters are larger or smaller than it has them
+    /// ([`crate::font::Fit::size`]).
+    #[must_use]
+    pub fn on_grid(self, units_per_em: u16) -> Self {
+        Self {
+            units_per_em,
+            ..self
+        }
+    }
+}
+
 impl Shaper for HarfrustShaper {
     fn units_per_em(&self) -> u16 {
-        self.font.units_per_em()
+        self.units_per_em
     }
 
     fn shape(&self, input: &ShapeInput<'_>) -> Result<Arc<ShapedRun>, ShapeError> {
@@ -425,7 +439,7 @@ impl HarfrustShaper {
             return Err(ShapeError::TooManyFeatures);
         }
         let direction = input.direction;
-        let units_per_em = self.font.units_per_em();
+        let units_per_em = self.units_per_em;
         if input.text.is_empty() {
             return Ok(ShapedRun {
                 glyphs: Vec::new(),

@@ -49,6 +49,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 pub use px_css::font_face::FaceStyle;
+use px_text::font::Fit;
 use px_text::shaper::HarfrustShaper;
 use px_text::sysfonts::GenericFamily;
 use px_text::{Axis, Cut, Font, FontId};
@@ -97,8 +98,8 @@ pub struct Want {
     pub size: Option<i32>,
     /// `font-variation-settings`, in thousandths.
     pub settings: Vec<([u8; 4], i32)>,
-    /// Whether a bold or an italic may be made up.
-    pub synthesis: bool,
+    /// Whether a bold may be made up, and an italic.
+    pub synthesis: (bool, bool),
 }
 
 impl Want {
@@ -110,7 +111,7 @@ impl Want {
             stretch: 100_000,
             size: None,
             settings: Vec::new(),
-            synthesis: true,
+            synthesis: (true, true),
         }
     }
 }
@@ -120,9 +121,32 @@ const BOLD: i32 = 600_000;
 /// How far `oblique` leans, in degrees.
 const LEAN: i32 = 14_000;
 
-/// What `font`, a face for weights from `low` to `high` and for `style`, has to be cut to
-/// for `want`.
-fn cut_for(axes: &[Axis], (low, high): (i32, i32), style: FaceStyle, want: &Want) -> Cut {
+/// What a face is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Meant {
+    /// The weights, in thousandths of the CSS number (400 is `400_000`).
+    pub weight: (i32, i32),
+    pub style: FaceStyle,
+    /// `font-stretch`, in thousandths of a percent.
+    pub stretch: (i32, i32),
+    pub fit: Fit,
+}
+
+impl Meant {
+    #[must_use]
+    pub fn new(weight: (i32, i32), style: FaceStyle) -> Self {
+        Self {
+            weight,
+            style,
+            stretch: (100_000, 100_000),
+            fit: Fit::default(),
+        }
+    }
+}
+
+/// What a face with these axes has to be cut to for `want`.
+fn cut_for(axes: &[Axis], of: &Meant, want: &Want) -> Cut {
+    let ((low, high), style) = (of.weight, of.style);
     let leans = want.style != FaceStyle::Normal;
     let own = style != FaceStyle::Normal;
     let mut set = vec![(*b"wght", want.weight.clamp(low, high.max(low)))];
@@ -143,22 +167,25 @@ fn cut_for(axes: &[Axis], (low, high): (i32, i32), style: FaceStyle, want: &Want
     };
     Cut {
         axes: axes.iter().filter_map(place).collect(),
-        bold: want.synthesis && want.weight >= BOLD && high < BOLD,
-        slant: want.synthesis && leans && !own,
+        bold: want.synthesis.0 && want.weight >= BOLD && high < BOLD,
+        slant: want.synthesis.1 && leans && !own,
+        fit: of.fit,
     }
 }
 
-/// The face to show `want` with, given that `font` was chosen for it, which is for
-/// weights from `low` to `high` and for `style`.
+/// The face to show `want` with, given that `font` was chosen for it.
 #[must_use]
-pub fn wear(font: FontId, weights: (i32, i32), style: FaceStyle, want: &Want) -> FontId {
+pub fn wear(font: FontId, of: &Meant, want: &Want) -> FontId {
     let entry = |s: &Store| {
         let i = font.0.checked_sub(WEB_BASE)?;
         s.entries.get(i as usize).copied()
     };
     let known = store().read().ok().and_then(|s| entry(&s));
     let axes = known.map_or(&[][..], |e| &e.axes);
-    let cut = cut_for(axes, weights, style, want);
+    let mut cut = cut_for(axes, of, want);
+    // A page may say nothing of a file that is a bold one: it is not made bolder still.
+    let (bold, leans) = known.map_or((false, false), |e| e.face.font.is_bold_or_leans());
+    (cut.bold, cut.slant) = (cut.bold && !bold, cut.slant && !leans);
     if cut == Cut::default() {
         return font;
     }
@@ -175,6 +202,7 @@ fn make_cut(key: (FontId, Cut)) -> Option<FontId> {
     let (from, cut) = &key;
     let font = crate::text::font_of(*from)?.cut(cut);
     let shaper = HarfrustShaper::cut(font.bytes().clone(), 0, &cut.axes).ok();
+    let shaper = shaper.map(|s| s.on_grid(font.units_per_em()));
     let mut s = store().write().ok()?;
     if let Some(i) = s.cuts.get(&key) {
         return Some(FontId(WEB_BASE + i));
@@ -430,7 +458,7 @@ pub fn system_generic(family: GenericFamily, want: &Want) -> Option<FontId> {
                 weight_rank(want.weight, f.weight, f.weight),
             )
         })
-        .map(|f| wear(f.font, (f.weight, f.weight), f.style, want))
+        .map(|f| wear(f.font, &Meant::new((f.weight, f.weight), f.style), want))
 }
 
 // ------------------------------------------------------------------ any other face
@@ -496,12 +524,40 @@ pub fn fallback(c: char, bold: bool, italic: bool) -> Option<FontId> {
 pub struct PageFace {
     /// Lowercased family name.
     pub family: String,
-    /// In thousandths of the CSS number (400 is `400_000`).
-    pub weight: (i32, i32),
-    pub style: FaceStyle,
+    pub of: Meant,
     /// Empty means every code point.
     pub ranges: Vec<(u32, u32)>,
-    pub font: FontId,
+    pub font: Source,
+}
+
+/// Where the letters of a page's face come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// A file of the page's.
+    File(FontId),
+    /// What a generic is, which another font is an example of (`local("Arial")`). That is
+    /// found where it is used: see [`without_installed`].
+    Like(GenericFamily),
+}
+
+impl From<FontId> for Source {
+    fn from(font: FontId) -> Self {
+        Self::File(font)
+    }
+}
+
+impl PageFace {
+    fn worn(&self, want: &Want) -> Option<FontId> {
+        let font = match self.font {
+            Source::File(font) => font,
+            Source::Like(family) => {
+                let (low, high) = self.of.weight;
+                let own = Want::new(low.max(400_000).min(high), self.of.style);
+                system_generic(family, &own).or_else(crate::text::bundled)?
+            }
+        };
+        Some(wear(font, &self.of, want))
+    }
 }
 
 /// The fonts a page declared, in rule order.
@@ -558,6 +614,19 @@ fn weight_rank(want: i32, lo: i32, hi: i32) -> (u8, i32) {
     }
 }
 
+/// The same for how wide it is: a narrow one is wanted narrower rather than wider.
+fn stretch_rank(want: i32, (lo, hi): (i32, i32)) -> (u8, i32) {
+    if lo <= want && want <= hi {
+        return (0, 0);
+    }
+    let w = if hi < want { hi } else { lo };
+    let narrower = w < want;
+    (
+        if narrower == (want <= 100_000) { 1 } else { 2 },
+        (w - want).abs(),
+    )
+}
+
 fn style_rank(want: FaceStyle, have: FaceStyle) -> u8 {
     use FaceStyle::{Italic, Normal, Oblique};
     let order: [FaceStyle; 3] = match want {
@@ -568,44 +637,48 @@ fn style_rank(want: FaceStyle, have: FaceStyle) -> u8 {
     order.iter().position(|s| *s == have).unwrap_or(3) as u8
 }
 
+/// How near a face is to what is wanted (CSS Fonts 4 section 5.2): less is nearer.
+fn rank(want: &Want, of: &Meant) -> ((u8, i32), u8, (u8, i32)) {
+    (
+        stretch_rank(want.stretch, of.stretch),
+        style_rank(want.style, of.style),
+        weight_rank(want.weight, of.weight.0, of.weight.1),
+    )
+}
+
+/// What a rule says that its face is for.
+fn meant(d: &px_css::font_face::FontFaceDecl) -> Meant {
+    let milli = |w: style::values::CSSFloat| (w * 1000.0).round() as i32;
+    let part = |w: Option<style::values::CSSFloat>| w.map(|w| (w * 100_000.0).round() as i32);
+    Meant {
+        weight: (milli(d.weight.0), milli(d.weight.1)),
+        style: d.style,
+        stretch: (milli(d.stretch.0), milli(d.stretch.1)),
+        fit: Fit {
+            size: part(Some(d.size_adjust)).unwrap_or(100_000),
+            ascent: part(d.ascent),
+            descent: part(d.descent),
+            line_gap: part(d.line_gap),
+        },
+    }
+}
+
 impl PageFonts {
     /// Every face declared under `family` (ASCII case-insensitive), best match
     /// first for the requested weight and style. Empty if the page declares none.
     #[must_use]
     pub fn candidates(&self, family: &str, want: &Want) -> Vec<Cand> {
-        let (weight, style) = (want.weight, want.style);
         let lc = family.to_ascii_lowercase();
-        let mut hits: Vec<(usize, &PageFace)> = self
-            .faces
-            .iter()
-            .enumerate()
-            .filter(|(_, f)| f.family == lc)
-            .collect();
-        hits.sort_by(|(ia, a), (ib, b)| {
-            let ra = (
-                style_rank(style, a.style),
-                weight_rank(weight, a.weight.0, a.weight.1),
-            );
-            let rb = (
-                style_rank(style, b.style),
-                weight_rank(weight, b.weight.0, b.weight.1),
-            );
-            ra.0.cmp(&rb.0)
-                .then(ra.1.0.cmp(&rb.1.0))
-                .then(ra.1.1.cmp(&rb.1.1))
-                // Later rules win over earlier ones.
-                .then(ib.cmp(ia))
-        });
-        hits.into_iter()
-            .map(|(_, f)| Cand {
-                font: wear(f.font, f.weight, f.style, want),
-                ranges: if f.ranges.is_empty() {
-                    None
-                } else {
-                    Some(Arc::from(f.ranges.as_slice()))
-                },
-            })
-            .collect()
+        let all = self.faces.iter().enumerate();
+        let mut hits: Vec<(usize, &PageFace)> = all.filter(|(_, f)| f.family == lc).collect();
+        // Later rules win over earlier ones.
+        hits.sort_by_key(|(i, f)| (rank(want, &f.of), Reverse(*i)));
+        let cand = |(_, f): (usize, &PageFace)| {
+            let ranges = (!f.ranges.is_empty()).then(|| Arc::from(f.ranges.as_slice()));
+            let font = f.worn(want)?;
+            Some(Cand { font, ranges })
+        };
+        hits.into_iter().filter_map(cand).collect()
     }
 
     /// Override a generic family for this page only.
@@ -647,7 +720,6 @@ pub fn needed(
     decls: Vec<px_css::font_face::FontFaceDecl>,
     uses: &[Use],
 ) -> Vec<px_css::font_face::FontFaceDecl> {
-    let milli = |w: style::values::CSSFloat| (w * 1000.0).round() as i32;
     let names: Vec<String> = decls
         .iter()
         .map(|d| d.family.to_ascii_lowercase())
@@ -658,11 +730,7 @@ pub fn needed(
             let mut hits: Vec<usize> = (0..decls.len())
                 .filter(|i| names.get(*i) == Some(family))
                 .collect();
-            let rank = |i: &usize| {
-                let d = decls.get(*i)?;
-                let weight = weight_rank(of.want.weight, milli(d.weight.0), milli(d.weight.1));
-                Some((style_rank(of.want.style, d.style), weight, Reverse(*i)))
-            };
+            let rank = |i: &usize| Some((rank(&of.want, &meant(decls.get(*i)?)), Reverse(*i)));
             hits.sort_by_key(rank);
             let mut left = of.chars.clone();
             for i in hits {
@@ -718,12 +786,19 @@ pub fn build_page_fonts(
                 break;
             }
         }
-        let (lo, hi) = d.weight;
-        if let Some(font) = found {
+        let of = meant(d);
+        // Something to stand in until the other is there, with sizes that make it alike.
+        let like = || {
+            let mut names = d.local.iter();
+            names.find_map(|name| crate::text::stands_for(name))
+        };
+        if let Some(font) = found
+            .map(From::from)
+            .or_else(|| Some(Source::Like(like()?)))
+        {
             out.faces.push(PageFace {
                 family: d.family.to_ascii_lowercase(),
-                weight: ((lo * 1000.0).round() as i32, (hi * 1000.0).round() as i32),
-                style: d.style,
+                of,
                 ranges: d.ranges.clone(),
                 font,
             });
@@ -832,17 +907,16 @@ mod tests {
     ) -> PageFace {
         PageFace {
             family: family.to_string(),
-            weight: w,
-            style,
+            of: Meant::new(w, style),
             ranges: ranges.to_vec(),
-            font: FontId(id),
+            font: FontId(id).into(),
         }
     }
 
     /// With nothing made up, so that what is chosen can be told apart.
     fn plain(weight: i32, style: FaceStyle) -> Want {
         Want {
-            synthesis: false,
+            synthesis: (false, false),
             ..Want::new(weight, style)
         }
     }
@@ -987,7 +1061,7 @@ mod tests {
             axis(b"opsz", 14_000, 14_000, 32_000),
         ];
         let (all, normal) = ((100_000, 900_000), FaceStyle::Normal);
-        let cut = |want: &Want| cut_for(&axes, all, normal, want).axes;
+        let cut = |want: &Want| cut_for(&axes, &Meant::new(all, normal), want).axes;
         // One that starts at its thinnest is not left there.
         let regular = Want::new(400_000, normal);
         assert_eq!(cut(&regular), [(*b"wght", 400_000)]);
@@ -1003,14 +1077,37 @@ mod tests {
         assert_eq!(cut(&want), [(*b"wght", 150_000), (*b"wdth", 75_000)]);
         // A face for one weight is at that weight, and is thickened if it is a thin one.
         let bold = Want::new(700_000, normal);
-        let one = cut_for(&axes, (400_000, 400_000), normal, &bold);
+        let one = cut_for(&axes, &Meant::new((400_000, 400_000), normal), &bold);
         assert_eq!((one.axes, one.bold), (vec![(*b"wght", 400_000)], true));
-        assert!(!cut_for(&axes, all, normal, &bold).bold);
+        assert!(!cut_for(&axes, &Meant::new(all, normal), &bold).bold);
         // An axis for the slant is used by a face that says it is slanted, and by no other.
         let italic = Want::new(100_000, FaceStyle::Italic);
-        let own = cut_for(&axes, all, FaceStyle::Oblique, &italic);
+        let own = cut_for(&axes, &Meant::new(all, FaceStyle::Oblique), &italic);
         assert_eq!((own.axes, own.slant), (vec![(*b"slnt", -10_000)], false));
-        assert!(cut_for(&axes, all, normal, &italic).slant);
+        assert!(cut_for(&axes, &Meant::new(all, normal), &italic).slant);
+    }
+
+    #[test]
+    fn the_width_counts_before_the_style_and_the_weight() {
+        let wide = |lo: i32, hi: i32, id: u32| {
+            let mut f = face("f", (400_000, 400_000), FaceStyle::Normal, &[], id);
+            f.of.stretch = (lo * 1000, hi * 1000);
+            f
+        };
+        let p = PageFonts {
+            faces: vec![wide(75, 75, 1), wide(100, 100, 2), wide(125, 150, 3)],
+            ..PageFonts::default()
+        };
+        let first = |stretch: i32| {
+            let want = Want {
+                stretch: stretch * 1000,
+                ..plain(700_000, FaceStyle::Normal)
+            };
+            ids(&p.candidates("f", &want))[0]
+        };
+        assert_eq!((first(100), first(130), first(75)), (2, 3, 1));
+        // Of two that it is between, the narrower for a narrow one.
+        assert_eq!((first(90), first(110), first(50)), (1, 3, 1));
     }
 
     #[test]
@@ -1019,7 +1116,8 @@ mod tests {
         let id = register_font(file).unwrap();
         let used = web_usage();
         let all = (100_000, 900_000);
-        let at = |w| wear(id, all, FaceStyle::Normal, &Want::new(w, FaceStyle::Normal));
+        let of = Meant::new(all, FaceStyle::Normal);
+        let at = |w| wear(id, &of, &Want::new(w, FaceStyle::Normal));
         assert_eq!(at(100_000), id);
         let heavy = at(900_000);
         assert!(heavy != id && heavy == at(900_000) && heavy != at(500_000));
@@ -1029,11 +1127,34 @@ mod tests {
         };
         assert_eq!((width(id), width(heavy)), (Some(500), Some(800)));
         assert_eq!(web_usage().1, used.1, "no bytes of its own");
+        // One that the page wants half as large, with lines that go by what it says.
+        let fit = Fit {
+            size: 50_000,
+            ascent: Some(120_000),
+            line_gap: Some(10_000),
+            ..Fit::default()
+        };
+        let small = Meant { fit, ..of };
+        let small = wear(id, &small, &Want::new(100_000, FaceStyle::Normal));
+        let (own, of) = (web_face(id).unwrap(), web_face(small).unwrap());
+        let em = own.font.units_per_em();
+        assert_eq!(of.font.units_per_em(), 2 * em);
+        assert_eq!(of.font.ascent(), (2 * em / 10 * 12) as i16);
+        assert_eq!(of.font.line_gap(), (2 * em / 10) as i16);
+        assert_eq!(of.font.descent(), own.font.descent());
+        assert_eq!(
+            px_text::shaper::Shaper::units_per_em(of.shaper.unwrap()),
+            2 * em
+        );
         // One that is not there is left alone.
         let gone = FontId(WEB_BASE + 50_000);
         let bold = Want::new(700_000, FaceStyle::Italic);
         assert_eq!(
-            wear(gone, (400_000, 400_000), FaceStyle::Normal, &bold),
+            wear(
+                gone,
+                &Meant::new((400_000, 400_000), FaceStyle::Normal),
+                &bold
+            ),
             gone
         );
     }
@@ -1055,8 +1176,14 @@ mod tests {
             FontFaceDecl {
                 family: family.to_owned(),
                 sources: vec![source],
+                local: Vec::new(),
                 weight: (weight, weight),
                 style,
+                stretch: (100.0, 100.0),
+                size_adjust: 1.0,
+                ascent: None,
+                descent: None,
+                line_gap: None,
                 ranges: ranges.to_vec(),
                 display: FontDisplay::Auto,
             }

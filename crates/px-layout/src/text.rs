@@ -179,7 +179,7 @@ fn generic_of(g: style::values::computed::font::GenericFontFamily) -> Option<Gen
 
 /// The generic family that a font most systems have is an example of, for a page that
 /// names it and nothing else that is here.
-fn stands_for(name: &str) -> Option<GenericFamily> {
+pub(crate) fn stands_for(name: &str) -> Option<GenericFamily> {
     let is = |names: &[&str]| names.iter().any(|n| n.eq_ignore_ascii_case(name));
     if is(&[
         "Arial",
@@ -226,8 +226,14 @@ fn stands_for(name: &str) -> Option<GenericFamily> {
     }
 }
 
-/// What a style asks of whatever font it gets.
-fn want_of(style: &style_structs::Font) -> Want {
+/// What is there when nothing else is, for a page of the web.
+pub(crate) fn bundled() -> Option<FontId> {
+    web_fallback().then(|| resolve_font(std::iter::empty()))
+}
+
+/// What a style asks of whatever font it gets, and whether one without an italic may be leant
+/// over for it.
+fn want_of(style: &style_structs::Font, leans: bool) -> Want {
     use style::values::computed::font::FontStyle as S;
     let milli = |v: style::values::CSSFloat| (v * 1000.0).round() as i32;
     let slope = match style.clone_font_style() {
@@ -235,6 +241,7 @@ fn want_of(style: &style_structs::Font) -> Want {
         s if s == S::ITALIC => FaceStyle::Italic,
         _ => FaceStyle::Oblique,
     };
+    use style::values::computed::font::FontSynthesis;
     let settings = style.clone_font_variation_settings();
     let auto =
         style.clone_font_optical_sizing() == style::computed_values::font_optical_sizing::T::Auto;
@@ -246,8 +253,10 @@ fn want_of(style: &style_structs::Font) -> Want {
             .iter()
             .map(|s| (s.tag.0.to_be_bytes(), milli(s.value)))
             .collect(),
-        synthesis: style.clone_font_synthesis_weight()
-            == style::values::computed::font::FontSynthesis::Auto,
+        synthesis: (
+            style.clone_font_synthesis_weight() == FontSynthesis::Auto,
+            leans,
+        ),
         ..Want::new(milli(style.clone_font_weight().value()), slope)
     }
 }
@@ -292,9 +301,10 @@ pub fn font_uses(dom: px_css::view::Dom<'_>, arena: &px_dom::Arena) -> Vec<fonts
         if families.is_empty() {
             continue;
         }
-        let want = want_of(style.get_font());
+        let want = want_of(style.get_font(), true);
         let same = |u: &&mut fontset::Use| {
-            (u.want.weight, u.want.style) == (want.weight, want.style) && u.families == families
+            let of = |w: &Want| (w.weight, w.style, w.stretch);
+            of(&u.want) == of(&want) && u.families == families
         };
         let at = match out.iter_mut().find(same) {
             Some(at) => at,
@@ -327,14 +337,18 @@ pub fn font_uses(dom: px_css::view::Dom<'_>, arena: &px_dom::Arena) -> Vec<fonts
 /// left empty when it would hold exactly one bundled face, so a page that never
 /// uses a web font or an installed generic is laid out exactly as it was before
 /// either existed.
-fn resolve_family(style: &style_structs::Font) -> (FontId, ChainId) {
+fn resolve_family(style: &style_structs::Font, leans: bool) -> (FontId, ChainId) {
     use style::values::computed::font::SingleFontFamily as F;
     let family = style.clone_font_family();
-    let want = want_of(style);
+    let want = want_of(style, leans);
     let own = |id: FontId| Cand {
         // What is bundled is one weight, and tests rely on it being drawn as it is.
         font: if web_fallback() {
-            fontset::wear(id, (400_000, 400_000), FaceStyle::Normal, &want)
+            fontset::wear(
+                id,
+                &fontset::Meant::new((400_000, 400_000), FaceStyle::Normal),
+                &want,
+            )
         } else {
             id
         },
@@ -612,7 +626,7 @@ fn letters_of(
     size: CSSPixelLength,
     asked: QueryFontMetricsFlags,
 ) -> FontMetrics {
-    let (first, chain) = resolve_family(of);
+    let (first, chain) = resolve_family(of, true);
     let chain = fontset::chain(chain);
     // The width of a letter is that in the font that it is written in.
     let wide = |letter: char| {
@@ -709,7 +723,8 @@ impl TextStyle {
         use style::values::generics::font::LineHeight;
 
         let size = Au::from(style.clone_font_size().computed_size());
-        let (font, chain) = resolve_family(style.get_font());
+        let leans = px_css::lacking::leans_without(style);
+        let (font, chain) = resolve_family(style.get_font(), leans);
 
         let rtl = matches!(style.clone_direction(), Direction::Rtl);
         let plaintext = matches!(style.clone_unicode_bidi(), UnicodeBidi::Plaintext);
@@ -778,6 +793,19 @@ impl TextStyle {
             line_gap: conv(font.line_gap()),
         }
     }
+}
+
+/// Whether a character says something of those around it and is not to be seen itself.
+fn is_unseen(c: char) -> bool {
+    matches!(
+        c,
+        '\u{ad}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}'
+    )
 }
 
 fn transform_of(style: &ComputedValues) -> Transform {
@@ -1241,7 +1269,8 @@ fn shape_piece(
         segments.push(
             out.glyphs
                 .iter()
-                .map(|g| {
+                .enumerate()
+                .map(|(i, g)| {
                     let cluster = base + usize::try_from(g.cluster).unwrap_or(0);
                     let atomic = atomics.binary_search_by_key(&cluster, |a| a.offset).ok();
                     // `letter-spacing` follows every glyph and `word-spacing` every
@@ -1249,7 +1278,13 @@ fn shape_piece(
                     let from = seg_text
                         .get(usize::try_from(g.cluster).unwrap_or(usize::MAX)..)
                         .and_then(|t| t.chars().next());
-                    let spacing = if atomic.is_some() {
+                    // Not after a part of a letter, nor after what is not seen (CSS Text 3,
+                    // section 8.2).
+                    let more = out
+                        .glyphs
+                        .get(i + 1)
+                        .is_some_and(|n| n.cluster == g.cluster);
+                    let spacing = if atomic.is_some() || more || from.is_some_and(is_unseen) {
                         Au(0)
                     } else if matches!(from, Some(' ' | '\u{a0}')) {
                         style.letter_spacing + style.word_spacing

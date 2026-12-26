@@ -8,7 +8,8 @@
 //!
 //! Decisions (ADR 050):
 //!
-//! * `local()` sources are dropped. Reading a name from the installed set would be
+//! * `local()` sources are only given by their names, for `px-layout` to compare with the
+//!   names that it has in a table, whatever fonts there are. Reading a name from the installed set would be
 //!   a fingerprinting oracle (a page could probe which fonts exist by whether the
 //!   text changes width) and would make rendering depend on the machine.
 //! * A `url()` source whose `format()` hint names something this engine cannot
@@ -58,16 +59,26 @@ pub enum FontDisplay {
 }
 
 /// One `@font-face` rule that can ever load: it has a family and at least one
-/// usable `url()` source.
+/// usable `url()` source, or a `local()` one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FontFaceDecl {
     /// `font-family`, as written (case is compared insensitively by consumers).
     pub family: String,
     /// Sources in the order tried.
     pub sources: Vec<FontSource>,
+    /// The names in `local()`: another font that is to stand in for one that is not there.
+    pub local: Vec<String>,
     /// `font-weight` range in 1..=1000 (`normal` is 400..=400).
     pub weight: (f32, f32),
     pub style: FaceStyle,
+    /// `font-stretch` range, in percent (`normal` is 100..=100).
+    pub stretch: (f32, f32),
+    /// `size-adjust`: 1 is as large as it is.
+    pub size_adjust: f32,
+    /// `ascent-override`, `descent-override` and `line-gap-override`, as parts of the size.
+    pub ascent: Option<f32>,
+    pub descent: Option<f32>,
+    pub line_gap: Option<f32>,
     /// `unicode-range`; empty means the initial `U+0-10FFFF`.
     pub ranges: Vec<(u32, u32)>,
     pub display: FontDisplay,
@@ -78,6 +89,7 @@ impl StyleEngine {
     #[must_use]
     pub fn font_faces(&self) -> Vec<FontFaceDecl> {
         use style::font_face::{FontFaceSourceFormat, FontFaceSourceFormatKeyword, Source};
+        use style::values::specified::font::MetricsOverride;
         let guard = self.shared_lock().read();
         let mut out = Vec::new();
         for (data, _origin) in self.stylist().iter_extra_data_origins() {
@@ -90,9 +102,15 @@ impl StyleEngine {
                 let Some(src) = d.src.as_ref() else {
                     continue;
                 };
-                let mut sources = Vec::new();
+                let (mut sources, mut local) = (Vec::new(), Vec::new());
                 for s in &src.0 {
-                    let Source::Url(u) = s else { continue };
+                    let u = match s {
+                        Source::Url(u) => u,
+                        Source::Local(name) => {
+                            local.push(name.name.to_string());
+                            continue;
+                        }
+                    };
                     let format = match &u.format_hint {
                         None => FormatHint::Any,
                         Some(FontFaceSourceFormat::Keyword(k)) => match k {
@@ -119,7 +137,7 @@ impl StyleEngine {
                         format,
                     });
                 }
-                if sources.is_empty() {
+                if sources.is_empty() && local.is_empty() {
                     continue;
                 }
                 let weight = d
@@ -139,6 +157,14 @@ impl StyleEngine {
                         }
                     }
                 };
+                let stretch = d.font_stretch.as_ref().and_then(|s| s.compute());
+                let stretch = stretch.map_or((100.0, 100.0), |s| {
+                    (s.0.to_percentage().0 * 100.0, s.1.to_percentage().0 * 100.0)
+                });
+                let height = |of: Option<&MetricsOverride>| match of {
+                    Some(MetricsOverride::Override(part)) => part.compute().map(|p| p.0),
+                    _ => None,
+                };
                 let ranges = d
                     .unicode_range
                     .as_ref()
@@ -154,8 +180,18 @@ impl StyleEngine {
                 out.push(FontFaceDecl {
                     family: family.name.to_string(),
                     sources,
+                    local,
                     weight,
                     style,
+                    stretch,
+                    size_adjust: d
+                        .size_adjust
+                        .as_ref()
+                        .and_then(|s| s.compute())
+                        .map_or(1.0, |s| s.0),
+                    ascent: height(d.ascent_override.as_ref()),
+                    descent: height(d.descent_override.as_ref()),
+                    line_gap: height(d.line_gap_override.as_ref()),
                     ranges,
                     display,
                 });
@@ -181,7 +217,8 @@ mod tests {
         let f = faces(
             "@font-face { font-family: 'Foo Icons'; src: url(../f/foo.woff2) format('woff2'), \
              url(foo.woff) format(woff); font-weight: 300 600; font-style: italic; \
-             unicode-range: U+E000-E0FF, U+41; font-display: swap }",
+             unicode-range: U+E000-E0FF, U+41; font-display: swap; font-stretch: 50% 75%; \
+             size-adjust: 90%; ascent-override: 110%; descent-override: normal }",
         );
         assert_eq!(f.len(), 1);
         let f = &f[0];
@@ -192,6 +229,8 @@ mod tests {
         assert_eq!(f.sources[1].url, "https://example.test/dir/foo.woff");
         assert_eq!(f.weight, (300.0, 600.0));
         assert_eq!(f.style, FaceStyle::Italic);
+        assert_eq!(f.stretch, (50.0, 75.0));
+        assert_eq!((f.size_adjust, f.ascent, f.descent), (0.9, Some(1.1), None));
         assert_eq!(f.ranges, vec![(0xE000, 0xE0FF), (0x41, 0x41)]);
         assert_eq!(f.display, FontDisplay::Swap);
     }
@@ -204,7 +243,9 @@ mod tests {
              @font-face { src: url(c.ttf) }\
              @media print { @font-face { font-family: C; src: url(c.ttf) } }",
         );
-        assert_eq!(f.len(), 1, "{f:?}");
+        assert_eq!(f.len(), 2, "{f:?}");
+        assert_eq!((f[1].family.as_str(), f[1].sources.len()), ("B", 0));
+        assert_eq!(f[1].local, ["Arial"]);
         assert_eq!(f[0].family, "A");
         assert_eq!(f[0].sources.len(), 1);
         assert_eq!(f[0].sources[0].format, FormatHint::Any);
