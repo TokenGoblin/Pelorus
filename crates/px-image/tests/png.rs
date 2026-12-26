@@ -84,10 +84,11 @@ fn hand_derived_pixels() {
 }
 
 #[test]
-fn palette_index_out_of_range_is_an_error() {
+fn palette_index_out_of_range_is_black() {
     let plte = png_chunk(b"PLTE", &[1, 2, 3]);
-    let png = png_with(1, 1, 8, 3, 0, &[0, 5], &[plte]);
-    assert!(dec(&png, &Limits::default()).is_err());
+    let png = png_with(2, 1, 8, 3, 0, &[0, 0, 5], &[plte]);
+    let d = dec(&png, &Limits::default()).unwrap();
+    assert_eq!(d.first_image().unwrap().rgba, [1, 2, 3, 255, 0, 0, 0, 255]);
 }
 
 #[test]
@@ -109,11 +110,40 @@ fn bad_bit_depth_colour_combination_is_rejected() {
 }
 
 #[test]
-fn corrupted_crc_is_rejected() {
-    let mut png = png_with(1, 1, 8, 0, 0, &[0, 9], &[]);
+fn wrong_checksums_are_not_looked_at() {
+    let whole = png_with(1, 1, 8, 0, 0, &[0, 9], &[]);
+    let n = whole.len();
+    // The last twelve bytes are IEND. Before it are IDAT's CRC, and the Adler-32 before that.
+    for at in [n - 1, n - 13, n - 17] {
+        let mut png = whole.clone();
+        png[at] ^= 1;
+        let d = dec(&png, &Limits::default()).unwrap();
+        assert_eq!(d.first_image().unwrap().rgba, [9, 9, 9, 255], "{at}");
+    }
+}
+
+#[test]
+fn the_rows_that_came_of_a_file_that_is_cut_off() {
+    let png = png_with(2, 3, 8, 0, 0, &[0, 5, 5, 2, 1, 1, 2, 1, 1], &[]);
+    let rows = |png: &[u8]| -> Vec<[u8; 2]> {
+        let d = dec(png, &Limits::default()).unwrap();
+        let rgba = &d.first_image().unwrap().rgba;
+        rgba.chunks(8).map(|r| [r[0], r[3]]).collect()
+    };
+    let all = [[5, 255], [6, 255], [7, 255]];
     let n = png.len();
-    png[n - 18] ^= 1; // inside IDAT's body
-    assert!(dec(&png, &Limits::default()).is_err());
+    assert_eq!(rows(&png), all);
+    assert_eq!(rows(&png[..n - 12]), all, "without IEND");
+    assert_eq!(rows(&png[..n - 18]), all, "in the checksums");
+    assert_eq!(rows(&png[..n - 21]), [all[0], all[1], [0, 0]]);
+    assert_eq!(rows(&png[..n - 26]), [all[0], [0, 0], [0, 0]]);
+    assert!(dec(&png[..n - 28], &Limits::default()).is_err());
+    // A row whose filter does not exist ends it.
+    let png = png_with(2, 3, 8, 0, 0, &[0, 5, 5, 9, 1, 1, 0, 1, 1], &[]);
+    assert_eq!(rows(&png), [all[0], [0, 0], [0, 0]]);
+    // The first pass of Adam7 stands for all, as long as nothing else comes.
+    let png = png_with(4, 3, 8, 0, 1, &[0, 5], &[]);
+    assert_eq!(rows(&png), [[5, 255]; 6]);
 }
 
 #[test]
@@ -150,14 +180,17 @@ fn decompression_bomb_is_bounded() {
     v.extend(png_chunk(b"IHDR", &[0, 0, 0, 4, 0, 0, 0, 4, 8, 0, 0, 0, 0]));
     v.extend(png_chunk(b"IDAT", &z));
     v.extend(png_chunk(b"IEND", &[]));
-    assert!(dec(&v, &Limits::default()).is_err());
+    // It comes in stored blocks of up to 64 KiB, of which the first has all that there is.
+    let d = dec(&v, &Limits::default()).unwrap();
+    assert_eq!(d.first_image().unwrap().rgba, [0, 0, 0, 255].repeat(16));
 }
 
 #[test]
-fn data_longer_than_the_header_claims_is_rejected() {
-    let mut raw = vec![0u8; 18];
+fn data_longer_than_the_header_claims_is_cut() {
+    let mut raw = vec![0u8; 20];
     raw.extend_from_slice(&[1, 2, 3]);
-    assert!(dec(&png_with(4, 4, 8, 0, 0, &raw, &[]), &Limits::default()).is_err());
+    let d = dec(&png_with(4, 4, 8, 0, 0, &raw, &[]), &Limits::default()).unwrap();
+    assert_eq!(d.first_image().unwrap().rgba, [0, 0, 0, 255].repeat(16));
 }
 
 #[test]

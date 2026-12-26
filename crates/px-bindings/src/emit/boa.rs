@@ -467,6 +467,9 @@ impl<'a> BoaGen<'a> {
         }
         match this_ty {
             Some(t) => {
+                if matches!(o.ret, Conv::FrozenArray(_)) {
+                    s.push_str("    let owner = this;\n");
+                }
                 if t == "Range" && ident_of(fname).starts_with("se") {
                     s.push_str("    let asked = this;\n");
                 }
@@ -564,6 +567,9 @@ impl<'a> BoaGen<'a> {
             }
         }
         let _ = writeln!(s, "    let r = {r};");
+        if this_ty.is_some() && matches!(o.ret, Conv::FrozenArray(_)) {
+            let _ = writeln!(s, "    let r = frozen(ctx, owner, {fname:?}, r)?;");
+        }
         if shape.makes {
             s.push_str("    subclass(ctx, this, &r)?;\n");
         }

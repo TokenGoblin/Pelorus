@@ -185,13 +185,26 @@ fn hidden_default_image_is_not_a_frame() {
 }
 
 #[test]
-fn frame_outside_canvas_or_bad_sequence_is_rejected() {
-    let g = |x| f(x, 0, 2, 1, 0, 0, vec![0; 8]);
-    assert!(dec(&apng(2, 1, false, &[g(0), g(1)], 1), &Limits::default()).is_err());
+fn an_animation_that_is_not_as_it_says_is_as_much_as_can_be_read() {
+    let g = |x| f(x, 0, 2, 1, 0, 0, vec![7; 8]);
+    let still = |d: Decoded| match d {
+        Decoded::Still(i) => i.rgba,
+        Decoded::Animated(_) => panic!("animated"),
+    };
+    let l = Limits::default();
+    // The second of two frames is outside the canvas.
+    let one = still(dec(&apng(2, 1, false, &[g(0), g(1)], 1), &l).unwrap());
+    assert_eq!(one, vec![7; 8]);
+    // Nothing is known of the picture before the first fcTL, which is wrong.
     let mut png = apng(2, 1, false, &[g(0), g(0)], 1);
     let at = png.windows(4).position(|w| w == b"fcTL").unwrap() + 7;
     png[at] = 9; // first fcTL sequence number
-    assert!(dec(&png, &Limits::default()).is_err());
+    assert!(dec(&png, &l).is_err());
+    // Of three frames, the last is cut off before any of it came.
+    let png = apng(2, 1, false, &[g(0), g(0), g(0)], 1);
+    let last = png.windows(4).rposition(|w| w == b"fdAT").unwrap();
+    let d = dec(&png[..last + 6], &l).unwrap();
+    assert_eq!(frames_of(&d).len(), 2);
 }
 
 #[test]

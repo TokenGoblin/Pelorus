@@ -82,6 +82,8 @@ pub struct Glue {
     sweep_at: Cell<usize>,
     /// The property by which a `Proxy` of the glue answers with what it is for.
     inside: JsSymbol,
+    /// By object, the frozen arrays that it has given out.
+    frozen: ::boa_engine::object::builtins::JsWeakMap,
     weak_ref: JsObject,
     deref: JsObject,
 }
@@ -120,6 +122,7 @@ impl Glue {
             inside: INSIDE
                 .with(Clone::clone)
                 .ok_or_else(|| type_error("no more symbols"))?,
+            frozen: ::boa_engine::object::builtins::JsWeakMap::new(ctx),
             weak_ref,
             deref,
         })
@@ -599,6 +602,43 @@ pub fn unreached(ctx: &mut Context, all: &[Together]) -> JsResult<::std::vec::Ve
     }
     ctx.clear_kept_objects();
     Ok(out)
+}
+
+/// Web IDL, "frozen array type": an attribute of an object is one array as long as the same is
+/// in it, and nobody changes it.
+#[allow(dead_code)]
+fn frozen(ctx: &mut Context, owner: &JsValue, name: &str, new: JsValue) -> JsResult<JsValue> {
+    let (Some(owner), Some(array)) = (owner.as_object(), new.as_object()) else {
+        return Ok(new);
+    };
+    let g = glue(ctx)?;
+    let known = g.frozen.get(&owner, ctx)?.as_object();
+    let had = match &known {
+        Some(all) => all.get(JsString::from(name), ctx)?.as_object(),
+        None => None,
+    };
+    if let Some(had) = had {
+        let (old, new) = (JsArray::from_object(had)?, JsArray::from_object(array.clone())?);
+        let length = new.length(ctx)?;
+        let mut same = old.length(ctx)? == length;
+        for i in 0..length {
+            same = same && old.at(i as i64, ctx)?.strict_equals(&new.at(i as i64, ctx)?);
+        }
+        if same {
+            return Ok(old.into());
+        }
+    }
+    array.set_integrity_level(::boa_engine::object::IntegrityLevel::Frozen, ctx)?;
+    let all = match known {
+        Some(all) => all,
+        None => {
+            let all = JsObject::with_null_proto();
+            g.frozen.set(&owner, all.clone().into(), ctx)?;
+            all
+        }
+    };
+    all.set(JsString::from(name), new.clone(), true, ctx)?;
+    Ok(new)
 }
 
 /// Keep a script value for the host, under a number.
@@ -6910,10 +6950,12 @@ fn datatransfer_get_items<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: 
 }
 fn datatransfer_get_types<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
+    let owner = this;
     if let Some(realm) = elsewhere_on::<H>(ctx, this, "datatransfer")? { return there(ctx, realm, datatransfer_get_types::<H>, this, args); }
     let this = this_handle::<H, DataTransfer>(ctx, this, DataTransfer::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as DataTransferHost>::types(h, this))?;
     let r = { let mut items = ::std::vec::Vec::new(); for x0 in r { items.push(JsValue::from(JsString::from(x0.as_str()))); } JsValue::from(JsArray::from_iter(items, ctx)) };
+    let r = frozen(ctx, owner, "datatransfer_get_types", r)?;
     Ok(r)
 }
 fn datatransfer_get_files<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -8958,10 +9000,12 @@ fn intersectionobserver_get_scrollmargin<H: ScriptHost>(this: &JsValue, args: &[
 }
 fn intersectionobserver_get_thresholds<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
+    let owner = this;
     if let Some(realm) = elsewhere_on::<H>(ctx, this, "intersectionobserver")? { return there(ctx, realm, intersectionobserver_get_thresholds::<H>, this, args); }
     let this = this_handle::<H, IntersectionObserver>(ctx, this, IntersectionObserver::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as IntersectionObserverHost>::thresholds(h, this))?;
     let r = { let mut items = ::std::vec::Vec::new(); for x0 in r { items.push(JsValue::from(x0 as f64)); } JsValue::from(JsArray::from_iter(items, ctx)) };
+    let r = frozen(ctx, owner, "intersectionobserver_get_thresholds", r)?;
     Ok(r)
 }
 fn intersectionobserver_observe<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -9793,10 +9837,12 @@ fn navigator_get_language<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: 
 }
 fn navigator_get_languages<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
+    let owner = this;
     if let Some(realm) = elsewhere_on::<H>(ctx, this, "navigator")? { return there(ctx, realm, navigator_get_languages::<H>, this, args); }
     let this = this_handle::<H, Navigator>(ctx, this, Navigator::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as NavigatorHost>::languages(h, this))?;
     let r = { let mut items = ::std::vec::Vec::new(); for x0 in r { items.push(JsValue::from(JsString::from(x0.as_str()))); } JsValue::from(JsArray::from_iter(items, ctx)) };
+    let r = frozen(ctx, owner, "navigator_get_languages", r)?;
     Ok(r)
 }
 fn navigator_get_online<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -11021,26 +11067,32 @@ fn resizeobserverentry_get_contentrect<H: ScriptHost>(this: &JsValue, args: &[Js
 }
 fn resizeobserverentry_get_borderboxsize<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
+    let owner = this;
     if let Some(realm) = elsewhere_on::<H>(ctx, this, "resizeobserverentry")? { return there(ctx, realm, resizeobserverentry_get_borderboxsize::<H>, this, args); }
     let this = this_handle::<H, ResizeObserverEntry>(ctx, this, ResizeObserverEntry::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as ResizeObserverEntryHost>::border_box_size(h, this))?;
     let r = { let mut items = ::std::vec::Vec::new(); for x0 in r { items.push(wrap::<H, _>(ctx, ResizeObserverSize::NAME, x0)?); } JsValue::from(JsArray::from_iter(items, ctx)) };
+    let r = frozen(ctx, owner, "resizeobserverentry_get_borderboxsize", r)?;
     Ok(r)
 }
 fn resizeobserverentry_get_contentboxsize<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
+    let owner = this;
     if let Some(realm) = elsewhere_on::<H>(ctx, this, "resizeobserverentry")? { return there(ctx, realm, resizeobserverentry_get_contentboxsize::<H>, this, args); }
     let this = this_handle::<H, ResizeObserverEntry>(ctx, this, ResizeObserverEntry::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as ResizeObserverEntryHost>::content_box_size(h, this))?;
     let r = { let mut items = ::std::vec::Vec::new(); for x0 in r { items.push(wrap::<H, _>(ctx, ResizeObserverSize::NAME, x0)?); } JsValue::from(JsArray::from_iter(items, ctx)) };
+    let r = frozen(ctx, owner, "resizeobserverentry_get_contentboxsize", r)?;
     Ok(r)
 }
 fn resizeobserverentry_get_devicepixelcontentboxsize<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
+    let owner = this;
     if let Some(realm) = elsewhere_on::<H>(ctx, this, "resizeobserverentry")? { return there(ctx, realm, resizeobserverentry_get_devicepixelcontentboxsize::<H>, this, args); }
     let this = this_handle::<H, ResizeObserverEntry>(ctx, this, ResizeObserverEntry::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as ResizeObserverEntryHost>::device_pixel_content_box_size(h, this))?;
     let r = { let mut items = ::std::vec::Vec::new(); for x0 in r { items.push(wrap::<H, _>(ctx, ResizeObserverSize::NAME, x0)?); } JsValue::from(JsArray::from_iter(items, ctx)) };
+    let r = frozen(ctx, owner, "resizeobserverentry_get_devicepixelcontentboxsize", r)?;
     Ok(r)
 }
 fn resizeobserversize_get_inlinesize<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {

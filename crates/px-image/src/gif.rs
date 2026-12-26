@@ -10,12 +10,12 @@
 //! do (not to the logical screen's background colour). Each returned frame is
 //! the canvas right after that frame is drawn, before its own disposal.
 //!
-//! Strictness: a frame that does not lie inside the logical screen is an error,
-//! as is LZW data that ends before filling the frame, a code that is not in
-//! the table, or a first code that is not a literal. A palette index beyond the
-//! colour table renders as opaque black. A stream that ends cleanly on a block
-//! boundary after at least one complete frame, without the trailer, is
-//! accepted. Image data longer than the frame is ignored.
+//! A file that is cut off or damaged is as far as it can be read: a frame whose
+//! data ends early or goes wrong has what came before that, and what comes after
+//! a frame that is there and cannot be read ends it. The first frame makes a
+//! logical screen larger that it does not fit in, and a later one is cut off at
+//! its edge. A palette index beyond the colour table renders as opaque black.
+//! Image data longer than the frame is ignored.
 //!
 //! LZW tables are fixed at 4096 entries; once full no entry is added and the
 //! code size stays 12 until a clear code, so a hostile stream cannot grow
@@ -56,7 +56,13 @@ impl<'a> Reader<'a> {
             if n == 0 {
                 return Ok(());
             }
-            out.extend_from_slice(self.take(n)?);
+            match self.take(n) {
+                Ok(s) => out.extend_from_slice(s),
+                Err(e) => {
+                    out.extend_from_slice(self.d.get(self.pos..).unwrap_or_default());
+                    return Err(e);
+                }
+            }
         }
     }
     fn at_end(&self) -> bool {
@@ -79,6 +85,81 @@ fn read_palette(r: &mut Reader, size_bits: u8) -> Result<Palette, DecodeError> {
     Ok(raw.as_chunks::<3>().0.to_vec())
 }
 
+/// A frame as the file has it. Its data is by itself.
+struct Shot {
+    /// Left, top, width, height.
+    rect: [usize; 4],
+    local: Option<Palette>,
+    min_code: u8,
+    interlaced: bool,
+}
+
+/// Read on to the next frame, whose data is put in `scratch`. `None` at the end.
+fn next_shot(
+    r: &mut Reader,
+    gce: &mut Gce,
+    loop_ext: &mut Option<u16>,
+    scratch: &mut Vec<u8>,
+) -> Result<Option<Shot>, DecodeError> {
+    loop {
+        let block = if r.at_end() { 0x3B } else { r.u8()? };
+        scratch.clear();
+        match block {
+            0x3B => return Ok(None),
+            0x21 => match r.u8()? {
+                0xF9 => {
+                    r.sub_blocks(scratch)?;
+                    if scratch.len() >= 4 {
+                        let p = at(scratch, 0);
+                        *gce = Gce {
+                            disposal: (p >> 2) & 7,
+                            transparent: (p & 1 != 0).then(|| at(scratch, 3)),
+                            delay_cs: le16(scratch, 1),
+                        };
+                    }
+                }
+                0xFF => {
+                    // First sub-block is the application id, later ones its data.
+                    let n = usize::from(r.u8()?);
+                    let id = r.take(n)?;
+                    let is_loop = id == b"NETSCAPE2.0" || id == b"ANIMEXTS1.0";
+                    r.sub_blocks(scratch)?;
+                    if is_loop && at(scratch, 0) == 1 && scratch.len() >= 3 {
+                        *loop_ext = Some(le16(scratch, 1));
+                    }
+                }
+                _ => r.sub_blocks(scratch)?,
+            },
+            0x2C => {
+                let (left, top) = (usize::from(r.u16()?), usize::from(r.u16()?));
+                let (fw, fh) = (usize::from(r.u16()?), usize::from(r.u16()?));
+                let fp = r.u8()?;
+                let local = if fp & 0x80 != 0 {
+                    Some(read_palette(r, fp)?)
+                } else {
+                    None
+                };
+                let min_code = r.u8()?;
+                if fw == 0 || fh == 0 {
+                    return Err(DecodeError::BadDimensions);
+                }
+                match r.sub_blocks(scratch) {
+                    // What came of it is drawn.
+                    Err(_) if !scratch.is_empty() => r.pos = r.d.len(),
+                    other => other?,
+                }
+                return Ok(Some(Shot {
+                    rect: [left, top, fw, fh],
+                    local,
+                    min_code,
+                    interlaced: fp & 0x40 != 0,
+                }));
+            }
+            _ => return Err(DecodeError::Malformed("unknown block")),
+        }
+    }
+}
+
 /// Decode a GIF.
 pub fn decode(data: &[u8], limits: &Limits) -> Result<Decoded, DecodeError> {
     let mut budget = Budget::new(limits);
@@ -87,17 +168,16 @@ pub fn decode(data: &[u8], limits: &Limits) -> Result<Decoded, DecodeError> {
     if magic != b"GIF87a" && magic != b"GIF89a" {
         return Err(DecodeError::Malformed("bad signature"));
     }
-    let (cw, ch) = (r.u16()?, r.u16()?);
+    let (mut cw, mut ch) = (r.u16()?, r.u16()?);
     let packed = r.u8()?;
     let _background = r.u8()?;
     let _aspect = r.u8()?;
-    let px = budget.check_dims(u64::from(cw), u64::from(ch))?;
     let global: Option<Palette> = if packed & 0x80 != 0 {
         Some(read_palette(&mut r, packed)?)
     } else {
         None
     };
-    let canvas_bytes = mul(px, 4)?;
+    let mut canvas_bytes = 0;
 
     let mut canvas: Vec<u8> = Vec::new();
     let mut saved: Vec<u8> = Vec::new();
@@ -108,109 +188,71 @@ pub fn decode(data: &[u8], limits: &Limits) -> Result<Decoded, DecodeError> {
     let mut scratch: Vec<u8> = Vec::new();
 
     loop {
-        if r.at_end() {
-            if frames.is_empty() {
-                return Err(DecodeError::Truncated);
-            }
-            break;
+        let shot = match next_shot(&mut r, &mut gce, &mut loop_ext, &mut scratch) {
+            Ok(Some(shot)) => shot,
+            Ok(None) => break,
+            Err(e) if frames.is_empty() => return Err(e),
+            Err(_) => break,
+        };
+        let [left, top, fw, fh] = shot.rect;
+        if frames.is_empty() {
+            let edge =
+                |at: usize, n: usize, was: u16| was.max(u16::try_from(at + n).unwrap_or(u16::MAX));
+            (cw, ch) = (edge(left, fw, cw), edge(top, fh, ch));
+            canvas_bytes = mul(budget.check_dims(u64::from(cw), u64::from(ch))?, 4)?;
+            canvas = budget.zeroed(canvas_bytes)?;
         }
-        match r.u8()? {
-            0x3B => break,
-            0x21 => {
-                let label = r.u8()?;
-                scratch.clear();
-                if label == 0xF9 {
-                    r.sub_blocks(&mut scratch)?;
-                    if scratch.len() >= 4 {
-                        let p = at(&scratch, 0);
-                        gce = Gce {
-                            disposal: (p >> 2) & 7,
-                            transparent: (p & 1 != 0).then(|| at(&scratch, 3)),
-                            delay_cs: le16(&scratch, 1),
-                        };
-                    }
-                } else if label == 0xFF {
-                    // First sub-block is the application id, later ones its data.
-                    let n = usize::from(r.u8()?);
-                    let id = r.take(n)?;
-                    let is_loop = id == b"NETSCAPE2.0" || id == b"ANIMEXTS1.0";
-                    r.sub_blocks(&mut scratch)?;
-                    if is_loop && at(&scratch, 0) == 1 && scratch.len() >= 3 {
-                        loop_ext = Some(le16(&scratch, 1));
-                    }
-                } else {
-                    r.sub_blocks(&mut scratch)?;
-                }
+        let palette = match shot.local.as_ref().or(global.as_ref()) {
+            Some(p) => p,
+            None if frames.is_empty() => return Err(DecodeError::Malformed("no colour table")),
+            None => break,
+        };
+        budget.check_frame_count(frames.len())?;
+        // Dispose of the previous frame.
+        if let Some((pg, rect)) = prev {
+            match pg.disposal {
+                2 => clear_rect(&mut canvas, usize::from(cw), rect),
+                3 if saved.len() == canvas.len() => canvas.copy_from_slice(&saved),
+                _ => {}
             }
-            0x2C => {
-                let (left, top) = (usize::from(r.u16()?), usize::from(r.u16()?));
-                let (fw, fh) = (usize::from(r.u16()?), usize::from(r.u16()?));
-                let fp = r.u8()?;
-                let local = if fp & 0x80 != 0 {
-                    Some(read_palette(&mut r, fp)?)
-                } else {
-                    None
-                };
-                let min_code = r.u8()?;
-                scratch.clear();
-                r.sub_blocks(&mut scratch)?;
-                if fw == 0 || fh == 0 {
-                    return Err(DecodeError::BadDimensions);
-                }
-                if left + fw > usize::from(cw) || top + fh > usize::from(ch) {
-                    return Err(DecodeError::Malformed("frame outside logical screen"));
-                }
-                let palette = local
-                    .as_ref()
-                    .or(global.as_ref())
-                    .ok_or(DecodeError::Malformed("no colour table"))?;
-                budget.check_frame_count(frames.len())?;
-                if canvas.is_empty() {
-                    canvas = budget.zeroed(canvas_bytes)?;
-                }
-                // Dispose of the previous frame.
-                if let Some((pg, rect)) = prev {
-                    match pg.disposal {
-                        2 => clear_rect(&mut canvas, usize::from(cw), rect),
-                        3 if saved.len() == canvas.len() => canvas.copy_from_slice(&saved),
-                        _ => {}
-                    }
-                }
-                if gce.disposal == 3 {
-                    if saved.is_empty() {
-                        saved = budget.zeroed(canvas_bytes)?;
-                    }
-                    saved.copy_from_slice(&canvas);
-                }
-                let npx = mul(fw, fh)?;
-                budget.charge(npx)?;
-                let indices = lzw_decode(&scratch, min_code, npx)?;
-                draw(
-                    &mut canvas,
-                    usize::from(cw),
-                    [left, top, fw, fh],
-                    &indices,
-                    palette,
-                    gce.transparent,
-                    fp & 0x40 != 0,
-                );
-                budget.release(npx);
-                drop(indices);
-                let mut copy = budget.with_capacity(canvas_bytes)?;
-                copy.extend_from_slice(&canvas);
-                frames.push(Frame {
-                    image: Image {
-                        width: u32::from(cw),
-                        height: u32::from(ch),
-                        rgba: copy,
-                    },
-                    delay_ms: u32::from(gce.delay_cs) * 10,
-                });
-                prev = Some((gce, [left, top, fw, fh]));
-                gce = Gce::default();
-            }
-            _ => return Err(DecodeError::Malformed("unknown block")),
         }
+        if gce.disposal == 3 {
+            if saved.is_empty() {
+                saved = budget.zeroed(canvas_bytes)?;
+            }
+            saved.copy_from_slice(&canvas);
+        }
+        let npx = mul(fw, fh)?;
+        budget.charge(npx)?;
+        let indices = match lzw_decode(&scratch, shot.min_code, npx) {
+            Ok(i) => i,
+            Err(e @ DecodeError::LimitExceeded(_)) => return Err(e),
+            Err(e) if frames.is_empty() => return Err(e),
+            Err(_) => break,
+        };
+        draw(
+            &mut canvas,
+            usize::from(cw),
+            shot.rect,
+            &indices,
+            palette,
+            gce.transparent,
+            shot.interlaced,
+        );
+        budget.release(npx);
+        drop(indices);
+        let mut copy = budget.with_capacity(canvas_bytes)?;
+        copy.extend_from_slice(&canvas);
+        frames.push(Frame {
+            image: Image {
+                width: u32::from(cw),
+                height: u32::from(ch),
+                rgba: copy,
+            },
+            delay_ms: u32::from(gce.delay_cs) * 10,
+        });
+        prev = Some((gce, shot.rect));
+        gce = Gce::default();
     }
     let mut it = frames.into_iter();
     match (it.next(), it.next()) {
@@ -237,7 +279,8 @@ fn clear_rect(canvas: &mut [u8], cw: usize, rect: [usize; 4]) {
     let [left, top, fw, fh] = rect;
     for y in top..top + fh {
         let start = (y * cw + left) * 4;
-        if let Some(s) = canvas.get_mut(start..).and_then(|s| s.get_mut(..fw * 4)) {
+        let wide = fw.min(cw.saturating_sub(left));
+        if let Some(s) = canvas.get_mut(start..).and_then(|s| s.get_mut(..wide * 4)) {
             s.fill(0);
         }
     }
@@ -270,14 +313,14 @@ fn draw(
     interlaced: bool,
 ) {
     let [left, top, fw, fh] = rect;
-    for (seq, row) in indices.chunks_exact(fw).enumerate() {
+    for (seq, row) in indices.chunks(fw).enumerate() {
         let y = top
             + if interlaced {
                 interlaced_row(seq, fh)
             } else {
                 seq
             };
-        for (x, &idx) in row.iter().enumerate() {
+        for (x, &idx) in row.iter().take(cw.saturating_sub(left)).enumerate() {
             if transparent == Some(idx) {
                 continue;
             }
@@ -291,14 +334,27 @@ fn draw(
 }
 
 /// Variable-width LZW as used by GIF (LSB-first packing, deferred clear). The
-/// result has exactly `target` indices.
+/// result has at most `target` indices, and fewer where the data ends or goes wrong
+/// before that. It is an error if there are none.
 fn lzw_decode(data: &[u8], min_code: u8, target: usize) -> Result<Vec<u8>, DecodeError> {
-    if !(1..=8).contains(&min_code) {
-        return Err(DecodeError::Malformed("bad LZW minimum code size"));
-    }
     let mut out: Vec<u8> = Vec::new();
     out.try_reserve_exact(target)
         .map_err(|_| DecodeError::LimitExceeded("allocation"))?;
+    match lzw_into(&mut out, data, min_code, target) {
+        Err(e) if out.is_empty() => Err(e),
+        _ => Ok(out),
+    }
+}
+
+fn lzw_into(
+    out: &mut Vec<u8>,
+    data: &[u8],
+    min_code: u8,
+    target: usize,
+) -> Result<(), DecodeError> {
+    if !(1..=8).contains(&min_code) {
+        return Err(DecodeError::Malformed("bad LZW minimum code size"));
+    }
     let clear: u16 = 1 << min_code;
     let eoi = clear + 1;
     let mut prefix = [0u16; 4096];
@@ -386,7 +442,7 @@ fn lzw_decode(data: &[u8], min_code: u8, target: usize) -> Result<Vec<u8>, Decod
         }
         prev = Some(code);
     }
-    Ok(out)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -423,7 +479,7 @@ mod tests {
         }
         // Reaching EOI before target pixels is an error; 2 pixels are available.
         assert_eq!(lzw_decode(&bytes, 2, 2).unwrap(), vec![1, 1]);
-        assert!(lzw_decode(&bytes, 2, 3).is_err());
+        assert_eq!(lzw_decode(&bytes, 2, 3).unwrap(), vec![1, 1]);
     }
 
     #[test]

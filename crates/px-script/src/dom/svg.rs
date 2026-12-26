@@ -289,14 +289,18 @@ impl Page {
         .flatten()
     }
 
-    fn svg_number(&self, id: NodeId, name: &str) -> Option<f64> {
-        numbers(&self.attribute_of(id, name)?).first().copied()
+    /// An attribute that is a length, in the units of the drawing.
+    fn svg_number(&mut self, id: NodeId, name: &'static str) -> Option<f64> {
+        let text = self.attribute_of(id, name)?;
+        self.length_in(id, name, &text)
+            .or_else(|| numbers(&text).first().copied())
     }
 
     /// The path of a shape in its own coordinates. `None` for what is none.
     fn shape(&mut self, id: NodeId) -> Option<Rc<Vec<Step>>> {
-        let n = |name: &str| self.svg_number(id, name).unwrap_or(0.);
-        let path = match self.svg_name(id)?.as_str() {
+        let kind = self.svg_name(id)?;
+        let mut n = |name| self.svg_number(id, name).unwrap_or(0.);
+        let path = match kind.as_str() {
             "path" => self.attribute_of(id, "d").unwrap_or_default(),
             "line" => format!("M{} {}L{} {}", n("x1"), n("y1"), n("x2"), n("y2")),
             "rect" => {
@@ -392,7 +396,7 @@ impl Page {
         let boxed = match self.svg_name(id).as_deref() {
             Some("text" | "tspan") => Some(self.words_box(id)),
             Some("image") => {
-                let n = |name: &str| self.svg_number(id, name).unwrap_or(0.);
+                let mut n = |name| self.svg_number(id, name).unwrap_or(0.);
                 Some([n("x"), n("y"), n("width"), n("height")])
             }
             Some("g" | "svg" | "a" | "switch") => None,
@@ -445,7 +449,7 @@ impl Page {
         if shown == id || self.arena.borrow().ancestors(id).any(|n| n == shown) {
             return None;
         }
-        let n = |name: &str| self.svg_number(id, name);
+        let mut n = |name| self.svg_number(id, name);
         let at = [n("x").unwrap_or(0.), n("y").unwrap_or(0.)];
         let size = [n("width"), n("height")];
         let to = Matrix::flat([1., 0., 0., 1., at[0], at[1]]);
@@ -464,7 +468,7 @@ impl Page {
         if self.svg_name(id).as_deref() != Some("svg") {
             return self.own_transform(id);
         }
-        let n = |name: &str| self.svg_number(id, name);
+        let mut n = |name| self.svg_number(id, name);
         let at = [n("x").unwrap_or(0.), n("y").unwrap_or(0.)];
         let size = [n("width"), n("height")];
         let (w, h) = self.view_of(id);
@@ -693,7 +697,7 @@ impl Page {
                 let [x, y, w, h] = if outer {
                     self.inside(at)
                 } else {
-                    let n = |name: &str| self.svg_number(at, name).unwrap_or(0.);
+                    let mut n = |name| self.svg_number(at, name).unwrap_or(0.);
                     [n("x"), n("y"), n("width"), n("height")]
                 };
                 m = self.view_box(at, (w, h)).times(&m);

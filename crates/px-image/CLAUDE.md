@@ -24,8 +24,10 @@ Full specification: `docs/build-spec.md`. Root working agreement:
   integer IDCT, fancy (triangle) chroma upsampling and fixed-point YCbCr.
 - Output is always RGBA8 (straight alpha). Animated frames are full-canvas,
   already composited.
-- Unsupported is an error, never a guess: arithmetic-coded, 12-bit, lossless
-  and CMYK JPEG, WebP, and other unsupported features return `Unsupported`.
+- Unsupported is an error, never a guess: arithmetic-coded, 12-bit and lossless
+  JPEG and other unsupported features return `Unsupported`.
+- A file that is cut off or damaged is shown as far as it came, once some of it
+  was read (ADR 135). `LimitExceeded` always refuses the whole file.
 - The PNG decoder started as a copy of
   `crates/px-paint/src/png.rs`; the duplication is recorded in
   `docs/backlog.md` and is to be removed by making px-paint depend on this

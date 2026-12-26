@@ -637,6 +637,8 @@ impl Plane {
 pub(super) struct Planes {
     pub(super) width: usize,
     pub(super) height: usize,
+    /// How many rows came of a picture that may be cut off.
+    pub(super) came: usize,
     pub(super) y: Plane,
     pub(super) u: Plane,
     pub(super) v: Plane,
@@ -696,6 +698,7 @@ pub(super) fn decode(data: &[u8], budget: &mut Budget) -> Result<Planes, DecodeE
     let mut planes = Planes {
         width,
         height,
+        came: height,
         y: Plane::new(across * 16, down * 16, budget)?,
         u: Plane::new(across * 8, down * 8, budget)?,
         v: Plane::new(across * 8, down * 8, budget)?,
@@ -731,8 +734,13 @@ pub(super) fn decode(data: &[u8], budget: &mut Budget) -> Result<Planes, DecodeE
             let by = by.map_or(Default::default(), |s| if small { s[1] } else { s[0] });
             *strength = by.inside(small || c.any);
         }
-        b.check()?;
-        part.check()?;
+        if let Err(e) = b.check().and_then(|()| part.check()) {
+            if y == 0 {
+                return Err(e);
+            }
+            planes.came = y * 16;
+            break;
+        }
     }
     filter::run(&mut planes, &strengths, across, header.simple);
     Ok(planes)

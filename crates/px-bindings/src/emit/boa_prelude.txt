@@ -76,6 +76,8 @@ pub struct Glue {
     sweep_at: Cell<usize>,
     /// The property by which a `Proxy` of the glue answers with what it is for.
     inside: JsSymbol,
+    /// By object, the frozen arrays that it has given out.
+    frozen: ::boa_engine::object::builtins::JsWeakMap,
     weak_ref: JsObject,
     deref: JsObject,
 }
@@ -114,6 +116,7 @@ impl Glue {
             inside: INSIDE
                 .with(Clone::clone)
                 .ok_or_else(|| type_error("no more symbols"))?,
+            frozen: ::boa_engine::object::builtins::JsWeakMap::new(ctx),
             weak_ref,
             deref,
         })
@@ -593,6 +596,43 @@ pub fn unreached(ctx: &mut Context, all: &[Together]) -> JsResult<::std::vec::Ve
     }
     ctx.clear_kept_objects();
     Ok(out)
+}
+
+/// Web IDL, "frozen array type": an attribute of an object is one array as long as the same is
+/// in it, and nobody changes it.
+#[allow(dead_code)]
+fn frozen(ctx: &mut Context, owner: &JsValue, name: &str, new: JsValue) -> JsResult<JsValue> {
+    let (Some(owner), Some(array)) = (owner.as_object(), new.as_object()) else {
+        return Ok(new);
+    };
+    let g = glue(ctx)?;
+    let known = g.frozen.get(&owner, ctx)?.as_object();
+    let had = match &known {
+        Some(all) => all.get(JsString::from(name), ctx)?.as_object(),
+        None => None,
+    };
+    if let Some(had) = had {
+        let (old, new) = (JsArray::from_object(had)?, JsArray::from_object(array.clone())?);
+        let length = new.length(ctx)?;
+        let mut same = old.length(ctx)? == length;
+        for i in 0..length {
+            same = same && old.at(i as i64, ctx)?.strict_equals(&new.at(i as i64, ctx)?);
+        }
+        if same {
+            return Ok(old.into());
+        }
+    }
+    array.set_integrity_level(::boa_engine::object::IntegrityLevel::Frozen, ctx)?;
+    let all = match known {
+        Some(all) => all,
+        None => {
+            let all = JsObject::with_null_proto();
+            g.frozen.set(&owner, all.clone().into(), ctx)?;
+            all
+        }
+    };
+    all.set(JsString::from(name), new.clone(), true, ctx)?;
+    Ok(new)
 }
 
 /// Keep a script value for the host, under a number.

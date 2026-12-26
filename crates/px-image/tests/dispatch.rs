@@ -48,10 +48,8 @@ fn every_fixture_decodes_through_the_front_door_or_is_a_known_unsupported() {
     let mut ok = 0;
     for (name, bytes) in all_fixture_files() {
         let r = decode(&bytes, &Limits::default());
-        let expected_unsupported = name.contains("cmyk")
-            || name.contains("arith")
-            || name.contains("twelve")
-            || name.contains("lossless");
+        let expected_unsupported =
+            name.contains("arith") || name.contains("twelve") || name.contains("lossless");
         match r {
             Ok(_) => {
                 assert!(!expected_unsupported, "{name}");

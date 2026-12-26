@@ -13,11 +13,12 @@
 //!   a non-zero alpha byte, the alpha byte is used, otherwise the image is
 //!   opaque. With an alpha mask (`BI_BITFIELDS` with A, V4/V5) the mask is used.
 //! * RLE pixels never written (skipped by a delta or an early end of line) are
-//!   transparent black. A run that would leave the image is an error.
+//!   transparent black. What a run has outside the image is not drawn.
 //! * A palette index beyond the palette is opaque black.
-//! * The pixel data must lie inside the file: a header claiming more rows than
-//!   the file holds is `Truncated` before any output is allocated (RLE aside,
-//!   where the pixel and byte caps in [`Limits`] bound the output).
+//! * Of a file that is cut off, the rows that came are drawn, and the others are
+//!   transparent. One without a whole row is `Truncated` before any output is
+//!   allocated (RLE aside, where the pixel and byte caps in [`Limits`] bound the
+//!   output).
 
 use crate::limits::{Budget, mul};
 use crate::{DecodeError, Image, Limits, at, le16, le32, png, put};
@@ -189,21 +190,27 @@ pub(crate) fn decode_dib(
     let stride = (d.w * usize::from(d.bpp)).div_ceil(32) * 4;
     let mut rgba;
     let mut color_end = 0usize;
+    let mut came = d.h;
     if matches!(d.compression, BI_RLE4 | BI_RLE8) {
         rgba = budget.zeroed(out_bytes)?;
-        decode_rle(&d, pixels, &mut rgba)?;
+        match decode_rle(&d, pixels, &mut rgba) {
+            // What came before it is there.
+            Err(e) if ico || rgba.iter().all(|&b| b == 0) => return Err(e),
+            _ => {}
+        }
     } else {
-        // The rows must be present in the file before anything is allocated.
-        let need = mul(stride, d.h)?;
-        if pixels.len() < need {
+        color_end = mul(stride, d.h)?;
+        // Many files lack what fills up their last row.
+        let used = (d.w * usize::from(d.bpp)).div_ceil(8);
+        came = (pixels.len() + stride - used).div_euclid(stride).min(d.h);
+        if came == 0 || ico && came < d.h {
             return Err(DecodeError::Truncated);
         }
-        color_end = need;
         rgba = budget.zeroed(out_bytes)?;
-        for r in 0..d.h {
+        for r in 0..came {
             let y = if d.top_down { r } else { d.h - 1 - r };
             let row = pixels
-                .get(r * stride..(r + 1) * stride)
+                .get(r * stride..r * stride + used)
                 .ok_or(DecodeError::Truncated)?;
             let dst = rgba
                 .get_mut(y * d.w * 4..(y + 1) * d.w * 4)
@@ -222,7 +229,10 @@ pub(crate) fn decode_dib(
             // decode_row stored the raw fourth byte as alpha; fix up if unused.
         }
         if !alpha_used {
-            for p in rgba.as_chunks_mut::<4>().0.iter_mut() {
+            let rows = came * d.w * 4;
+            let missing = if d.top_down { 0 } else { rgba.len() - rows };
+            let drawn = rgba.get_mut(missing..missing + rows).unwrap_or_default();
+            for p in drawn.as_chunks_mut::<4>().0 {
                 put(p, 3, 255);
             }
         }
@@ -317,9 +327,9 @@ fn decode_rle(d: &Dib, data: &[u8], rgba: &mut [u8]) -> Result<(), DecodeError> 
     let four = d.compression == BI_RLE4;
     let (mut x, mut r) = (0usize, 0usize); // r counts stream rows from the bottom
     let mut i = 0usize;
-    let set = |x: usize, r: usize, idx: usize, rgba: &mut [u8]| -> Result<(), DecodeError> {
+    let set = |x: usize, r: usize, idx: usize, rgba: &mut [u8]| {
         if x >= d.w || r >= d.h {
-            return Err(DecodeError::Malformed("RLE pixel outside image"));
+            return;
         }
         let y = d.h - 1 - r;
         let c = d.palette.get(idx).copied().unwrap_or([0, 0, 0]);
@@ -327,7 +337,6 @@ fn decode_rle(d: &Dib, data: &[u8], rgba: &mut [u8]) -> Result<(), DecodeError> 
         if let Some(o) = rgba.get_mut(base..).and_then(|s| s.get_mut(..4)) {
             o.copy_from_slice(&[c[0], c[1], c[2], 255]);
         }
-        Ok(())
     };
     while let Some(&n) = data.get(i) {
         let Some(&v) = data.get(i + 1) else {
@@ -342,7 +351,7 @@ fn decode_rle(d: &Dib, data: &[u8], rgba: &mut [u8]) -> Result<(), DecodeError> 
                 } else {
                     usize::from(v)
                 };
-                set(x, r, idx, rgba)?;
+                set(x, r, idx, rgba);
                 x += 1;
             }
             continue;
@@ -373,7 +382,7 @@ fn decode_rle(d: &Dib, data: &[u8], rgba: &mut [u8]) -> Result<(), DecodeError> 
                     } else {
                         usize::from(at(run, k))
                     };
-                    set(x, r, idx, rgba)?;
+                    set(x, r, idx, rgba);
                     x += 1;
                 }
                 i += nbytes + (nbytes % 2);

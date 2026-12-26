@@ -1480,7 +1480,7 @@ fn a_page_is_told_what_comes_into_view() {
     w.write("3");
     assert_eq!(w.title(), "atrue1;cfalse0;");
     w.write("4");
-    assert_eq!(w.title(), "infalse210true;");
+    assert_eq!(w.title(), "infalse0true;", "it has no box now");
     w.write("5");
     assert_eq!(w.title(), "intrue210true;");
 }
@@ -1495,7 +1495,10 @@ fn a_page_is_told_when_a_box_is_another_size() {
              let loop, steps = {1: () => a.style.height = '44px', 2: () => a.style.color = 'red', 3: () => n.style.cssText = 'width:7px;height:8px',\
                4: () => { r.disconnect(); a.style.height = '1px'; loop = new ResizeObserver(l => { document.title += 'again;'; a.style.height = a.clientHeight + 5 + 'px' }); onerror = m => document.title += m.slice(0, 19); setTimeout(() => loop.disconnect(), 400); loop.observe(a) }}</script>";
     let mut w = open(&[("/", "", PAGE)], "/");
-    assert_eq!(w.title(), "a,10,5,30,true,42,22,true;");
+    assert_eq!(
+        w.title(),
+        "a,10,5,30,true,42,22,true;i,0,0,0,true,0,0,true;n,0,0,0,true,0,0,true;"
+    );
     w.click(400, 300);
     w.write("1");
     assert_eq!(w.title(), "a,10,5,44,true,56,22,true;");
@@ -1510,6 +1513,35 @@ fn a_page_is_told_when_a_box_is_another_size() {
     assert!(
         said.starts_with("again;ResizeObserver loopagain;"),
         "{said}"
+    );
+}
+
+#[test]
+fn a_box_is_in_view_once_as_much_of_it_is_as_was_asked_for() {
+    const PAGE: &str = "<!doctype html><title></title><style>body{margin:0}#t{height:100px}</style>\
+        <div style='height:calc(100vh - 20px)'></div><div id=t></div><div style='height:200vh'></div>\
+        <div id=n style='display:none'></div>\
+        <script>let s = {}; let see = name => l => s[name] = (s[name] ?? '') + l.map(e =>\
+              +e.isIntersecting + ',' + Math.round(e.intersectionRatio * 100) + ',' + (e.rootBounds.width > 0)) + ';';\
+          let watch = (name, what, o) => { let i = new IntersectionObserver(see(name), o); i.observe(what); return i };\
+          let half = watch('half', t, {threshold: .5}); watch('any', t); watch('none', n);\
+          let far = watch('far', t, {rootMargin: '1in 0pt', scrollMargin: '10mm'});\
+          document.title = [far.rootMargin, far.scrollMargin, half.thresholds === half.thresholds,\
+            Object.isFrozen(half.thresholds), navigator.languages === navigator.languages];\
+          onkeydown = e => { if (e.key == 's') scrollTo(0, 40); else document.title = Object.values(s).join(' ') }</script>";
+    let mut w = open(&[("/", "", PAGE)], "/");
+    assert_eq!(
+        w.title(),
+        "96px 0px 96px 0px,37px 37px 37px 37px,true,true,true"
+    );
+    w.click(400, 300);
+    w.write("t");
+    assert_eq!(w.title(), "0,20,true; 1,20,true; 0,0,false; 1,100,true;");
+    w.write("s");
+    w.write("t");
+    assert_eq!(
+        w.title(),
+        "0,20,true;1,60,true; 1,20,true; 0,0,false; 1,100,true;"
     );
 }
 

@@ -157,14 +157,40 @@ fn rle8_runs_absolute_delta_and_holes() {
 }
 
 #[test]
-fn rle_pixels_outside_the_image_are_rejected() {
+fn rle_pixels_outside_the_image_are_not_drawn() {
     let pal = [[0, 0, 0], [1, 1, 1]];
     // Run of 5 in a 4 wide image.
     let rle = [5, 1, 0, 1];
-    assert!(bmp::decode(&bmp8_rle(4, 1, &pal, &rle, 1), &Limits::default()).is_err());
+    let img = bmp::decode(&bmp8_rle(4, 1, &pal, &rle, 1), &Limits::default()).unwrap();
+    assert_eq!(img.rgba, [1, 1, 1, 255].repeat(4));
     // Delta below the image then a pixel.
     let rle = [0, 2, 0, 5, 1, 1, 0, 1];
-    assert!(bmp::decode(&bmp8_rle(4, 2, &pal, &rle, 1), &Limits::default()).is_err());
+    let img = bmp::decode(&bmp8_rle(4, 2, &pal, &rle, 1), &Limits::default()).unwrap();
+    assert_eq!(img.rgba, vec![0; 32]);
+}
+
+#[test]
+fn the_rows_that_came_of_a_file_that_is_cut_off() {
+    let mut bmp = vec![b'B', b'M'];
+    for v in [0, 0, 54, 40, 2, 3] {
+        bmp.extend(le(v));
+    }
+    bmp.extend([1, 0, 24, 0]);
+    bmp.extend([0; 24]);
+    // Three rows of two pixels, each filled up to eight bytes.
+    for row in 1..=3u8 {
+        bmp.extend([row; 6]);
+        bmp.extend([0; 2]);
+    }
+    let rows = |n: usize| -> Vec<u8> {
+        let img = bmp::decode(&bmp[..54 + n], &Limits::default()).unwrap();
+        img.rgba.chunks(8).map(|r| r[0]).collect()
+    };
+    assert_eq!(rows(24), [3, 2, 1]);
+    assert_eq!(rows(22), [3, 2, 1], "all but what fills up the last row");
+    assert_eq!(rows(21), [0, 2, 1]);
+    assert_eq!(rows(6), [0, 0, 1]);
+    assert!(bmp::decode(&bmp[..59], &Limits::default()).is_err());
 }
 
 #[test]
