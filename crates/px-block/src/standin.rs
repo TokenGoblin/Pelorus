@@ -63,17 +63,33 @@ const COUNTER: &str = r"(function () {
   for (var i = 0; i < q.length; i++) ga.apply(window, q[i]);
 })();";
 
+/// For Tealium's `utag.js`, whose functions shops call as something is pressed, with what to do
+/// then.
+const TEALIUM: &str = r"(function () {
+  if (window.utag && window.utag.link) return;
+  function said(data, f) { if (typeof f === 'function') setTimeout(function () { f(); }, 0); }
+  function track(what, data, f) {
+    if (what && typeof what === 'object') return said(what.data, what.cb);
+    said(data, f);
+  }
+  window.utag = { link: said, view: said, track: track, data: window.utag_data || {},
+                  cfg: {}, ext: {}, sender: {}, handler: {}, loader: {}, DB: function () {} };
+})();";
+
 /// The script to run in place of the one at `url`, which was refused.
 #[must_use]
 pub fn stand_in(url: &str) -> Option<&'static str> {
     let url = Url::parse(url)?;
     let path = url.path();
-    let is_google = url.host()?.serialize();
-    let is_google = is_google.ends_with("google-analytics.com");
+    let host = url.host()?.serialize();
     if path.ends_with("/gtm.js") || path.ends_with("/gtag/js") {
         return Some(TAGS);
     }
-    (is_google && path.ends_with("/analytics.js")).then_some(COUNTER)
+    if host.ends_with("tiqcdn.com") && path.ends_with("/utag.js") {
+        return Some(TEALIUM);
+    }
+    let is_counter = host.ends_with("google-analytics.com") && path.ends_with("/analytics.js");
+    is_counter.then_some(COUNTER)
 }
 
 #[cfg(test)]
@@ -96,6 +112,11 @@ mod tests {
                 "https://www.google-analytics.com/analytics.js",
                 Some(COUNTER),
             ),
+            (
+                "https://tags.tiqcdn.com/utag/shop/main/prod/utag.js",
+                Some(TEALIUM),
+            ),
+            ("https://shop.test/utag.js", None),
             ("https://shop.test/analytics.js", None),
             ("https://static.hotjar.com/c/hotjar-1.js", None),
             ("not an address", None),

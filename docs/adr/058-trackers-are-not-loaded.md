@@ -63,6 +63,7 @@ agreed to. This is the owner's to decide.
 - No script runs yet, and most trackers are scripts. The list is about them already.
 - **Added 2026-12-26:** pages wait for some of them. Google has sites go to the next page once a
   click is counted, by a function that is handed over with the count, so a link to a product did
-  nothing. In place of `gtm.js`, `gtag/js` and `analytics.js` a page gets a few lines of ours
+  nothing. In place of `gtm.js`, `gtag/js`, `analytics.js` and Tealium's
+  `utag.js` a page gets a few lines of ours
   (`px_block::standin`) that call such functions and end what hides the page meanwhile. They
   send nothing and keep nothing, and the request still counts as not made.

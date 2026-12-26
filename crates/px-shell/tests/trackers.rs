@@ -132,6 +132,8 @@ const COUNTED: &str = "<!doctype html><title>waits</title>\
     const say = () => { document.title = log.join() };</script>
     <script src=https://www.googletagmanager.com/gtm.js?id=GTM-1></script>
     <script src=https://www.google-analytics.com/analytics.js></script>
+    <script src=https://tags.tiqcdn.com/utag/shop/main/prod/utag.js></script>
+    <script>utag.link({ a: 1 }, () => log.push('link'))</script>
     <script>dataLayer.push({ event: 'click', eventCallback() { log.push('click') } });
     gtag('event', 'buy', { event_callback() { log.push('buy') } });
     gtag('get', 'G-1', 'client_id', id => log.push(String(id)));
@@ -151,9 +153,9 @@ fn a_page_does_not_wait_for_what_was_not_asked_for() {
     }
     assert_eq!(
         s.active_title(),
-        "seen,seen,early,queued,click,buy,undefined,function,undefined,hit"
+        "seen,seen,early,queued,link,click,buy,undefined,function,undefined,hit"
     );
-    assert_eq!(s.tracker_count(), 2);
+    assert_eq!(s.tracker_count(), 3);
     assert_eq!(hosts(&seen), ["www.site.test"]);
 }
 
