@@ -9,6 +9,8 @@
 //! parses back to itself. A control character at the end once did not, and `twclid\0` became
 //! `twclid`, a different parameter from the one that had just been checked.
 
+use std::borrow::Cow;
+
 /// Longest URL accepted, as it is written and as it is read. Longer input is refused, not
 /// truncated.
 pub const MAX_URL_BYTES: usize = 8192;
@@ -85,7 +87,7 @@ impl Url {
         if input.len() > MAX_URL_BYTES {
             return None;
         }
-        Self::of(url::Url::parse(input).ok()?)
+        Self::of(url::Url::parse(&plain(input)).ok()?)
     }
 
     /// What `reference` names where this is the base, as a page writes it.
@@ -93,7 +95,7 @@ impl Url {
         if reference.len() > MAX_URL_BYTES {
             return None;
         }
-        Self::of(self.url.join(reference).ok()?)
+        Self::of(self.url.join(&plain(reference)).ok()?)
     }
 
     fn of(url: url::Url) -> Option<Url> {
@@ -184,6 +186,18 @@ impl Url {
             .get(..without.unwrap_or(whole.len()))
             .unwrap_or(whole)
             .to_string()
+    }
+}
+
+/// An address without the tabs and line breaks in it, which the URL Standard takes out before
+/// it reads any of it. The library passes over them as it goes, and then takes `file:a:<tab>..`
+/// for something in drive `a:`, which it is not.
+fn plain(input: &str) -> Cow<'_, str> {
+    let breaks = ['\t', '\n', '\r'];
+    if input.contains(breaks) {
+        input.replace(breaks, "").into()
+    } else {
+        input.into()
     }
 }
 
@@ -343,6 +357,7 @@ mod tests {
             "data:text/plain,hi there\u{1}",
             "file:///tmp/a b.html",
             "file:evil.test/a",
+            "file:a:\t../http:/",
             "file:",
         ] {
             let u = Url::parse(s).unwrap();

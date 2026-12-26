@@ -35,9 +35,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use boa_engine::builtins::promise::{OperationType, Promise};
 use boa_engine::context::HostHooks;
 use boa_engine::realm::Realm;
-use boa_engine::{Context, JsError, JsNativeError, JsResult, JsString, JsValue, Source, js_string};
+use boa_engine::{
+    Context, JsError, JsNativeError, JsObject, JsResult, JsString, JsValue, Source, js_string,
+};
 
 use clock::{RawClock, StdClock};
 use queue::{Caps, Task};
@@ -56,7 +59,7 @@ pub use dom::{
     Deleted, Edit, Fired, Held, Holds, How, Import, Keyboard, Keyframe, LockThere, LockWish, Look,
     Member, Outside, Pace, PageOptions, Parts, Pseudo, Redirect, Referrer, ScriptKind, SheetOf,
     SheetText, Shelf, Sight, Stand, Stores, Stride, Target, Wants, Whom, Within, Word, Worked,
-    Writing, kind_of_script,
+    Writing, kind_of_script, unfolded,
 };
 pub use queue::TerminateReason;
 #[cfg(feature = "testing")]
@@ -173,6 +176,15 @@ impl HostHooks for Hooks {
 
     fn max_buffer_size(&self, _context: &mut Context) -> u64 {
         self.max_buffer_bytes
+    }
+
+    fn promise_rejection_tracker(
+        &self,
+        promise: &JsObject<Promise>,
+        operation: OperationType,
+        context: &mut Context,
+    ) {
+        dom::refused::track(context, promise, operation);
     }
 
     fn ensure_can_compile_strings(

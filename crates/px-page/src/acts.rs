@@ -788,9 +788,11 @@ impl View {
             self.with_scripts(|h| h.fire(Target::Node(node), &event));
         }
         for node in folded {
+            let doc = self.live.doc.as_ref();
+            let open = doc.is_some_and(|d| d.arena.borrow().attribute(node, "open").is_some());
             self.with_scripts(|h| {
                 h.changed();
-                h.fire(Target::Node(node), &Fired::plain("toggle"))
+                h.fire(Target::Node(node), &px_script::unfolded(open))
             });
         }
         self.tell_focus();

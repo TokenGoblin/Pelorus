@@ -191,6 +191,9 @@ impl Page {
             {
                 self.arena.borrow_mut().turn_on(id);
             }
+            if &*name.local == "open" && self.is_html(id, "details") {
+                self.fold_changed(id, old.is_some());
+            }
             if &*name.local == "popover" {
                 self.popover_kind_changed(id, old.as_deref());
             }

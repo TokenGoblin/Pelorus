@@ -75,6 +75,12 @@ impl Page {
         self.origin.clone().unwrap_or_else(|| "null".to_owned())
     }
 
+    /// The address of the page, without what is after the `#`.
+    pub(super) fn without_fragment(&self) -> String {
+        let at = self.address.split('#').next();
+        at.unwrap_or_default().to_owned()
+    }
+
     /// `pushState` and `replaceState`.
     fn change_state(
         &mut self,

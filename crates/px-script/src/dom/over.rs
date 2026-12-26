@@ -35,6 +35,12 @@ fn toggle(kind: &str, open: bool, by: Option<NodeId>) -> Fired {
     e
 }
 
+/// A `<details>` was opened or closed.
+#[must_use]
+pub fn unfolded(open: bool) -> Fired {
+    toggle("toggle", open, None)
+}
+
 fn kind_of(value: &str) -> &'static str {
     let known = POPOVERS.iter().find(|k| k.eq_ignore_ascii_case(value));
     match known {
@@ -525,6 +531,47 @@ pub(super) fn unwhole(ctx: &mut Context, page: &This) -> JsResult<JsValue> {
 
 impl Page {
     /// Fire an event once the script that made it so is done.
+    /// The `open` of a `<details>` was put there or taken away. The page is told of it once,
+    /// however often that was. Of those with one name, one is open.
+    pub(super) fn fold_changed(&mut self, id: NodeId, was: bool) {
+        let open = self.attribute_of(id, "open").is_some();
+        if open == was {
+            return;
+        }
+        let mut event = unfolded(open);
+        let at = self.asks.iter().position(
+            |a| matches!(a, Ask::Tell { node, event } if *node == id && event.kind == "toggle"),
+        );
+        if let Some(Ask::Tell { event: first, .. }) = at.map(|at| self.asks.remove(at))
+            && let Some(before) = first.members.into_iter().find(|m| m.0 == "oldState")
+        {
+            event.members.retain(|m| m.0 != "oldState");
+            event.members.push(before);
+        }
+        self.tell(id, event);
+        let name = self.attribute_of(id, "name").filter(|n| !n.is_empty());
+        let Some(name) = name.filter(|_| open) else {
+            return;
+        };
+        let others: Vec<NodeId> = {
+            let arena = self.arena.borrow();
+            let top = arena.ancestors(id).last().unwrap_or(id);
+            let is = |n: &NodeId| {
+                *n != id
+                    && arena.get(*n).is_some_and(|d| d.is_html("details"))
+                    && arena.attribute(*n, "name") == Some(&*name)
+                    && arena.attribute(*n, "open").is_some()
+            };
+            arena.descendants(top).filter(is).collect()
+        };
+        for other in others {
+            if let Some(open) = self.find_attribute(other, "open") {
+                // There is one to take away.
+                let _ = self.drop_attribute(other, &open);
+            }
+        }
+    }
+
     fn tell(&mut self, node: NodeId, event: Fired) {
         self.ask(Ask::Tell {
             node,

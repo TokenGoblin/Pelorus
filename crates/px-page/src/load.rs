@@ -143,7 +143,8 @@ enum What {
     Kept,
     /// A stylesheet, and where it was in the end and whether script may read it.
     Sheet(String, Option<(String, bool)>),
-    Script(Wanted),
+    /// And whether the scripts of the page may read it.
+    Script(Wanted, bool),
     /// A picture, whether script may read it, and whether it was asked for as its site may
     /// refuse it.
     Picture(String, bool, bool),
@@ -160,7 +161,7 @@ impl What {
             What::Base | What::Policy | What::Cookies => px_ipc::page::MAX_URL_BYTES,
             What::Kept => 2 * MAX_ENCODED,
             What::Sheet(..) => MAX_SHEET_BYTES,
-            What::Script(_) | What::Module(..) => MAX_SCRIPT_BYTES,
+            What::Script(..) | What::Module(..) => MAX_SCRIPT_BYTES,
             What::Picture(..) => MAX_PICTURE_BYTES,
             What::Font(_) => MAX_FONT_BYTES,
             What::Data(..) => MAX_DATA_BYTES,
@@ -311,6 +312,8 @@ pub struct Load {
     reader: Option<Reader>,
     /// Those asked for: `None` while on its way, and then its text, if there is one.
     files: HashMap<Wanted, Option<Option<Rc<str>>>>,
+    /// Those of other sites that have not said that the page may read them.
+    strangers: HashSet<String>,
     /// What reading waits for.
     blocks: Option<Due>,
     /// To be run when the page has been read, in order.
@@ -645,6 +648,7 @@ impl Load {
             known_styles: HashSet::new(),
             reader: None,
             files: HashMap::new(),
+            strangers: HashSet::new(),
             blocks: None,
             deferred: VecDeque::new(),
             ordered: VecDeque::new(),
@@ -954,8 +958,8 @@ impl Load {
         let (kind, nonce, parsed) = match &what {
             What::Base | What::Policy | What::Cookies | What::Kept => (None, None, true),
             What::Sheet(..) => (Some(RequestKind::Style), None, true),
-            What::Script(w) if w.works => (Some(RequestKind::Worker), None, false),
-            What::Script(w) => (Some(RequestKind::Script), w.nonce.as_deref(), w.parsed),
+            What::Script(w, _) if w.works => (Some(RequestKind::Worker), None, false),
+            What::Script(w, _) => (Some(RequestKind::Script), w.nonce.as_deref(), w.parsed),
             What::Picture(..) => (Some(RequestKind::Image), None, true),
             What::Font(_) => (Some(RequestKind::Font), None, true),
             What::Data(..) if matches!(need, Need::Talk { .. }) => {
@@ -992,7 +996,7 @@ impl Load {
             What::Sheet(key, _) | What::Picture(key, ..) => {
                 self.how.get(key).and_then(|h| h.refers)
             }
-            What::Script(w) => w.refers,
+            What::Script(w, _) => w.refers,
             _ => None,
         };
         cx.out
@@ -1127,7 +1131,10 @@ impl Load {
                     }
                 }
             }
-            (What::Script(w), said) => {
+            (What::Script(w, own), said) => {
+                if !own {
+                    self.strangers.insert(w.key.clone());
+                }
                 let said = said.map(|b| Rc::from(decode_html(&b, None)));
                 self.files.insert(w, Some(said));
             }
@@ -1497,7 +1504,7 @@ impl Load {
         let room = self.files.len() < MAX_SCRIPTS;
         let asked = need
             .filter(|_| room)
-            .is_some_and(|n| self.need(What::Script(w.clone()), n, cx));
+            .is_some_and(|n| self.need(What::Script(w.clone(), true), n, cx));
         self.files.insert(w, (!asked).then_some(None));
     }
 
@@ -1533,6 +1540,9 @@ impl Load {
         let text = w.and_then(|w| self.files.get(w)?.clone()?);
         let met = text.as_ref().and_then(|t| {
             let at = w.map(|w| w.key.as_str());
+            if let Some(at) = at.filter(|a| self.strangers.contains(*a)) {
+                cx.script(|h| h.is_a_strangers(at));
+            }
             if writes {
                 return self.run_with_reader(due.node, t, at, cx);
             }
@@ -1719,6 +1729,10 @@ impl Load {
             *from = Some((head.url.into_string(), head.seen == Seen::Own));
         } else if let Some(w) = self.waiting.get_mut(&need)
             && let What::Picture(_, own, _) = &mut w.what
+        {
+            *own = head.seen == Seen::Own;
+        } else if let Some(w) = self.waiting.get_mut(&need)
+            && let What::Script(_, own) = &mut w.what
         {
             *own = head.seen == Seen::Own;
         }

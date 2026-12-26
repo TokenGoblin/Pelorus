@@ -185,7 +185,7 @@ impl Shared {
         let page = self.page.borrow().clone();
         let handled = page.is_some_and(|page| {
             let thrown = error.into_opaque(context);
-            thrown.is_ok_and(|e| crate::dom::events::report(context, &page, e))
+            thrown.is_ok_and(|e| crate::dom::events::report(context, &page, e, Some(&said)))
         });
         if !handled {
             self.record_uncaught(said);
@@ -281,6 +281,10 @@ impl Shared {
             // The borrow ends before the job runs: the job enqueues.
             let next = self.core.borrow_mut().pop_microtask();
             let Some(job) = next else {
+                let page = self.page.borrow().clone();
+                if let Some(page) = page {
+                    crate::dom::refused::notify(context, &page);
+                }
                 return;
             };
             self.heartbeat.beat();
@@ -375,6 +379,14 @@ pub(crate) fn caught(context: &mut Context, page: &Rc<RefCell<Page>>, error: JsE
     let shared = page.borrow().shared.upgrade();
     if let Some(shared) = shared {
         shared.uncaught_error(error, context);
+    }
+}
+
+/// Write down that a promise was refused and that the page has nothing to say to it.
+pub(crate) fn refused(page: &Rc<RefCell<Page>>, said: String) {
+    let shared = page.borrow().shared.upgrade();
+    if let Some(shared) = shared {
+        shared.record_uncaught(said);
     }
 }
 

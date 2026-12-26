@@ -904,8 +904,8 @@ fn answer(
             },
             refers,
         })?;
-        let named = matches!(read_as, ReadAs::Module | ReadAs::Json);
-        let head = named.then(|| Box::new(plain_head(true, got.url)));
+        let named = *read_as != ReadAs::Work;
+        let head = named.then(|| Box::new(plain_head(got.own, got.url)));
         return Ok((head, got.body));
     }
     if let Need::Sheet(url, cors) = need {

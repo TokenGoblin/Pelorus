@@ -17,6 +17,40 @@ fn finish(p: &mut Page) {
 }
 
 #[test]
+fn a_page_hears_of_a_promise_that_nobody_asked_about() {
+    let mut p = Page::new("");
+    p.run(
+        "var log = []; onunhandledrejection = e => { log.push(e.reason, e.promise === late, e.cancelable); \
+           if (e.reason === 'late') e.preventDefault(); else e.promise.catch(() => {}) }; \
+         onrejectionhandled = e => log.push('handled ' + e.reason); \
+         var late = Promise.reject('late'); \
+         Promise.reject('seen at once').catch(() => {}); \
+         var soon = Promise.reject('seen soon'); queueMicrotask(() => soon.catch(() => {})); \
+         (async () => { throw 'lost' })(); \
+         setTimeout(() => { log.push('timer'); late.catch(() => {}) }, 50)",
+    );
+    finish(&mut p);
+    assert_eq!(
+        p.run("log.join()"),
+        "late,true,true,lost,false,true,timer,handled late"
+    );
+    assert_eq!(p.host.uncaught_errors(), ["Uncaught (in promise) \"lost\""]);
+}
+
+#[test]
+fn frames_of_one_moment_and_one_that_is_called_off_in_it() {
+    let mut p = Page::new("");
+    p.run(
+        "var log = []; requestAnimationFrame(t => { log.push(t); cancelAnimationFrame(second); requestAnimationFrame(() => log.push('next')) }); \
+         var second = requestAnimationFrame(() => log.push('never')); requestAnimationFrame(t => log.push(t))",
+    );
+    p.host.frame();
+    assert_eq!(p.run("log.length + ',' + (log[0] === log[1])"), "2,true");
+    p.host.frame();
+    assert_eq!(p.run("log[2]"), "next");
+}
+
+#[test]
 fn a_page_times_itself() {
     check(
         "performance.mark('a', {startTime: 5, detail: {n: 1}}); performance.mark('b', {startTime: 9}); \

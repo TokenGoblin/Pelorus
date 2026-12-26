@@ -77,6 +77,9 @@ pub fn kind_of_script(arena: &Arena, node: NodeId) -> ScriptKind {
     }
 }
 
+/// Lines counted before a script in the page.
+const MOST_LINES: usize = 1_000_000;
+
 /// Run a text as a classic script of an element, which it was fetched for from `at`.
 fn run(
     ctx: &mut Context,
@@ -88,11 +91,28 @@ fn run(
     // A script in a shadow tree is nobody's to know of.
     let known = node.filter(|n| !page.borrow().is_under_shadow(Page::target_of(*n)));
     let before = std::mem::replace(&mut page.borrow_mut().script, known);
-    let source = Source::from_bytes(text);
-    let script = match at {
-        Some(at) => Script::parse(source.with_path(Path::new(at)), None, ctx),
-        None => Script::parse(source, None, ctx),
+    // One in the page is where it is there: after so many lines.
+    let above = match node.filter(|_| at.is_none()) {
+        Some(n) => page.borrow().arena.borrow().script_line(n).unwrap_or(1),
+        None => 1,
     };
+    let above = usize::try_from(above.saturating_sub(1)).unwrap_or(0);
+    let placed;
+    let text = if above == 0 {
+        text
+    } else {
+        placed = "\n".repeat(above.min(MOST_LINES)) + text;
+        &placed
+    };
+    let at = match at {
+        Some(at) => at.to_owned(),
+        None => page.borrow().without_fragment(),
+    };
+    let source = Source::from_bytes(text).with_path(Path::new(&at));
+    let script = Script::parse(source, None, ctx);
+    if script.is_err() {
+        page.borrow_mut().events.unread = Some(at);
+    }
     let done = super::kin::as_its_own(page, || script.and_then(|s| s.evaluate(ctx)));
     page.borrow_mut().script = before;
     done
@@ -332,6 +352,14 @@ impl Host {
     /// Take in an import map of the page.
     pub fn add_import_map(&mut self, text: &str) {
         self.task((), |ctx, page| modules::add_map(ctx, page, text));
+    }
+
+    /// The script at this address is another site's, which has not said that the page may read
+    /// it: errors in it say nothing (HTML, "muted errors").
+    pub fn is_a_strangers(&mut self, at: &str) {
+        if let Some(page) = self.page() {
+            page.borrow_mut().events.strangers.insert(at.to_owned());
+        }
     }
 
     /// Run a script of the page's, which is this element's, and came from `at` if it is
@@ -607,13 +635,19 @@ impl Host {
         // Those who wait for one to be finished go on before the events are told.
         self.task((), super::play::go_on);
         self.task((), super::play::tell);
-        let waiting = match self.page() {
-            Some(p) => std::mem::take(&mut p.borrow_mut().frames),
-            None => return,
-        };
-        for (_, callback) in waiting {
+        let Some(page) = self.page() else { return };
+        // All are of one moment, and one may still call off those after it.
+        let now = (page.borrow().now_ms)();
+        let waiting: Vec<u32> = page.borrow().frames.iter().map(|f| f.0).collect();
+        drop(page);
+        for handle in waiting {
             self.task((), |ctx, page| {
-                let now = (page.borrow().now_ms)();
+                let mut p = page.borrow_mut();
+                let Some(at) = p.frames.iter().position(|f| f.0 == handle) else {
+                    return Ok(());
+                };
+                let (_, callback) = p.frames.remove(at);
+                drop(p);
                 let f = boa::kept_value(ctx, callback)?;
                 if let Some(f) = f.as_object() {
                     f.call(&JsValue::undefined(), &[JsValue::from(now)], ctx)?;

@@ -217,6 +217,8 @@ pub struct Arena {
     /// The frames that the parser has made and nobody has asked for yet
     /// ([`Arena::take_frames`]).
     pub(crate) frames: Vec<NodeId>,
+    /// The line of the document that each script in it begins in ([`Arena::script_line`]).
+    pub(crate) lines: std::collections::BTreeMap<NodeId, u64>,
     /// And the elements that a document has by name ([`Arena::take_named`]).
     pub(crate) by_name: Vec<NodeId>,
     /// The form the parser gave each control ([`Arena::given_form`]).
@@ -254,6 +256,7 @@ impl Arena {
             shadows: crate::shadow::Shadows::default(),
             top: Vec::new(),
             frames: Vec::new(),
+            lines: std::collections::BTreeMap::new(),
             by_name: Vec::new(),
             given_forms: std::collections::BTreeMap::new(),
             own: std::collections::BTreeMap::new(),
@@ -357,6 +360,13 @@ impl Arena {
     // -----------------------------------------------------------------------
     // Allocation
     // -----------------------------------------------------------------------
+
+    /// The line of the document that the text of a script begins in, counted from one. `None`
+    /// for one that did not come with it.
+    #[must_use]
+    pub fn script_line(&self, node: NodeId) -> Option<u64> {
+        self.lines.get(&node).copied()
+    }
 
     /// Whether there was ever a `<base>` among its nodes. Nearly no page has one, and each address
     /// that a script asks for would be looked for from it.

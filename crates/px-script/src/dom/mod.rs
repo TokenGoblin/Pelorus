@@ -63,6 +63,7 @@ mod pictures;
 mod play;
 mod ports;
 mod range;
+pub(crate) mod refused;
 mod scripts;
 mod selection;
 mod shadow;
@@ -116,6 +117,7 @@ pub use locks::{There as LockThere, Wish as LockWish};
 pub use modules::{How, Import};
 pub(crate) use modules::{Loader, Modules};
 pub(crate) use observe::notify;
+pub use over::unfolded;
 pub use play::{Animated, Keyframe};
 pub(crate) use scripts::close;
 pub use scripts::{ScriptKind, Target, kind_of_script};
@@ -1001,6 +1003,8 @@ pub(crate) struct Page {
     pub made_for: HashMap<NodeId, NodeId>,
     pub observers: observe::Observers,
     pub frames: Vec<(u32, u64)>,
+    /// Promises that nobody asked about.
+    pub refused: refused::Refused,
     /// What the page sent itself and has not got yet.
     pub messages: std::collections::VecDeque<ports::Message>,
     pub sights: sight::Sights,
@@ -1175,6 +1179,7 @@ impl Page {
             made_for: HashMap::new(),
             observers: observe::Observers::default(),
             frames: Vec::new(),
+            refused: refused::Refused::default(),
             messages: std::collections::VecDeque::new(),
             sights: sight::Sights::default(),
             timeline: timing::Timeline::default(),
@@ -1443,6 +1448,7 @@ impl ScriptHost for Page {
         self.events.held(held);
         self.things.held(held);
         self.frames.iter().for_each(|(_, id)| held(*id));
+        self.refused.held(held);
         self.messages.iter().for_each(|m| m.held(held));
         self.idle.iter().for_each(|(_, id)| held(*id));
         self.chores.iter().for_each(|c| c.held(held));
@@ -2866,7 +2872,7 @@ impl ScriptHost for Page {
         _: H<host::Window>,
         e: JsValue,
     ) -> JsResult<()> {
-        events::report(ctx, page, e);
+        events::report(ctx, page, e, None);
         Ok(())
     }
 

@@ -1,7 +1,7 @@
 //! Events: who listens, and the way an event takes (DOM, "dispatching events").
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use boa_engine::native_function::NativeFunction;
@@ -194,6 +194,10 @@ pub(crate) struct Listening {
     handlers: HashMap<(Key, String), Handler>,
     /// An error is being reported, and one in that is not reported again.
     reporting: bool,
+    /// The address of a script that could not be read, until that is reported.
+    pub unread: Option<String>,
+    /// Those of scripts of other sites that keep what is wrong with them to themselves.
+    pub strangers: HashSet<String>,
 }
 
 /// Those who listen to something that goes to another page.
@@ -1000,35 +1004,85 @@ fn call_handler(
     Ok(JsValue::undefined())
 }
 
-/// Tell the page of an error nobody caught (HTML, "report an exception"). Returns whether
-/// the page dealt with it.
-pub(crate) fn report(ctx: &mut Context, page: &Rc<RefCell<Page>>, error: JsValue) -> bool {
+/// Where an error came from, by what the engine says of it: the address of the script, and the
+/// line and the column in it.
+fn place_of(said: &str) -> Option<(&str, u32, u32)> {
+    said.lines().find_map(|line| {
+        // What is the engine's own has no address.
+        let (_, at) = line.strip_prefix("    at ")?.split_once(" (")?;
+        let (at, column) = at.strip_suffix(')')?.rsplit_once(':')?;
+        let (at, line) = at.rsplit_once(':')?;
+        Some((at, line.parse().ok()?, column.parse().ok()?))
+    })
+}
+
+/// The line and the column that a script could not be read at.
+fn unread_at(said: &str) -> Option<(u32, u32)> {
+    let (_, at) = said.lines().next()?.rsplit_once(" at line ")?;
+    let (line, column) = at.split_once(", col ")?;
+    Some((line.parse().ok()?, column.parse().ok()?))
+}
+
+/// Tell the page of an error nobody caught (HTML, "report an exception"), of which the engine
+/// has said so much. Returns whether the page dealt with it.
+pub(crate) fn report(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    mut error: JsValue,
+    said: Option<&str>,
+) -> bool {
     if std::mem::replace(&mut page.borrow_mut().events.reporting, true) {
         return false;
     }
-    let message = match error.as_object() {
+    let unread = page.borrow_mut().events.unread.take();
+    let place = said.and_then(place_of);
+    let (mut at, mut line, mut column) = match (place, &unread) {
+        (Some((at, line, column)), _) => (at.to_owned(), line, column),
+        (None, at) => {
+            let (line, column) = said.and_then(unread_at).unwrap_or((0, 0));
+            (at.clone().unwrap_or_default(), line, column)
+        }
+    };
+    let is_a_strangers = page.borrow().events.strangers.contains(&at);
+    let mut message = match error.as_object() {
         Some(o) => {
             let mut part = |name: &'static str| {
                 let v = o.get(JsString::from(name), ctx).ok()?;
                 let v = v.as_string()?;
                 Some(v.to_std_string_lossy())
             };
-            let (name, message) = (part("name"), part("message"));
-            format!(
-                "Uncaught {}: {}",
-                name.unwrap_or_else(|| "Error".to_owned()),
-                message.unwrap_or_default()
-            )
+            match (part("name"), part("message")) {
+                (None, None) => "Uncaught [object Object]".to_owned(),
+                (name, message) => format!(
+                    "Uncaught {}: {}",
+                    name.unwrap_or_else(|| "Error".to_owned()),
+                    message.unwrap_or_default()
+                ),
+            }
         }
-        None => format!("Uncaught {}", error.display()),
+        None => match error.as_string() {
+            Some(s) => format!("Uncaught {}", s.to_std_string_lossy()),
+            None => format!("Uncaught {}", error.display()),
+        },
     };
-    let said = message.clone();
+    let told = message.clone();
+    if is_a_strangers {
+        // What is wrong with it says what is in it.
+        (message, at) = ("Script error.".to_owned(), String::new());
+        (line, column) = (0, 0);
+        error = JsValue::null();
+    } else if !at.contains(':') {
+        // What was made of a text is the page's.
+        at = page.borrow().without_fragment();
+    }
     let kept = boa::keep(ctx, &error).map(|id| rt::ScriptValue::Object(rt::ObjectHandle(id)));
     let event = {
         let mut p = page.borrow_mut();
         let members = vec![
             ("message", rt::ScriptValue::String(message)),
-            ("filename", rt::ScriptValue::String(p.address.clone())),
+            ("filename", rt::ScriptValue::String(at)),
+            ("lineno", rt::ScriptValue::Number(f64::from(line))),
+            ("colno", rt::ScriptValue::Number(f64::from(column))),
             ("error", kept.unwrap_or(rt::ScriptValue::Null)),
         ];
         let at_ms = (p.now_ms)();
@@ -1041,7 +1095,7 @@ pub(crate) fn report(ctx: &mut Context, page: &Rc<RefCell<Page>>, error: JsValue
     let left = dispatch(ctx, page, at, event, true).unwrap_or(true);
     page.borrow_mut().events.reporting = false;
     if left {
-        super::worker::tell_of_error(page, &said);
+        super::worker::tell_of_error(page, &told);
     }
     !left
 }

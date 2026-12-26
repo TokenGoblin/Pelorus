@@ -145,6 +145,8 @@ pub struct Sink {
     shadows: bool,
     /// What was put where, for as long as somebody wants to know ([`Reader::tells`]).
     grown: RefCell<Option<Vec<Grown>>>,
+    /// The line that the parser is in.
+    line: Cell<u64>,
 }
 
 /// A node that the parser put into the document, or took out of where it was.
@@ -185,6 +187,7 @@ impl Sink {
             void,
             shadows: true,
             grown: RefCell::new(None),
+            line: Cell::new(1),
         }
     }
 
@@ -296,6 +299,10 @@ impl TreeSink for Sink {
         }
     }
 
+    fn set_current_line(&self, line: u64) {
+        self.line.set(line);
+    }
+
     fn parse_error(&self, msg: Cow<'static, str>) {
         *self.error_count.borrow_mut() += 1;
         let mut errors = self.errors.borrow_mut();
@@ -355,6 +362,7 @@ impl TreeSink for Sink {
                 _ => false,
             };
         let is_frame = name.ns == ns!(html) && name.local == local_name!("iframe");
+        let is_script = self.shadows && name.ns == ns!(html) && name.local == local_name!("script");
         let made = self.create_or_void(NodeData::Element {
             name,
             attrs,
@@ -363,6 +371,9 @@ impl TreeSink for Sink {
         });
         if is_frame {
             self.arena.borrow_mut().frames.push(made);
+        }
+        if is_script {
+            self.arena.borrow_mut().lines.insert(made, self.line.get());
         }
         if is_named {
             self.arena.borrow_mut().by_name.push(made);

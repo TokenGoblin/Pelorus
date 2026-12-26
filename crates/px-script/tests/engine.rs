@@ -36,6 +36,27 @@ fn what_a_place_remembers_of_a_property_can_change() {
     );
 }
 
+/// Whoever takes a stack apart goes by its first line being what the error says.
+#[test]
+fn a_stack_says_what_is_wrong_and_then_where() {
+    check("new TypeError('no').stack.split('\\n')[0]", "TypeError: no");
+    check("new Error().stack.split('\\n')[0]", "Error");
+    check(
+        "class Odd extends Error { get message() { throw 1 } } Odd.prototype.name = 'Odd'; new Odd().stack.split('\\n')[0]",
+        "Odd",
+    );
+    // One that was not thrown by anything that runs has one too.
+    check(
+        "try { new Function('(') } catch (e) { typeof e.stack }",
+        "string",
+    );
+    // A name of nothing is where it is written, and not where the function begins.
+    check(
+        "function f() {\n let a = 1;\n   nothing(a) } try { f() } catch (e) { /:3:4\\)$/.test(e.stack.split('\\n')[1]) }",
+        "true",
+    );
+}
+
 /// Programs that were made small are full of this.
 #[test]
 fn a_variable_may_have_the_name_of_a_parameter_with_a_default() {
