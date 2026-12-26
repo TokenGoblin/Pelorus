@@ -23,12 +23,18 @@ impl ByteCompiler<'_> {
         self.register_allocator.dealloc(called);
 
         if async_ {
+            // Others run meanwhile, and what a generator returns is not to be theirs.
+            let kept = self.register_allocator.alloc();
+            self.bytecode
+                .emit_set_register_from_accumulator(kept.variable());
             self.bytecode.emit_await(value.variable());
             let resume_kind = self.register_allocator.alloc();
             self.pop_into_register(&resume_kind);
             self.pop_into_register(&value);
             self.generator_next(&value, &resume_kind);
             self.register_allocator.dealloc(resume_kind);
+            self.bytecode.emit_set_accumulator(kept.variable());
+            self.register_allocator.dealloc(kept);
         }
 
         self.bytecode.emit_is_object(value.variable());
@@ -45,18 +51,25 @@ impl ByteCompiler<'_> {
         self.patch_jump(early_exit);
     }
 
-    /// Closes all active iterators in the current [`CallFrame`][crate::vm::CallFrame].
-    pub(super) fn close_active_iterators(&mut self) {
-        let start = self.next_opcode_location();
+    /// The handler of what goes through an iterator: closes it, and goes on with what was thrown,
+    /// or with a generator's `return()`, where nothing was. What the closing throws counts only
+    /// for the latter.
+    pub(super) fn iterator_close_and_throw(&mut self, async_: bool) {
+        let has_exception = self.register_allocator.alloc();
+        let exception = self.register_allocator.alloc();
+        self.bytecode
+            .emit_maybe_exception(has_exception.variable(), exception.variable());
 
-        let empty = self.register_allocator.alloc();
-        self.bytecode.emit_iterator_stack_empty(empty.variable());
-        let exit = self.jump_if_true(&empty);
-        self.register_allocator.dealloc(empty);
+        let handler = self.push_handler();
+        self.iterator_close(async_);
+        self.patch_handler(handler);
 
-        self.iterator_close(self.is_async_generator());
-        self.bytecode.emit_jump(start);
-        self.patch_jump(exit);
+        let is_return = self.jump_if_false(&has_exception);
+        self.register_allocator.dealloc(has_exception);
+        self.bytecode.emit_throw(exception.variable());
+        self.register_allocator.dealloc(exception);
+        self.patch_jump(is_return);
+        self.bytecode.emit_re_throw();
     }
 
     /// Yields from the current generator.

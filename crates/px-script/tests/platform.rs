@@ -307,3 +307,36 @@ fn small_things_that_libraries_look_for() {
                Object.keys(o).length, why].join()";
     assert_eq!(p.run(js), "Bad: no,true,true,0,TypeError");
 }
+
+/// What goes over pairs asks for one at a time: what is taken away on the way does not come.
+/// Programs that bring their own `URL` where this one does otherwise look for it.
+#[test]
+fn pairs_are_gone_over_as_they_are() {
+    check(
+        "const p = new URLSearchParams('a=1&b=2&c=3'); let r = ''; \
+         p.forEach((v, k) => { p.delete('b'); r += k + v }); \
+         const q = new URLSearchParams('a=1&b=2&c=3'); for (const k of q.keys()) q.delete(k); \
+         const it = p.entries(), f = new FormData; f.set('x', 'y'); \
+         [r, q, it.next().value, it.toArray().length, it.next().done, it[Symbol.iterator]() === it, \
+          [...f.values()], [...new Headers({ b: 1, a: 2 }).keys()].join(''), \
+          (() => { try { URLSearchParams.prototype.keys.call({}) } catch (e) { return e.name } })()].join('|')",
+        "a1c3|b=2|a,1|1|true|true|y|ab|TypeError",
+    );
+}
+
+/// Forms that sites make only to ask what a browser can do.
+#[test]
+fn a_field_in_no_document_answers_for_what_is_in_it() {
+    check(
+        "const i = document.createElement('input'), r = []; \
+         for (const [type, value] of [['email', '1)'], ['email', 'a@b.de'], ['url', ':)'], \
+             ['url', 'https://a.de/'], ['text', 'x'], ['range', '1)'], ['range', '7.4'], ['color', 'red']]) { \
+             i.type = type; i.value = value; r.push(type + i.checkValidity() + i.value) } \
+         i.type = 'number'; i.max = 5; i.value = 7; r.push(i.validity.rangeOverflow); \
+         i.type = 'text'; i.pattern = 'a+'; i.value = 'ab'; r.push(i.validity.patternMismatch); \
+         r.push(SVGRect === DOMRect, SVGPoint === DOMPoint, document.createEvent('DragEvent') instanceof DragEvent); \
+         r.join()",
+        "emailfalse1),emailtruea@b.de,urlfalse:),urltruehttps://a.de/,texttruex,rangetrue50,rangetrue7,\
+         colortrue#000000,true,true,true,true,true",
+    );
+}

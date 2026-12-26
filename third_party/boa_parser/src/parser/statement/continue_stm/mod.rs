@@ -11,7 +11,6 @@
 mod tests;
 
 use crate::{
-    lexer::TokenKind,
     parser::{
         AllowAwait, AllowYield, ParseResult, TokenParser,
         cursor::{Cursor, SemicolonResult},
@@ -19,7 +18,7 @@ use crate::{
     },
     source::ReadChar,
 };
-use boa_ast::{Keyword, Punctuator, statement::Continue};
+use boa_ast::{Keyword, statement::Continue};
 use boa_interner::Interner;
 
 /// For statement parsing
@@ -60,15 +59,8 @@ where
         cursor.expect((Keyword::Continue, false), "continue statement", interner)?;
 
         let label = if let SemicolonResult::Found(tok) = cursor.peek_semicolon(interner)? {
-            if let Some(token) = tok {
-                if token.kind() == &TokenKind::Punctuator(Punctuator::Semicolon) {
-                    cursor.advance(interner);
-                } else if token.kind() == &TokenKind::LineTerminator
-                    && let Some(token) = cursor.peek(0, interner)?
-                    && token.kind() == &TokenKind::Punctuator(Punctuator::Semicolon)
-                {
-                    cursor.advance(interner);
-                }
+            if tok.is_some() {
+                cursor.expect_semicolon("continue statement", interner)?;
             }
 
             None

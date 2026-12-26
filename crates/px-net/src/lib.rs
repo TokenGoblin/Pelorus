@@ -11,6 +11,7 @@
 //! response-splitting bug. What it lets pass is in ADR 115. [`http2`] and [`hpack`] do the same for servers that take many
 //! requests at once (ADR 088).
 
+mod alias;
 pub mod apart;
 pub mod cache;
 pub mod coding;

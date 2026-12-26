@@ -394,6 +394,10 @@ impl<R> Lexer<R> {
         TemplateLiteral.lex(&mut self.cursor, start, interner)
     }
 
+    pub(super) fn start_after(&mut self, before: boa_ast::SourceText) {
+        self.cursor.start_after(before);
+    }
+
     pub(super) fn take_source(&mut self) -> boa_ast::SourceText {
         self.cursor.take_source()
     }

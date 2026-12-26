@@ -221,11 +221,9 @@ where
         // `ComputedPropertyContains`: https://tc39.es/ecma262/#sec-static-semantics-computedpropertycontains
         fn visit_class_element(&mut self, node: &'ast ClassElement) -> ControlFlow<Self::BreakTy> {
             match node {
+                // Unlike the others, an `eval` anywhere in the class sees the names around it.
                 ClassElement::MethodDefinition(m) => {
-                    if self.0 == ContainsSymbol::DirectEval {
-                        return ControlFlow::Continue(());
-                    }
-
+                    self.visit_contains_eval(m.contains_direct_eval)?;
                     if let ClassElementName::PropertyName(name) = m.name() {
                         name.visit_with(self)
                     } else {
@@ -233,8 +231,29 @@ where
                     }
                 }
                 ClassElement::FieldDefinition(field)
-                | ClassElement::StaticFieldDefinition(field) => field.name.visit_with(self),
-                _ => ControlFlow::Continue(()),
+                | ClassElement::StaticFieldDefinition(field) => {
+                    if self.0 == ContainsSymbol::DirectEval
+                        && let Some(value) = &field.initializer
+                    {
+                        self.visit_expression(value)?;
+                    }
+                    field.name.visit_with(self)
+                }
+                ClassElement::PrivateFieldDefinition(field)
+                | ClassElement::PrivateStaticFieldDefinition(field) => {
+                    if self.0 == ContainsSymbol::DirectEval
+                        && let Some(value) = &field.initializer
+                    {
+                        self.visit_expression(value)?;
+                    }
+                    ControlFlow::Continue(())
+                }
+                ClassElement::StaticBlock(block) => {
+                    if self.0 == ContainsSymbol::DirectEval {
+                        block.statements().visit_with(self)?;
+                    }
+                    ControlFlow::Continue(())
+                }
             }
         }
 
@@ -243,10 +262,7 @@ where
             node: &'ast PropertyDefinition,
         ) -> ControlFlow<Self::BreakTy> {
             if let PropertyDefinition::MethodDefinition(m) = node {
-                if self.0 == ContainsSymbol::DirectEval {
-                    return ControlFlow::Continue(());
-                }
-
+                self.visit_contains_eval(m.contains_direct_eval)?;
                 if self.0 == ContainsSymbol::MethodDefinition {
                     return ControlFlow::Break(());
                 }

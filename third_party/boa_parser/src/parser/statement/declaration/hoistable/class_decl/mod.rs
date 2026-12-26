@@ -579,6 +579,16 @@ where
             )
         );
 
+        // A line that ends after `async` ends a field of that name.
+        let skip_n = if cursor.peek_is_line_terminator(0, interner).or_abrupt()? {
+            2
+        } else {
+            1
+        };
+        let ends_line = cursor
+            .peek_is_line_terminator(skip_n, interner)?
+            .unwrap_or(true);
+
         let token = cursor.peek(0, interner).or_abrupt()?;
         let start_linear_span = token.linear_span();
         let start_linear_pos = start_linear_span.start();
@@ -749,13 +759,13 @@ where
                     start_linear_pos,
                 ))
             }
-            TokenKind::Keyword((Keyword::Async, true)) if is_keyword => {
+            TokenKind::Keyword((Keyword::Async, true)) if is_keyword && !ends_line => {
                 return Err(Error::general(
                     "Keyword must not contain escaped characters",
                     token.span().start(),
                 ));
             }
-            TokenKind::Keyword((Keyword::Async, false)) if is_keyword => {
+            TokenKind::Keyword((Keyword::Async, false)) if is_keyword && !ends_line => {
                 cursor.advance(interner);
                 cursor.peek_expect_no_lineterminator(0, "Async object methods", interner)?;
                 let token = cursor.peek(0, interner).or_abrupt()?;

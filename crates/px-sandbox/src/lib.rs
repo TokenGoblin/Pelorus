@@ -43,6 +43,7 @@ mod gpu_linux;
 #[cfg(target_os = "linux")]
 mod linux;
 pub mod local;
+pub mod names;
 #[cfg(feature = "testing")]
 pub mod probe;
 pub mod roots;

@@ -34,9 +34,11 @@ use std::{rc::Rc, str::FromStr};
 use super::{BuiltInBuilder, BuiltInConstructor, IntrinsicObject};
 
 mod known;
+mod last;
 mod regexp_string_iterator;
 mod whole;
 pub(crate) use known::KnownPatterns;
+pub(crate) use last::LastMatch;
 pub(crate) use regexp_string_iterator::RegExpStringIterator;
 #[cfg(test)]
 mod tests;
@@ -217,7 +219,7 @@ impl IntrinsicObject for RegExp {
         #[cfg(feature = "annex-b")]
         let regexp = regexp.method(Self::compile, js_string!("compile"), 2);
 
-        regexp.build();
+        Self::with_last_match(realm, regexp).build();
     }
 
     fn get(intrinsics: &Intrinsics) -> JsObject {
@@ -232,7 +234,7 @@ impl BuiltInObject for RegExp {
 impl BuiltInConstructor for RegExp {
     const CONSTRUCTOR_ARGUMENTS: usize = 2;
     const PROTOTYPE_STORAGE_SLOTS: usize = 30;
-    const CONSTRUCTOR_STORAGE_SLOTS: usize = 3;
+    const CONSTRUCTOR_STORAGE_SLOTS: usize = 41;
 
     const STANDARD_CONSTRUCTOR: fn(&StandardConstructors) -> &StandardConstructor =
         StandardConstructors::regexp;
@@ -1317,6 +1319,7 @@ impl RegExp {
             this.set(js_string!("lastIndex"), e, true, context)?;
         }
 
+        Self::remember(input, last::Places::of(&match_value), context);
         Ok(Some(match_value))
     }
 
@@ -1546,7 +1549,7 @@ impl RegExp {
 
         // OPTIMIZATION: all of them at once.
         if let Some(own) = Self::plain(&rx, &flags, context)? {
-            let all = own.all_in(&arg_str);
+            let all = own.all_in(&arg_str, context);
             return Ok(if all.is_empty() {
                 JsValue::null()
             } else {
@@ -2077,7 +2080,7 @@ impl RegExp {
             let parts = if most == 0 || (arg_str.is_empty() && own.is_in_nothing()) {
                 Default::default()
             } else {
-                own.parts(&arg_str, most)
+                own.parts(&arg_str, most, context)
             };
             return Ok(Array::create_array_from_list(parts, context).into());
         }

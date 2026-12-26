@@ -85,7 +85,7 @@ impl ObjectLiteral {
                         default_init: None,
                     });
                 }
-                PropertyDefinition::Property(name, expr) => match (name, expr) {
+                PropertyDefinition::Property(name, expr) => match (name, expr.target_in_pattern()) {
                     (PropertyName::Literal(name), Expression::Identifier(ident))
                         if name.sym() == ident.sym() =>
                     {
@@ -182,7 +182,7 @@ impl ObjectLiteral {
                     _ => return None,
                 },
                 PropertyDefinition::SpreadObject(spread) => {
-                    match spread {
+                    match spread.target_in_pattern() {
                         Expression::Identifier(ident) => {
                             bindings.push(ObjectPatternElement::RestProperty { ident: *ident });
                         }

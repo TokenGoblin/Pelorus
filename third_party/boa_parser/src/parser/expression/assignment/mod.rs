@@ -96,9 +96,54 @@ where
                 return YieldExpression::new(self.allow_in, self.allow_await)
                     .parse(cursor, interner);
             }
+            //  AsyncArrowFunction[?In, ?Yield, ?Await]
+            TokenKind::Keyword((Keyword::Async, false)) => {
+                cursor.set_goal(InputElement::Div);
+                let skip_n = if cursor.peek_is_line_terminator(0, interner).or_abrupt()? {
+                    2
+                } else {
+                    1
+                };
+
+                // The word itself can be the parameter.
+                if let Some(tok) = cursor.peek_no_skip_line_term(skip_n, interner)?
+                    && tok.kind() == &TokenKind::Punctuator(Punctuator::Arrow)
+                {
+                    return ArrowFunction::new(self.allow_in, self.allow_yield, self.allow_await)
+                        .parse(cursor, interner)
+                        .map(Expression::ArrowFunction);
+                }
+
+                // It may be the last there is.
+                let peek_1 = cursor.peek(1, interner)?.map(|token| token.kind().clone());
+                if peek_1.is_some()
+                    && !cursor
+                        .peek_is_line_terminator(skip_n, interner)
+                        .or_abrupt()?
+                    && matches!(
+                        peek_1,
+                        Some(TokenKind::IdentifierName(_)
+                            | TokenKind::Keyword((
+                                Keyword::Yield
+                                    | Keyword::Let
+                                    | Keyword::Await
+                                    | Keyword::Of
+                                    | Keyword::Async
+                                    | Keyword::Using,
+                                _
+                            )))
+                    )
+                    && cursor.peek(2, interner)?.is_some_and(|token| {
+                        token.kind() == &TokenKind::Punctuator(Punctuator::Arrow)
+                    })
+                {
+                    return Ok(AsyncArrowFunction::new(self.allow_in, self.allow_yield)
+                        .parse(cursor, interner)?
+                        .into());
+                }
+            }
             // ArrowFunction[?In, ?Yield, ?Await] -> ArrowParameters[?Yield, ?Await] -> BindingIdentifier[?Yield, ?Await]
-            TokenKind::IdentifierName(_)
-            | TokenKind::Keyword((Keyword::Yield | Keyword::Await, _)) => {
+            name if name.may_be_name() => {
                 cursor.set_goal(InputElement::Div);
 
                 // Because we already peeked the identifier token, there may be a line terminator before the identifier token.
@@ -114,41 +159,6 @@ where
                     return ArrowFunction::new(self.allow_in, self.allow_yield, self.allow_await)
                         .parse(cursor, interner)
                         .map(Expression::ArrowFunction);
-                }
-            }
-            //  AsyncArrowFunction[?In, ?Yield, ?Await]
-            TokenKind::Keyword((Keyword::Async, false)) => {
-                let skip_n = if cursor.peek_is_line_terminator(0, interner).or_abrupt()? {
-                    2
-                } else {
-                    1
-                };
-
-                // It may be the last there is.
-                let peek_1 = cursor.peek(1, interner)?.map(|token| token.kind().clone());
-                if peek_1.is_some()
-                    && !cursor
-                        .peek_is_line_terminator(skip_n, interner)
-                        .or_abrupt()?
-                    && matches!(
-                        peek_1,
-                        Some(TokenKind::IdentifierName(_)
-                            | TokenKind::Keyword((
-                                Keyword::Yield
-                                    | Keyword::Await
-                                    | Keyword::Of
-                                    | Keyword::Async
-                                    | Keyword::Using,
-                                _
-                            )))
-                    )
-                    && cursor.peek(2, interner)?.is_some_and(|token| {
-                        token.kind() == &TokenKind::Punctuator(Punctuator::Arrow)
-                    })
-                {
-                    return Ok(AsyncArrowFunction::new(self.allow_in, self.allow_yield)
-                        .parse(cursor, interner)?
-                        .into());
                 }
             }
             _ => {}

@@ -494,37 +494,29 @@ impl Promise {
             JsNativeError::typ().with_message("Promise.try() called on a non-object")
         })?;
 
-        // 3. Let promiseCapability be ? NewPromiseCapability(C).
-        let promise_capability = PromiseCapability::new(&c, context)?;
-
-        // 4. Let status be Completion(Call(callbackfn, undefined, args)).
-        let status = callback.call(&JsValue::undefined(), callback_args, context);
-
-        match status {
-            // 5. If status is an abrupt completion, then
+        // 3. Let status be Completion(Call(callbackfn, undefined, args)).
+        match callback.call(&JsValue::undefined(), callback_args, context) {
+            // 4. If status is an abrupt completion, then
             Err(err) => {
                 let value = err.into_opaque(context)?;
 
-                // a. Perform ? Call(promiseCapability.[[Reject]], undefined, « status.[[Value]] »).
+                // a. Let promiseCapability be ? NewPromiseCapability(C).
+                let promise_capability = PromiseCapability::new(&c, context)?;
+
+                // b. Perform ? Call(promiseCapability.[[Reject]], undefined, « status.[[Value]] »).
                 promise_capability.functions.reject.call(
                     &JsValue::undefined(),
                     &[value],
                     context,
                 )?;
-            }
-            // 6. Else,
-            Ok(value) => {
-                // a. Perform ? Call(promiseCapability.[[Resolve]], undefined, « status.[[Value]] »).
-                promise_capability.functions.resolve.call(
-                    &JsValue::undefined(),
-                    &[value],
-                    context,
-                )?;
-            }
-        }
 
-        // 7. Return promiseCapability.[[Promise]].
-        Ok(promise_capability.promise.clone().into())
+                // c. Return promiseCapability.[[Promise]].
+                Ok(promise_capability.promise.clone().into())
+            }
+            // 5. Return ? PromiseResolve(C, status.[[Value]]).
+            // It was otherwise before https://github.com/tc39/ecma262/pull/3883.
+            Ok(value) => Self::promise_resolve(&c, value, context).map(Into::into),
+        }
     }
 
     /// [`Promise.withResolvers ( )`][spec]

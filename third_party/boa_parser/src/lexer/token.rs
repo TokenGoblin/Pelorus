@@ -210,6 +210,24 @@ impl From<Numeric> for TokenKind {
 }
 
 impl TokenKind {
+    /// Is it a name, or one of the words that are names in most places?
+    #[must_use]
+    pub const fn may_be_name(&self) -> bool {
+        matches!(
+            self,
+            Self::IdentifierName(_)
+                | Self::Keyword((
+                    Keyword::Await
+                        | Keyword::Yield
+                        | Keyword::Let
+                        | Keyword::Async
+                        | Keyword::Of
+                        | Keyword::Using,
+                    _
+                ))
+        )
+    }
+
     /// Creates a `BooleanLiteral` token kind.
     #[inline]
     #[must_use]

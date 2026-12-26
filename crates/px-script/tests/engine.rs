@@ -1150,6 +1150,35 @@ fn a_group_that_names_itself_is_empty_there() {
     );
 }
 
+/// Sets with the `v` flag, which newer programs use for what may be in an address or a name.
+#[test]
+fn sets_that_are_put_together_hold_what_they_say() {
+    check(
+        r"[/^[:;.,!?]+$/v.test('.,;:'), /[a&b]+/v.exec('xa&b')[0], /[\b]/v.test('\x08'), /[\b]/v.test('b'),
+           /[^\q{a}]/v.test('a'), /^[\q{ab|c|}]$/v.test(''), /[\q{ab|c|}]+/v.exec('abcx')[0],
+           /[^\P{Lu}--#]+/vi.exec('#')[0], /\P{Lu}/vi.test('a'), /\P{Lu}/ui.test('a'),
+           /[\p{L}--[a-z]]+/v.exec('ab\u00e9')[0], /[\w&&\d]+/v.exec('ab12')[0], /[A--a]/vi.test('a'),
+           /s/vi.test('\u017f'), /^.$/v.test('\u{1f600}'), /\p{RGI_Emoji}/v.exec('\u{1f468}\u200d\u{1f469}\u200d\u{1f467}')[0].length,
+           /\u{61}/.test('a'), /\u{61}/u.test('a'), /\u+041/.test('uu041')].join()",
+        "true,a&b,true,false,false,true,abc,#,false,true,\u{e9},12,false,true,true,8,false,true,true",
+    );
+    for bad in [
+        r"[^\\q{ab}]",
+        "[a::]",
+        "[a&&&b]",
+        "[a-z&&b]",
+        "[(]",
+        r"[^\\p{RGI_Emoji}]",
+    ] {
+        check(
+            &format!(
+                "(() => {{ try {{ new RegExp('{bad}', 'v') }} catch (e) {{ return e.name }} }})()"
+            ),
+            "SyntaxError",
+        );
+    }
+}
+
 /// Numbers that were compared with what another engine makes of them.
 #[test]
 fn numbers_come_out_as_they_do_elsewhere() {
@@ -1176,5 +1205,213 @@ fn numbers_come_out_as_they_do_elsewhere() {
     check(
         "new Date('2020-01-01T00:00:00z').getTime()",
         "1577836800000",
+    );
+}
+
+/// `new Function`: what it is made of, what may be in it, and what it says of itself. Programs
+/// that make a page's parts out of texts use it, some with a pattern for what they are given.
+#[test]
+fn a_function_made_of_texts_is_one_of_any_other_kind() {
+    check(
+        r"[new Function('{a}', '[b]', '...c', 'return a + b + c.length')({a: 1}, [2], 3, 4),
+           new Function('a = () => 1', 'b', 'return [a, function  q( x ) { }, class { z( ) {} }]')().join('|'),
+           String(new Function('a', 'b', 'return a')), String(new Function),
+           String(Object.getPrototypeOf(async function* () {}).constructor('await 1'))].join('~')",
+        "5~() => 1|function  q( x ) { }|class { z( ) {} }~function anonymous(a,b\n) {\nreturn a\n}~\
+         function anonymous(\n) {\n\n}~async function* anonymous(\n) {\nawait 1\n}",
+    );
+    // The texts are looked at one by one: none of them ends the function.
+    for bad in [
+        "'a){ }, function(b', ''",
+        "'}); (function(){'",
+        "'', '} {'",
+        "'/*', '*/) {'",
+        "'a', ')', '1'",
+        "'', '//x\\n}//'",
+        "'yield', '\"use strict\"'",
+    ] {
+        let js = format!(
+            "(() => {{ try {{ return String(new Function({bad})) }} catch (e) {{ return e.name }} }})()"
+        );
+        check(&js, "SyntaxError");
+    }
+}
+
+/// The text of a function ends where it does, also when that is a template or a pattern.
+#[test]
+fn a_function_says_all_of_its_text() {
+    check(
+        r"[x=>`a${1}`, x=>x`a${1}b`, x=>/a/g, x=>x=>`${x}`].join(' ')",
+        "x=>`a${1}` x=>x`a${1}b` x=>/a/g x=>x=>`${x}`",
+    );
+}
+
+/// What goes through an iterator lets go of it once, however it is left: by a throw, `break`,
+/// `return` or a generator's `return()`, and also when the letting go throws. A page could end its
+/// own process before, by catching what an iterator throws in the middle of a loop.
+#[test]
+fn an_iterator_is_let_go_of_once() {
+    let js = |body: &str| {
+        format!(
+            r#"(() => {{
+            const log = [], t = x => log.push(x);
+            const I = (n, c, bad) => {{ let i = 0; return {{
+                [Symbol.iterator]() {{ return this }},
+                next() {{ t(n + i); if (bad === i) throw n; return {{ done: i >= c, value: i++ }} }},
+                return() {{ t(n + "<"); if (bad === "end") throw n; return {{}} }} }} }};
+            {body}
+            return log.join(" ") }})()"#
+        )
+    };
+    let all = [
+        // An iterator that is done is not asked again.
+        ("const [a, b, , ...c] = I('A', 1); t(c.length)", "A0 A1 0"),
+        // What throws in a pattern leaves the loop around it as it was.
+        (
+            "for (const x of I('A', 2)) { try { const [a, b] = I('B', 3, 1) } catch (e) { t('c' + e) } }",
+            "A0 B0 B1 cB A1 B0 B1 cB A2",
+        ),
+        (
+            "for (const x of I('A', 1)) { try { const [...b] = I('B', 3, 1) } catch (e) { t('c' + e) } }",
+            "A0 B0 B1 cB A1",
+        ),
+        // So does what throws as an inner loop is left.
+        (
+            "for (const x of I('A', 2)) { try { for (const y of I('B', 3, 'end')) break } catch (e) { t('c' + e) } }",
+            "A0 B0 B< cB A1 B0 B< cB A2",
+        ),
+        (
+            "for (const x of I('A', 1)) { try { out: for (const y of I('B', 3, 'end')) { \
+             try { for (const z of I('C', 3)) break out } catch { t('no') } } } catch (e) { t('c' + e) } }",
+            "A0 B0 C0 C< B< cB A1",
+        ),
+        // A generator that is told to return leaves all of its loops.
+        (
+            "function* g() { for (const x of I('A', 2)) for (const k in { q: 1 }) for (const y of I('B', 2)) { \
+             try { yield y } finally { t('f') } } } for (const v of g()) break; \
+             const h = g(); h.next(); t(JSON.stringify(h.return(7))); t(h.next().done)",
+            "A0 B0 f B< A< A0 B0 f B< A< {\"value\":7,\"done\":true} true",
+        ),
+        (
+            "function* g() { for (const x of I('A', 3)) { yield* [5, 6] } } const h = g(); h.next(); \
+             t(JSON.stringify(h.return(4)))",
+            "A0 A< {\"value\":4,\"done\":true}",
+        ),
+    ];
+    for (body, expected) in all {
+        check(&js(body), expected);
+    }
+}
+
+/// `eval` in a method sees the names around the method. It got others, or ended the process.
+#[test]
+fn eval_in_a_method_sees_what_is_around_it() {
+    check(
+        r#"(() => { let a = "A", b = "B", c = "C";
+          const o = { get x() { return eval("b") }, y(q) { return eval("a + b + c + q") } };
+          class Z { static s = eval("b + c"); #p = () => eval("c"); p() { return this.#p() }
+            static { let q = 1; this.t = () => eval("b + q") } }
+          return [o.x, o.y(1), Z.s, new Z().p(), Z.t()].join() })()"#,
+        "B,ABC1,BC,C,B1",
+    );
+}
+
+/// Nothing is written to a name before its `let`.
+#[test]
+fn a_name_is_not_written_before_it_is_there() {
+    for body in [
+        "v = 1; let v",
+        "{ ({ v } = { v: 1 }); let v }",
+        "for (let v of [v = 1]);",
+        "for (v of [1]); let v",
+        "'use strict'; for (nobody of [1]);",
+    ] {
+        check(
+            &format!(
+                "(function () {{ try {{ (function () {{ {body} }})() }} catch (e) {{ return e.name }} }})()"
+            ),
+            "ReferenceError",
+        );
+    }
+}
+
+/// Words that are names in most places are names there: what makes programs small calls things
+/// `of`, too.
+#[test]
+fn words_that_can_be_names_are_names() {
+    check(
+        "[(of => of + 1)(1), (async => async + 1)(2), [3].map(of => of), \
+          (() => { of: for (;;) { async: for (;;) break of } return 4 })(), \
+          (() => { var async = 8, b = 2, g = 1; return async / b / g })(), \
+          (() => { var let_ = 0; class A { async\n e() { return 5 } } return new A().e() })()].join()",
+        "2,3,3,4,4,5",
+    );
+    for bad in [
+        "let [a b] = c",
+        "let [a...b] = c",
+        "let {a b} = c",
+        "let [[a]b] = c",
+    ] {
+        let js = format!(
+            "(() => {{ try {{ new Function('{bad}') }} catch (e) {{ return e.name }} }})()"
+        );
+        check(&js, "SyntaxError");
+    }
+}
+
+/// A statement can end with a `;` at the start of the next line. An `else` after it is still
+/// the one of its `if`.
+#[test]
+fn a_statement_can_end_on_the_next_line() {
+    check(
+        "(a => { let r = 0; if (a) r = 1\n;else r = 2\n; do r++\n;while (r < 5)\n for (;;) { if (a) break\n;else continue\n;}\n\
+          if (!a) return 0\n;else return r\n\n;})(1)",
+        "5",
+    );
+    check(
+        "(() => { let a, b, c, o = {}; [(a), ...(o.x)] = [1, 2]; ({ q: (b), r: (o.y) } = { q: 3, r: 4 }); \
+        return [a, b, o.x, o.y].join() })()",
+        "1,3,2,4",
+    );
+}
+
+/// What was found last is there to read, as programs that write dates by a format do.
+#[test]
+fn what_a_pattern_found_last_can_be_read() {
+    check(
+        r#"(() => {
+          const written = (d, f) => {
+            if (/(y+)/.test(f)) f = f.replace(RegExp.$1, (d.y + "").substr(4 - RegExp.$1.length));
+            const o = { "M+": d.m, "d+": d.d };
+            for (const k in o) if (new RegExp("(" + k + ")").test(f))
+              f = f.replace(RegExp.$1, RegExp.$1.length == 1 ? o[k] : ("00" + o[k]).substr(("" + o[k]).length));
+            return f;
+          };
+          const all = () => [RegExp.$1, RegExp.$2, RegExp.lastMatch, RegExp["$&"], RegExp.lastParen, RegExp.input,
+            RegExp.leftContext, RegExp["$'"]].join();
+          const out = [written({ y: 2026, m: 3, d: 14 }, "yyyy-MM-dd"), written({ y: 2026, m: 3, d: 14 }, "d.M.yy")];
+          /(b)(x)?/.exec("abc"); out.push(all());
+          /nothing/.test("here"); out.push(RegExp.$1);
+          "a1b22c".replace(/([a-z])(\d+)/g, ""); out.push(all());
+          "a1b22c".match(/(\d)/g); out.push(RegExp.$1);
+          "x-y_z".split(/([-_])/); out.push(RegExp.$1);
+          RegExp.$1 = 5; out.push(RegExp.$1, Object.keys(RegExp).length);
+          return out.join("|") })()"#,
+        "2026-03-14|14.3.26|b,,b,b,,abc,a,c|b|b,22,b22,b22,22,a1b22c,a1,c|2|_|_|0",
+    );
+}
+
+/// Three places where the specification was changed of late. Programs that bring parts of the
+/// language along put theirs in the place of ours where ours is as before.
+#[test]
+fn late_changes_to_the_language_are_in() {
+    check(
+        "(() => { let r = []; \
+          [].sort.call(Object.defineProperty({ length: 1 }, 0, { get() { r.push('looked') } })); \
+          const p = Promise.resolve(); r.push(Promise.try(() => p) === p); \
+          for (const n of ['take', 'drop']) \
+            try { Iterator.prototype[n].call({ next() {} }, 2 ** 53) } catch (e) { r.push(e.name) } \
+          return r.join() })()",
+        "true,RangeError,RangeError",
     );
 }

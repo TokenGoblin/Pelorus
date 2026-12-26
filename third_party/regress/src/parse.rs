@@ -61,7 +61,10 @@ enum ClassAtom {
 #[derive(Debug, Clone)]
 struct ClassSet {
     codepoints: CodePointSet,
+    /// Those that are not one code point: longer ones, and the empty one.
     alternatives: ClassSetAlternativeStrings,
+    /// `MayContainStrings`. A class that is turned over may not.
+    may_contain_strings: bool,
 }
 
 impl ClassSet {
@@ -69,7 +72,21 @@ impl ClassSet {
         ClassSet {
             codepoints: CodePointSet::new(),
             alternatives: ClassSetAlternativeStrings::new(),
+            may_contain_strings: false,
         }
+    }
+
+    fn of_strings(strings: impl IntoIterator<Item = Box<[CodePoint]>>) -> Self {
+        let mut result = Self::new();
+        for string in strings {
+            if let [c] = *string {
+                result.codepoints.add_one(c);
+            } else {
+                result.may_contain_strings = true;
+                result.alternatives.extend([string]);
+            }
+        }
+        result
     }
 
     fn node(self, icase: bool, unicode: bool, negate_set: bool) -> ir::Node {
@@ -83,13 +100,22 @@ impl ClassSet {
             invert: negate_set,
             cps: codepoints,
         });
-        if self.alternatives.0.is_empty() {
-            bracket
-        } else if codepoints_empty {
-            self.alternatives.into_node(icase)
-        } else {
-            make_alt(Vec::from([self.alternatives.into_node(icase), bracket]))
+        // The longest first, so the empty one is what is left when nothing else fits.
+        let mut alternatives = self.alternatives;
+        let strings = alternatives.0.len();
+        alternatives.0.retain(|string| !string.is_empty());
+        let may_be_empty = alternatives.0.len() < strings;
+        let mut nodes = Vec::new();
+        if !alternatives.0.is_empty() {
+            nodes.push(alternatives.into_node(icase));
         }
+        if !codepoints_empty || nodes.is_empty() && !may_be_empty {
+            nodes.push(bracket);
+        }
+        if may_be_empty {
+            nodes.push(ir::Node::Empty);
+        }
+        make_alt(nodes)
     }
 
     fn union_operand(&mut self, operand: ClassSetOperand) {
@@ -103,123 +129,38 @@ impl ClassSet {
             ClassSetOperand::Class(class) => {
                 self.codepoints.add_set(class.codepoints);
                 self.alternatives.extend(class.alternatives);
-            }
-            ClassSetOperand::ClassStringDisjunction(s) => {
-                self.alternatives.extend(s);
+                self.may_contain_strings |= class.may_contain_strings;
             }
         }
     }
 
-    fn intersect_operand(&mut self, operand: ClassSetOperand) {
-        match operand {
-            ClassSetOperand::ClassSetCharacter(c) => {
-                if self.codepoints.contains(c) {
-                    self.codepoints =
-                        CodePointSet::from_sorted_disjoint_intervals(Vec::from([Interval {
-                            first: c,
-                            last: c,
-                        }]));
-                } else {
-                    self.codepoints.clear();
-                }
-                let mut found_alternative = false;
-                for alternative in &mut self.alternatives.0 {
-                    if alternative.len() == 1 && alternative[0] == c {
-                        found_alternative = true;
-                        break;
-                    }
-                }
-                self.alternatives.0.clear();
-                if found_alternative {
-                    self.alternatives.0.push(Box::from([c]));
-                }
-            }
-            ClassSetOperand::CharacterClassEscape(cps) => {
-                self.codepoints.intersect(cps.intervals());
-                let mut retained = Vec::new();
-                for alternative in &self.alternatives.0 {
-                    if alternative.len() == 1 && cps.contains(alternative[0]) {
-                        retained.push(alternative.clone());
-                    }
-                }
-                self.alternatives.0 = retained;
-            }
-            ClassSetOperand::Class(class) => {
-                let mut retained_codepoints = CodePointSet::new();
-                for alternative in &class.alternatives.0 {
-                    if alternative.len() == 1 && self.codepoints.contains(alternative[0]) {
-                        retained_codepoints.add_one(alternative[0]);
-                    }
-                }
-                let mut retained_alternatives = ClassSetAlternativeStrings::new();
-                for alternative in &self.alternatives.0 {
-                    if alternative.len() == 1 && class.codepoints.contains(alternative[0]) {
-                        retained_alternatives.0.push(alternative.clone());
-                    }
-                }
-                self.codepoints.intersect(class.codepoints.intervals());
-                self.codepoints.add_set(retained_codepoints);
-                self.alternatives.intersect(&class.alternatives);
-                self.alternatives.extend(retained_alternatives);
-            }
-            ClassSetOperand::ClassStringDisjunction(s) => {
-                let mut retained = CodePointSet::new();
-                for alternative in &s.0 {
-                    if alternative.len() == 1 && self.codepoints.contains(alternative[0]) {
-                        retained.add_one(alternative[0]);
-                    }
-                }
-                self.codepoints = retained;
-                self.alternatives.intersect(&s);
-            }
+    /// With every case of what is in it, as sets are compared where case does not matter.
+    fn of_every_case(mut self, icase: bool) -> Self {
+        if icase {
+            self.codepoints = unicode::add_icase_code_points(self.codepoints, true);
         }
+        self
     }
 
-    fn subtract_operand(&mut self, operand: ClassSetOperand) {
-        match operand {
-            ClassSetOperand::ClassSetCharacter(c) => {
-                self.codepoints.remove(&[Interval { first: c, last: c }]);
-                self.alternatives.remove(&[Box::from([c])]);
-            }
-            ClassSetOperand::CharacterClassEscape(cps) => {
-                self.codepoints.remove(cps.intervals());
-                let mut to_remove = ClassSetAlternativeStrings::new();
-                for alternative in &self.alternatives.0 {
-                    if alternative.len() == 1 && cps.contains(alternative[0]) {
-                        to_remove.0.push(alternative.clone());
-                    }
-                }
-                self.alternatives.remove(&to_remove);
-            }
-            ClassSetOperand::Class(class) => {
-                let mut codepoints_removed = CodePointSet::new();
-                for alternative in &class.alternatives.0 {
-                    if alternative.len() == 1 && self.codepoints.contains(alternative[0]) {
-                        codepoints_removed.add_one(alternative[0]);
-                    }
-                }
-                let mut alternatives_removed = ClassSetAlternativeStrings::new();
-                for alternative in &self.alternatives.0 {
-                    if alternative.len() == 1 && class.codepoints.contains(alternative[0]) {
-                        alternatives_removed.0.push(alternative.clone());
-                    }
-                }
-                self.codepoints.remove(codepoints_removed.intervals());
-                self.codepoints.remove(class.codepoints.intervals());
-                self.alternatives.remove(&alternatives_removed);
-                self.alternatives.remove(&class.alternatives);
-            }
-            ClassSetOperand::ClassStringDisjunction(s) => {
-                let mut to_remove = CodePointSet::new();
-                for alternative in &s.0 {
-                    if alternative.len() == 1 && self.codepoints.contains(alternative[0]) {
-                        to_remove.add_one(alternative[0]);
-                    }
-                }
-                self.codepoints.remove(to_remove.intervals());
-                self.alternatives.remove(&s);
-            }
-        }
+    fn intersect_operand(&mut self, operand: ClassSetOperand, icase: bool) {
+        let class = ClassSet::from(operand).of_every_case(icase);
+        self.codepoints.intersect(class.codepoints.intervals());
+        self.alternatives.intersect(&class.alternatives);
+        self.may_contain_strings &= class.may_contain_strings;
+    }
+
+    fn subtract_operand(&mut self, operand: ClassSetOperand, icase: bool) {
+        let class = ClassSet::from(operand).of_every_case(icase);
+        self.codepoints.remove(class.codepoints.intervals());
+        self.alternatives.remove(&class.alternatives);
+    }
+}
+
+impl From<ClassSetOperand> for ClassSet {
+    fn from(operand: ClassSetOperand) -> Self {
+        let mut result = Self::new();
+        result.union_operand(operand);
+        result
     }
 }
 
@@ -229,7 +170,6 @@ enum ClassSetOperand {
     ClassSetCharacter(CodePoint),
     CharacterClassEscape(CodePointSet),
     Class(ClassSet),
-    ClassStringDisjunction(ClassSetAlternativeStrings),
 }
 
 /// A list of strings matching some property, for use in 'v' regular expressions.
@@ -1037,8 +977,16 @@ where
     }
 
     // CharacterClass :: ClassContents :: ClassSetExpression
-    // `in_negated_class` forbids string operands. It does not invert the result.
-    fn consume_class_set_expression(&mut self, in_negated_class: bool) -> Result<ClassSet, Error> {
+    // A class that is turned over may have no strings in it. This does not turn it over.
+    fn consume_class_set_expression(&mut self, negate_set: bool) -> Result<ClassSet, Error> {
+        let result = self.consume_class_contents()?;
+        if negate_set && result.may_contain_strings {
+            return error("A negated class cannot contain strings");
+        }
+        Ok(result)
+    }
+
+    fn consume_class_contents(&mut self) -> Result<ClassSet, Error> {
         let mut result = ClassSet::new();
 
         let first = match self.peek() {
@@ -1046,7 +994,7 @@ where
                 self.consume(']');
                 return Ok(result);
             }
-            Some(_) => self.consume_class_set_operand(in_negated_class)?,
+            Some(_) => self.consume_class_set_operand()?,
             None => {
                 return error("Unbalanced class set bracket");
             }
@@ -1068,9 +1016,10 @@ where
                 self.consume('&');
                 if self.peek() == Some(0x26 /* & */) {
                     self.consume('&');
-                    result.union_operand(first.clone());
+                    result.union_operand(first);
                     ClassSetOperator::Intersection
                 } else {
+                    result.union_operand(first);
                     result.codepoints.add_one(0x26 /* & */);
                     ClassSetOperator::Union
                 }
@@ -1079,13 +1028,13 @@ where
                 self.consume('-');
                 if self.peek() == Some(0x2D /* - */) {
                     self.consume('-');
-                    result.union_operand(first.clone());
+                    result.union_operand(first);
                     ClassSetOperator::Subtraction
                 } else {
                     match first {
                         ClassSetOperand::ClassSetCharacter(first) => {
                             let ClassSetOperand::ClassSetCharacter(last) =
-                                self.consume_class_set_operand(in_negated_class)?
+                                self.consume_class_set_operand()?
                             else {
                                 return error("Invalid class set range");
                             };
@@ -1102,7 +1051,7 @@ where
                 }
             }
             Some(_) => {
-                result.union_operand(first.clone());
+                result.union_operand(first);
                 ClassSetOperator::Union
             }
             None => {
@@ -1118,7 +1067,7 @@ where
                             self.consume(']');
                             return Ok(result);
                         }
-                        Some(_) => self.consume_class_set_operand(in_negated_class)?,
+                        Some(_) => self.consume_class_set_operand()?,
                         None => return error("Unbalanced class set bracket"),
                     };
                     if self.peek() == Some(0x2D /* - */) {
@@ -1126,7 +1075,7 @@ where
                         match operand {
                             ClassSetOperand::ClassSetCharacter(first) => {
                                 let ClassSetOperand::ClassSetCharacter(last) =
-                                    self.consume_class_set_operand(in_negated_class)?
+                                    self.consume_class_set_operand()?
                                 else {
                                     return error("Invalid class set range");
                                 };
@@ -1146,9 +1095,13 @@ where
             }
             // ClassIntersection :: ClassSetOperand && [lookahead ≠ &]
             ClassSetOperator::Intersection => {
+                result = result.of_every_case(self.flags.icase);
                 loop {
-                    let operand = self.consume_class_set_operand(in_negated_class)?;
-                    result.intersect_operand(operand);
+                    if self.peek() == Some(0x26 /* & */) {
+                        return error("Invalid class set character");
+                    }
+                    let operand = self.consume_class_set_operand()?;
+                    result.intersect_operand(operand, self.flags.icase);
                     match self.next() {
                         Some(0x5D /* ] */) => return Ok(result),
                         Some(0x26 /* & */) => {}
@@ -1162,9 +1115,10 @@ where
             }
             // ClassSubtraction :: ClassSubtraction -- ClassSetOperand
             ClassSetOperator::Subtraction => {
+                result = result.of_every_case(self.flags.icase);
                 loop {
-                    let operand = self.consume_class_set_operand(in_negated_class)?;
-                    result.subtract_operand(operand);
+                    let operand = self.consume_class_set_operand()?;
+                    result.subtract_operand(operand, self.flags.icase);
                     match self.next() {
                         Some(0x5D /* ] */) => return Ok(result),
                         Some(0x2D /* - */) => {}
@@ -1179,10 +1133,7 @@ where
         }
     }
 
-    fn consume_class_set_operand(
-        &mut self,
-        in_negated_class: bool,
-    ) -> Result<ClassSetOperand, Error> {
+    fn consume_class_set_operand(&mut self) -> Result<ClassSetOperand, Error> {
         use ClassSetOperand::*;
         let Some(cp) = self.peek() else {
             return error("Empty class set operand");
@@ -1199,6 +1150,7 @@ where
                 let negate_set = self.try_consume('^');
                 let mut result = self.consume_class_set_expression(negate_set)?;
                 if negate_set {
+                    result = result.of_every_case(self.flags.icase);
                     result.codepoints = result.codepoints.inverted();
                 }
                 self.depth -= 1;
@@ -1226,18 +1178,12 @@ where
                             match self.peek() {
                                 Some(0x7D /* } */) => {
                                     self.consume('}');
-                                    if !alternative.is_empty() {
-                                        alternatives.push(alternative.into_boxed_slice());
-                                    }
+                                    alternatives.push(alternative.into_boxed_slice());
                                     break;
                                 }
                                 Some(0x7C /* | */) => {
                                     self.consume('|');
-                                    if !alternative.is_empty() {
-                                        let alternative = mem::take(&mut alternative).into_boxed_slice();
-                                        alternatives.push(alternative);
-
-                                    }
+                                    alternatives.push(mem::take(&mut alternative).into_boxed_slice());
                                 }
                                 Some(_) => {
                                     alternative.push(self.consume_class_set_character()?);
@@ -1247,7 +1193,7 @@ where
                                 }
                             }
                         }
-                        Ok(ClassStringDisjunction(ClassSetAlternativeStrings(alternatives)))
+                        Ok(Class(ClassSet::of_strings(alternatives)))
                     }
                     // CharacterClassEscape :: d
                     0x64 /* d */ => {
@@ -1288,9 +1234,8 @@ where
                                     intervals.to_vec(),
                                 )))
                             }
-                            PropertyEscapeKind::StringSet(_) if in_negated_class => error("Invalid character escape"),
                             PropertyEscapeKind::StringSet(strings) => {
-                                Ok(ClassStringDisjunction(ClassSetAlternativeStrings(strings.iter().map(|s| Box::from(*s)).collect())))
+                                Ok(Class(ClassSet::of_strings(strings.iter().map(|s| Box::from(*s)))))
                             }
                         }
                     }
@@ -1299,16 +1244,19 @@ where
                         self.consume('P');
                         match self.try_consume_unicode_property_escape()? {
                             PropertyEscapeKind::CharacterClass(s) => {
-                                Ok(CharacterClassEscape(CodePointSet::from_sorted_disjoint_intervals(
-                                    s.to_vec(),
-                                ).inverted()))
+                                let mut cps = CodePointSet::from_sorted_disjoint_intervals(s.to_vec());
+                                if self.flags.icase {
+                                    cps = unicode::add_icase_code_points(cps, true);
+                                }
+                                Ok(CharacterClassEscape(cps.inverted()))
                             }
                             PropertyEscapeKind::StringSet(_) => error("Invalid character escape"),
                         }
                     }
                     // ClassSetCharacter:: \b
                     0x62 /* b */ => {
-                        Ok(ClassSetCharacter(self.consume(cp)))
+                        self.consume('b');
+                        Ok(ClassSetCharacter(0x08))
                     }
                     // ClassSetCharacter:: \ ClassSetReservedPunctuator
                     _ if Self::is_class_set_reserved_punctuator(cp) => Ok(ClassSetCharacter(self.consume(cp))),
@@ -1335,7 +1283,8 @@ where
                 match cp {
                     // \b
                     0x62 /* b */ => {
-                        Ok(self.consume(cp))
+                        self.consume('b');
+                        Ok(0x08)
                     }
                     // \ ClassSetReservedPunctuator
                     _ if Self::is_class_set_reserved_punctuator(cp) => Ok(self.consume(cp)),
@@ -1347,9 +1296,9 @@ where
             0x28 /* ( */ | 0x29 /* ) */ | 0x7B /* { */ | 0x7D /* } */ | 0x2F /* / */
             | 0x2D /* - */ | 0x7C /* | */ => error("Invalid class set character"),
             _ => {
+                // Doubled, and not next to another of them.
                 if Self::is_class_set_reserved_double_punctuator(cp)
-                    && let Some(cp) = self.peek()
-                        && Self::is_class_set_reserved_double_punctuator(cp) {
+                    && self.peek() == Some(cp) {
                             return error("Invalid class set character");
                         }
                 Ok(cp)
@@ -1549,7 +1498,10 @@ where
             }
             // CharacterEscape :: RegExpUnicodeEscapeSequence
             'u' => {
-                if let Some(c) = self.try_escape_unicode_sequence() {
+                if !self.flags.unicode && self.peek() == Some('{' as u32) {
+                    // Code points can only be written so with a flag.
+                    Ok(c)
+                } else if let Some(c) = self.try_escape_unicode_sequence() {
                     Ok(c)
                 } else if !self.flags.unicode {
                     // CharacterEscape :: IdentityEscape :: SourceCharacterIdentityEscape
@@ -1633,7 +1585,7 @@ where
                     CharacterClassType::Words,
                     c == 'w' as u32,
                     self.flags.icase,
-                    self.flags.unicode,
+                    self.flags.unicode || self.flags.unicode_sets,
                 ))
             }
 
@@ -1650,7 +1602,10 @@ where
                             // Per ES2024: apply SimpleCaseFolding to the property set first.
                             // For \P (inverted): complement before expansion so that case
                             // variants of the complement are included (existential quantifier).
-                            if negate {
+                            // With the `v` flag what is left is of every case (`CharacterComplement`).
+                            if negate && self.flags.unicode_sets {
+                                cps = unicode::add_icase_code_points(cps, true).inverted();
+                            } else if negate {
                                 cps = unicode::add_icase_code_points(cps.inverted(), true);
                             } else {
                                 cps = unicode::add_icase_code_points(cps, true);
@@ -1664,10 +1619,10 @@ where
                         }
                     }
                     PropertyEscapeKind::StringSet(_) if negate => error("Invalid character escape"),
-                    PropertyEscapeKind::StringSet(strings) => Ok(ir::Node::StringSet {
-                        alternatives: strings.iter().map(|s| Box::from(*s)).collect(),
-                        icase: self.flags.icase,
-                    }),
+                    PropertyEscapeKind::StringSet(strings) => {
+                        let strings = strings.iter().map(|s| Box::from(*s));
+                        Ok(ClassSet::of_strings(strings).node(self.flags.icase, true, false))
+                    }
                 }
             }
 
@@ -1773,8 +1728,8 @@ where
             loop {
                 match self.next().and_then(char::from_u32) {
                     Some('}') => break,
-                    Some(c) => s.push(c),
-                    None => {
+                    Some(c) if c.is_ascii_hexdigit() => s.push(c),
+                    _ => {
                         // Surrogates not supported in code point escapes.
                         self.input = orig_input;
                         return None;
@@ -1800,7 +1755,8 @@ where
             // Hex4Digits
             let mut s = String::new();
             for _ in 0..4 {
-                if let Some(c) = self.next().and_then(char::from_u32) {
+                let c = self.next().and_then(char::from_u32);
+                if let Some(c) = c.filter(char::is_ascii_hexdigit) {
                     s.push(c);
                 } else {
                     // Surrogates are not hex digits.
@@ -1829,7 +1785,7 @@ where
                             let mut s = String::new();
                             for _ in 0..4 {
                                 let c = self.next().and_then(char::from_u32)?;
-                                s.push(c);
+                                s.push(Some(c).filter(char::is_ascii_hexdigit)?);
                             }
 
                             let uu = u16::from_str_radix(&s, 16).ok()?;
@@ -2127,10 +2083,12 @@ where
 
 /// Try parsing a given pattern.
 /// Return the resulting IR regex, or an error.
-pub fn try_parse<I>(pattern: I, flags: api::Flags) -> Result<ir::Regex, Error>
+pub fn try_parse<I>(pattern: I, mut flags: api::Flags) -> Result<ir::Regex, Error>
 where
     I: Iterator<Item = u32> + Clone,
 {
+    // `HasEitherUnicodeFlag`.
+    flags.unicode |= flags.unicode_sets;
     let mut p = Parser {
         input: pattern.peekable(),
         flags,

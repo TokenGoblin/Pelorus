@@ -6,6 +6,7 @@ use std::sync::{Arc, OnceLock};
 use px_websec::origin::{Origin, SiteResolver, Url};
 use px_websec::referrer::ReferrerPolicy;
 
+use crate::cname::check_cname_chain;
 use crate::filter::{ResourceType, parse_list};
 use crate::matcher::{Matcher, MatcherBuilder, Request, Verdict, check_request, is_third_party};
 use crate::params::{TrackingParams, strip_tracking_params};
@@ -64,6 +65,27 @@ impl Known {
             check_request(&self.matcher, &request),
             Verdict::Block { .. }
         )
+    }
+
+    /// Whether a page of `page` is to do without what is at `url` because its host is only
+    /// another name for one of `names`, the names behind it in their order.
+    #[must_use]
+    pub fn refuses_behind(
+        &self,
+        page: &Origin,
+        url: &Url,
+        resource_type: ResourceType,
+        names: &[String],
+        sites: &dyn SiteResolver,
+    ) -> bool {
+        let request = Request {
+            url,
+            source_origin: Some(page),
+            resource_type,
+            is_third_party: is_third_party(url, Some(page), sites),
+        };
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        check_cname_chain(&self.matcher, &request, &names, sites).should_block()
     }
 
     /// `url` without what was put in it to follow whoever goes there, if anything was.

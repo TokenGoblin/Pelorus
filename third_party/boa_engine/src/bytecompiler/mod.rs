@@ -535,6 +535,8 @@ pub struct ByteCompiler<'ctx> {
     pub(crate) current_open_environments_count: u32,
     code_block_flags: CodeBlockFlags,
     handlers: ThinVec<Handler>,
+    /// Which handler each of them is a part of, by where the first part is.
+    handler_parts: Vec<u32>,
     pub(crate) ic: Vec<InlineCache>,
     literals_map: FxHashMap<Literal, u32>,
     names_map: FxHashMap<Sym, u32>,
@@ -666,6 +668,7 @@ impl<'ctx> ByteCompiler<'ctx> {
             register_allocator,
             code_block_flags,
             handlers: ThinVec::default(),
+            handler_parts: Vec::new(),
             ic: Vec::default(),
 
             literals_map: FxHashMap::default(),
@@ -861,7 +864,7 @@ impl<'ctx> ByteCompiler<'ctx> {
             }
             BindingOpcode::SetName => match self.lexical_scope.set_mutable_binding(name.clone()) {
                 Ok(binding) => {
-                    let index = self.insert_binding(binding);
+                    let index = self.get_binding(&binding);
                     self.emit_binding_access(BindingAccessOpcode::SetName, &index, value);
                 }
                 Err(BindingLocatorError::MutateImmutable) => {
@@ -1160,24 +1163,6 @@ impl<'ctx> ByteCompiler<'ctx> {
         self.bytecode
             .emit_jump_if_true(Self::DUMMY_ADDRESS, value.variable());
         Label { index }
-    }
-
-    pub(crate) fn if_else(
-        &mut self,
-        bool: &Register,
-        true_case: impl FnOnce(&mut ByteCompiler<'_>),
-        false_case: impl FnOnce(&mut ByteCompiler<'_>),
-    ) {
-        let jump_false = self.jump_if_false(bool);
-
-        // if true, jump to end to avoid running the code for the `else`
-        true_case(self);
-        let jump_to_end = self.jump();
-
-        // if false, we should be already at the end so no need to do anything.
-        self.patch_jump(jump_false);
-        false_case(self);
-        self.patch_jump(jump_to_end);
     }
 
     /// Generates the `if-else` pattern.
@@ -1601,7 +1586,7 @@ impl<'ctx> ByteCompiler<'ctx> {
                 if is_lexical {
                     match self.lexical_scope.set_mutable_binding(name.clone()) {
                         Ok(binding) => {
-                            let index = self.insert_binding(binding);
+                            let index = self.get_binding(&binding);
                             self.emit_binding_access(BindingAccessOpcode::SetName, &index, value);
                         }
                         Err(BindingLocatorError::MutateImmutable) => {

@@ -317,14 +317,17 @@ impl Iterator {
 
         // 8. If integerLimit < 0, then
         let integer_limit = match integer_limit {
-            IntegerOrInfinity::Integer(n) if n >= 0 => Some(n as u64),
+            // More than an integer can say is not taken (https://github.com/tc39/ecma262/pull/3776).
+            IntegerOrInfinity::Integer(n) if (0..=9_007_199_254_740_991).contains(&n) => {
+                Some(n as u64)
+            }
             IntegerOrInfinity::PositiveInfinity => None,
             _ => {
                 // a. Let error be ThrowCompletion(a newly created RangeError object).
                 // b. Return ? IteratorClose(iterated, error).
                 return iterated.close(
                     Err(js_error!(
-                        RangeError: "Iterator.prototype.take: limit cannot be negative"
+                        RangeError: "Iterator.prototype.take: limit is out of range"
                     )),
                     context,
                 );
@@ -378,14 +381,17 @@ impl Iterator {
 
         // 8. If integerLimit < 0, then
         let integer_limit = match integer_limit {
-            IntegerOrInfinity::Integer(n) if n >= 0 => Some(n as u64),
+            // More than an integer can say is not taken (https://github.com/tc39/ecma262/pull/3776).
+            IntegerOrInfinity::Integer(n) if (0..=9_007_199_254_740_991).contains(&n) => {
+                Some(n as u64)
+            }
             IntegerOrInfinity::PositiveInfinity => None,
             _ => {
                 // a. Let error be ThrowCompletion(a newly created RangeError object).
                 // b. Return ? IteratorClose(iterated, error).
                 return iterated.close(
                     Err(js_error!(
-                        RangeError: "Iterator.prototype.drop: limit cannot be negative"
+                        RangeError: "Iterator.prototype.drop: limit is out of range"
                     )),
                     context,
                 );

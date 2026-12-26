@@ -215,6 +215,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "dns_answer"
+path = "fuzz_targets/dns_answer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "xml_read"
 path = "fuzz_targets/xml_read.rs"
 test = false

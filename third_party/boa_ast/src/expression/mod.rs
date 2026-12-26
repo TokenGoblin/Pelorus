@@ -265,6 +265,15 @@ impl Expression {
         }
     }
 
+    /// What a value in a pattern goes to: a name or a property may have brackets around it there,
+    /// and nothing else.
+    pub(crate) const fn target_in_pattern(&self) -> &Self {
+        match self.flatten() {
+            target @ (Self::Identifier(_) | Self::PropertyAccess(_)) => target,
+            _ => self,
+        }
+    }
+
     /// Returns the expression without any outer parenthesized expressions.
     #[must_use]
     #[inline]

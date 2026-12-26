@@ -1299,7 +1299,7 @@ impl<'a> BoaGen<'a> {
         let made = self
             .convert_out(key, "k", 0)
             .and_then(|k| Ok((k, self.convert_out(&c.value, "x", 0)?)));
-        let away = away(&format!("{prefix}_pairs"));
+        let away = away(&format!("{prefix}_pair"));
         let (k, v) = match made {
             Ok(m) => m,
             Err(e) => {
@@ -1309,33 +1309,26 @@ impl<'a> BoaGen<'a> {
         };
         let _ = writeln!(
             fns,
-            "fn {prefix}_pairs<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {{
+            "fn {prefix}_pair<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {{
 {away}
     let this = this_handle::<H, {ty}>(ctx, this, {ty}::NAME)?;
-    let mut items = ::std::vec::Vec::new();
-    for at in 0..MAX_ITEMS {{
-        let Some((k, x)) = with_host::<H, _>(ctx, |h| <H as {ty}Host>::{}(h, this, at))? else {{ break }};
-        let k = {k};
-        let x = {v};
-        items.push(JsValue::from(JsArray::from_iter([k, x], ctx)));
-    }}
-    Ok(JsValue::from(JsArray::from_iter(items, ctx)))
+    let at = args.first().and_then(JsValue::as_number).map_or(MAX_ITEMS, |at| at as u32);
+    let Some((k, x)) = with_host::<H, _>(ctx, |h| <H as {ty}Host>::{}(h, this, at))? else {{ return Ok(JsValue::undefined()) }};
+    let k = {k};
+    let x = {v};
+    Ok(JsValue::from(JsArray::from_iter([k, x], ctx)))
 }}
-fn {prefix}_entries<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {{
-    let pairs = {prefix}_pairs::<H>(this, args, ctx)?;
-    walk(ctx, &pairs, None)
+fn {prefix}_entries<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {{
+    walk(ctx, this, {prefix}_pair::<H>, None)
 }}
-fn {prefix}_keys<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {{
-    let pairs = {prefix}_pairs::<H>(this, args, ctx)?;
-    walk(ctx, &pairs, Some(0))
+fn {prefix}_keys<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {{
+    walk(ctx, this, {prefix}_pair::<H>, Some(0))
 }}
-fn {prefix}_values<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {{
-    let pairs = {prefix}_pairs::<H>(this, args, ctx)?;
-    walk(ctx, &pairs, Some(1))
+fn {prefix}_values<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {{
+    walk(ctx, this, {prefix}_pair::<H>, Some(1))
 }}
 fn {prefix}_for_each<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {{
-    let pairs = {prefix}_pairs::<H>(this, args, ctx)?;
-    for_each_pair(ctx, this, &pairs, args)
+    for_each_pair(ctx, this, {prefix}_pair::<H>, args)
 }}",
             names.entry
         );

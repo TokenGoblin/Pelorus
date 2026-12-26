@@ -43,6 +43,7 @@ impl ByteCompiler<'_> {
             if info.iterator_loop() {
                 actions.push(JumpRecordAction::CloseIterator {
                     r#async: info.for_await_of_loop(),
+                    handlers: info.handlers,
                 });
             }
         }

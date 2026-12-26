@@ -44,8 +44,10 @@ pub fn properties() -> Vec<String> {
         .map(|p| p.name().to_string())
         .filter(|name| !lacking::is_not_done(name))
         .chain(lacking::names().map(str::to_owned))
+        .chain(lacking::other_names().map(str::to_owned))
         .collect();
     all.sort_unstable();
+    all.dedup();
     all
 }
 
@@ -85,6 +87,15 @@ impl Declarations {
     /// The value of a property, and whether it is important. Empty when they do not set it.
     #[must_use]
     pub fn get(&self, name: &str) -> (String, bool) {
+        if let Some(of) = lacking::said_by(name) {
+            let all: Vec<(String, bool)> = of.into_iter().map(|n| self.get(n)).collect();
+            let important = all.iter().all(|v| v.1);
+            if !important && all.iter().any(|v| v.1) {
+                return (String::new(), false);
+            }
+            let values: Vec<String> = all.into_iter().map(|v| v.0).collect();
+            return (lacking::together(name, &values, false), important);
+        }
         let mut out = String::new();
         let Some(id) = property(name) else {
             return (out, false);
@@ -146,6 +157,9 @@ impl Declarations {
 
     /// Take a property out.
     pub fn remove(&mut self, name: &str) {
+        for one in lacking::said_by(name).unwrap_or_default() {
+            self.remove(one);
+        }
         if let Some(id) = property(name)
             && let Some(first) = self.0.first_declaration_to_remove(&id)
         {
@@ -270,6 +284,10 @@ impl StyleEngine {
     /// the style of. Empty for one that is not, and for no property.
     #[must_use]
     pub fn computed(&self, arena: &Arena, root: &StyleRoot, id: NodeId, name: &str) -> String {
+        if let Some(of) = lacking::said_by(name) {
+            let of = of.into_iter().map(|n| self.computed(arena, root, id, n));
+            return lacking::together(name, &of.collect::<Vec<_>>(), true);
+        }
         let Some(property) = property(name) else {
             return String::new();
         };

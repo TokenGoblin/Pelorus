@@ -31,7 +31,12 @@ pub(crate) enum JumpRecordAction {
     PopEnvironments { count: u32 },
 
     /// Closes the an iterator.
-    CloseIterator { r#async: bool },
+    CloseIterator {
+        r#async: bool,
+        /// How many handlers there were before the loop. Those that came since are the loop's
+        /// and of what is in it: none of them is for what the closing throws.
+        handlers: u32,
+    },
 
     /// Handles finally, this needs to be done if we are in the try or catch section of a try statement that
     /// has a finally block.
@@ -131,8 +136,10 @@ impl JumpRecord {
                         .emit_store_false(finally_throw_flag.into());
                     compiler.emit_store_integer_with_index(index, finally_throw_index.into());
                 }
-                JumpRecordAction::CloseIterator { r#async } => {
+                JumpRecordAction::CloseIterator { r#async, handlers } => {
+                    let left = compiler.leave_handlers(handlers);
                     compiler.iterator_close(r#async);
+                    compiler.enter_handlers(left);
                 }
             }
         }
@@ -237,6 +244,8 @@ pub(crate) struct JumpControlInfo {
     pub(crate) jumps: Vec<JumpRecord>,
     current_open_environments_count: u32,
     pub(crate) finally_throw: Option<(u32, u32)>,
+    /// How many handlers there were before it.
+    pub(crate) handlers: u32,
 }
 
 bitflags! {
@@ -275,6 +284,7 @@ impl JumpControlInfo {
             jumps: Vec::new(),
             current_open_environments_count,
             finally_throw: None,
+            handlers: 0,
         }
     }
 
@@ -400,6 +410,7 @@ impl ByteCompiler<'_> {
             info.flags |= last.flags & JumpControlInfoFlags::USE_EXPR;
         }
 
+        info.handlers = self.handlers.len() as u32;
         self.jump_info.push(info);
     }
 
@@ -415,9 +426,11 @@ impl ByteCompiler<'_> {
         self.handlers.push(Handler {
             start: start_address,
             end: Self::DUMMY_ADDRESS,
+            address: Self::DUMMY_ADDRESS,
             environment_count,
             is_statement: false,
         });
+        self.handler_parts.push(handler_index);
 
         handler_index
     }
@@ -435,17 +448,49 @@ impl ByteCompiler<'_> {
         let handler_index = handler_index as usize;
         let handler_address = self.next_opcode_location();
 
-        assert_eq!(
-            self.handlers[handler_index].end,
-            Self::DUMMY_ADDRESS,
-            "handler already set"
-        );
-        assert!(
-            handler_address >= self.handlers[handler_index].start,
-            "handler end is before that start"
-        );
+        // All of its parts lead there. The last one ends here, and nothing else is open now.
+        let mut is_open = false;
+        for (handler, part_of) in self.handlers[handler_index..]
+            .iter_mut()
+            .zip(&self.handler_parts[handler_index..])
+        {
+            if *part_of as usize == handler_index {
+                handler.address = handler_address;
+                if handler.end == Self::DUMMY_ADDRESS {
+                    handler.end = handler_address;
+                    is_open = true;
+                }
+            }
+        }
+        assert!(is_open, "handler already set");
+    }
 
-        self.handlers[handler_index].end = handler_address;
+    /// Leaves the handlers from this one on: what comes now is no longer in their statements.
+    /// They are entered again with [`Self::enter_handlers`].
+    fn leave_handlers(&mut self, first: u32) -> Vec<u32> {
+        let now = self.next_opcode_location();
+        let mut left = Vec::new();
+        for (handler, part_of) in self.handlers.iter_mut().zip(&self.handler_parts) {
+            if *part_of >= first && handler.end == Self::DUMMY_ADDRESS {
+                handler.end = now;
+                left.push(*part_of);
+            }
+        }
+        left
+    }
+
+    /// Each of them gets another part, from here on. An outer one comes before an inner one.
+    fn enter_handlers(&mut self, left: Vec<u32>) {
+        let start = self.next_opcode_location();
+        for part_of in left {
+            let handler = Handler {
+                start,
+                end: Self::DUMMY_ADDRESS,
+                ..self.handlers[part_of as usize]
+            };
+            self.handlers.push(handler);
+            self.handler_parts.push(part_of);
+        }
     }
 
     /// Does the jump control info have the `use_expr` flag set to true.

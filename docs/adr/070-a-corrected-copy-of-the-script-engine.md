@@ -85,6 +85,12 @@ Nothing on our side of the engine can put these right.
    - `[\ud800-\udbff\u0000-\u00ff]` lost what comes after the half of a pair, and an
      optional half of a pair could not be left out in a text of ASCII.
    - A group that names itself (`(a*\1b)`) had what it held in a turn that was given up.
+   - With the `v` flag two different signs could not be next to each other in a set (`[:;]`), so
+     that a file with such a pattern did not run at all. `[a&b]` lost the `a`, `[\b]` was the
+     letter, `\q{a}` stayed in a set that is turned over, `\q{}` was dropped, `\P{Lu}` and sets
+     that are cut or taken away from each other did not go by every case with `i`, and outside a
+     set the flag did not count as one that `u` is like. 6,000 made-up sets were compared.
+   - `\u{61}` without a flag is `u{61}`, and `\u+041` is no escape.
 
    Of the patterns that still differ, all but one are a mistake of the other engine, which
    finds a place in the middle of a pair with `u`. The one that is left is a reference with
@@ -96,6 +102,29 @@ Nothing on our side of the engine can put these right.
    way. What came out of that is in Boa itself: numbers past 2^63 in lists of 8 and 16 bits,
    `1 ** NaN`, `10 ** 25`, rounding of two that are as near in `toPrecision` and
    `toExponential`, and `BigInt("1_000")`.
+
+   And 40,000 made-up programs. Those that make functions out of texts lost what they say of
+   themselves. An iterator that throws in the middle of a pattern, or as a loop over it is
+   left, took the iterator of the loop around it along: the next turn of that loop ended the
+   process, so any page could end its own. A generator that is told to `return` did not let go
+   of what its loops go through. `eval` in a method got other names than those around it, or
+   ended the process too. A write to a name before its `let` was let through.
+
+   And 70,000 made-up texts, which are programs or are not, went to both parsers. Refused were
+   `of => of.x` and `async => 1`, where a word is a name, a `;` that ends the statement of an
+   `if` or a `do` from the start of the next line, and `[(a)] = b`. What is still refused is a
+   call that something is assigned to, `f() = 1`. That can be read and throws when it is run.
+
+   A list of what every large browser offers was held against ours. In the engine `RegExp.$1`
+   and its like were missing, which say what a pattern found last. A function that writes dates
+   by a format, copied from page to page for fifteen years, reads them. No specification has
+   them, and every other engine does; a page that finds nothing there writes `undefined` into
+   its dates. That is something a page gets wrong, so it is put right here (decision 2).
+
+   Three late changes to the language are in as well: `sort` asks nothing about a list of one,
+   `Promise.try` gives back the promise that it is handed, and `take` and `drop` of an iterator
+   refuse a number that no list is long enough for. A library that mends browsers looks for
+   each of them, and where one is missing it puts its own, slower program in the place of ours.
 
 The mistakes are not reported to the makers of Boa or of `regress` yet. That speaks for the owner in public,
 so it waits for the owner's word.
@@ -119,8 +148,8 @@ so it waits for the owner's word.
 - Every new version of Boa costs work to merge. That is the price.
 - cargo-vet treats the copies like the published crates: nobody has audited them, and the
   exemptions say so.
-- Left as it is, being rare: some uses of a name before its `let` do not throw, an assignment
-  to a function expression's own name in strict code does not throw, and a program whose text
+- Left as it is, being rare: a name that another `case` of the same `switch` declares can be
+  read before it is there, and a program whose text
   has 10,000 brackets inside each other brings its process down.
 
 ## Verification

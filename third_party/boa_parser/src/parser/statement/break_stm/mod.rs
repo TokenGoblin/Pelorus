@@ -11,7 +11,6 @@
 mod tests;
 
 use crate::{
-    lexer::{Token, TokenKind},
     parser::{
         AllowAwait, AllowYield, ParseResult, TokenParser,
         cursor::{Cursor, SemicolonResult},
@@ -19,7 +18,7 @@ use crate::{
     },
     source::ReadChar,
 };
-use boa_ast::{Keyword, Punctuator, statement::Break};
+use boa_ast::{Keyword, statement::Break};
 use boa_interner::Interner;
 
 /// Break statement parsing
@@ -60,8 +59,8 @@ where
         cursor.expect((Keyword::Break, false), "break statement", interner)?;
 
         let label = if let SemicolonResult::Found(tok) = cursor.peek_semicolon(interner)? {
-            if tok.map(Token::kind) == Some(&TokenKind::Punctuator(Punctuator::Semicolon)) {
-                cursor.advance(interner);
+            if tok.is_some() {
+                cursor.expect_semicolon("break statement", interner)?;
             }
 
             None

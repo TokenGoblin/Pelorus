@@ -305,6 +305,120 @@ const OLD_NAMES: [(&str, &str); 18] = [
     ("-moz-tab-size", "tab-size"),
 ];
 
+/// Every property that is only another way to say others which are ours: what it says, in
+/// the order in which it says them.
+const TOGETHER: [(&str, &[&str]); 20] = [
+    ("container", &["container-name", "container-type"]),
+    ("text-wrap", &["text-wrap-mode", WRAP]),
+    ("column-rule", &[RULE_WIDTH, RULE_STYLE, RULE_COLOR]),
+    ("-webkit-column-rule", &[RULE_WIDTH, RULE_STYLE, RULE_COLOR]),
+    ("-webkit-text-stroke", &[STROKE_WIDTH, STROKE_COLOR]),
+    ("marker", &["marker-start", "marker-mid", "marker-end"]),
+    ("scroll-margin", &ROOM_OUTSIDE),
+    (
+        "scroll-margin-block",
+        &["scroll-margin-top", "scroll-margin-bottom"],
+    ),
+    (
+        "scroll-margin-inline",
+        &["scroll-margin-left", "scroll-margin-right"],
+    ),
+    ("scroll-margin-block-start", &["scroll-margin-top"]),
+    ("scroll-margin-block-end", &["scroll-margin-bottom"]),
+    ("scroll-margin-inline-start", &["scroll-margin-left"]),
+    ("scroll-margin-inline-end", &["scroll-margin-right"]),
+    ("scroll-padding", &ROOM_INSIDE),
+    (
+        "scroll-padding-block",
+        &["scroll-padding-top", "scroll-padding-bottom"],
+    ),
+    (
+        "scroll-padding-inline",
+        &["scroll-padding-left", "scroll-padding-right"],
+    ),
+    ("scroll-padding-block-start", &["scroll-padding-top"]),
+    ("scroll-padding-block-end", &["scroll-padding-bottom"]),
+    ("scroll-padding-inline-start", &["scroll-padding-left"]),
+    ("scroll-padding-inline-end", &["scroll-padding-right"]),
+];
+
+const ROOM_OUTSIDE: [&str; 4] = [
+    "scroll-margin-top",
+    "scroll-margin-right",
+    "scroll-margin-bottom",
+    "scroll-margin-left",
+];
+const ROOM_INSIDE: [&str; 4] = [
+    "scroll-padding-top",
+    "scroll-padding-right",
+    "scroll-padding-bottom",
+    "scroll-padding-left",
+];
+
+/// The names that are only another way to say others.
+pub(crate) fn other_names() -> impl Iterator<Item = &'static str> {
+    let old = OLD_NAMES.iter().map(|o| o.0);
+    // Nobody but one browser has those.
+    let old = old.filter(|n| !n.starts_with("-moz-"));
+    TOGETHER.iter().map(|t| t.0).chain(old)
+}
+
+/// What a property says that is only another way to say others.
+pub(crate) fn said_by(name: &str) -> Option<Vec<&'static str>> {
+    if let Some(t) = TOGETHER.iter().find(|t| t.0.eq_ignore_ascii_case(name)) {
+        return Some(t.1.to_vec());
+    }
+    let old = OLD_NAMES.iter().find(|o| o.0.eq_ignore_ascii_case(name))?;
+    Some(vec![old.1])
+}
+
+/// Such a property out of the values of what it says. Empty where it cannot say them.
+pub(crate) fn together(name: &str, values: &[String], computed: bool) -> String {
+    if values.iter().any(String::is_empty) {
+        return String::new();
+    }
+    let name = name.to_ascii_lowercase();
+    match values {
+        [one] => one.clone(),
+        [mode, how] if name == "text-wrap" => match (&**mode, &**how) {
+            (_, "auto") => mode.clone(),
+            ("wrap", _) => how.clone(),
+            _ => format!("{mode} {how}"),
+        },
+        [is, kind] if name == "container" && kind == "normal" => is.clone(),
+        [is, kind] if name == "container" => format!("{is} / {kind}"),
+        [start, end] if name.starts_with("scroll-") && start == end => start.clone(),
+        [a, b, c] if name == "marker" => {
+            if a == b && b == c {
+                a.clone()
+            } else {
+                String::new()
+            }
+        }
+        [top, right, bottom, left] => {
+            let most = match (left == right, top == bottom, top == right) {
+                (false, _, _) => 4,
+                (_, false, _) => 3,
+                (_, _, false) => 2,
+                _ => 1,
+            };
+            let all = [top, right, bottom, left].map(String::as_str);
+            all.get(..most).unwrap_or_default().join(" ")
+        }
+        _ if computed => values.join(" "),
+        _ => {
+            // What it would be anyway is not said.
+            let usual = ["medium", "none", "currentcolor", "0px"];
+            let mut all: Vec<&str> = values.iter().map(String::as_str).collect();
+            all.retain(|v| !usual.iter().any(|u| v.eq_ignore_ascii_case(u)));
+            match all.is_empty() {
+                true => values.first().cloned().unwrap_or_default(),
+                false => all.join(" "),
+            }
+        }
+    }
+}
+
 /// Say to stylo which of them are not inherited.
 pub(crate) fn registrations() -> String {
     let one = |p: &Lacking| {
@@ -1340,8 +1454,8 @@ pub(crate) fn computed(style: &ComputedValues, name: &str) -> Option<String> {
         return filter(style);
     }
     let p = ALL.iter().find(|p| p.name.eq_ignore_ascii_case(name))?;
-    if p.name == TEXT_FILL {
-        let c = text_fill(style).unwrap_or_else(|| style.get_inherited_text().clone_color());
+    if [TEXT_FILL, STROKE_COLOR, RULE_COLOR].contains(&p.name) {
+        let c = color(style, p.name).unwrap_or_else(|| style.get_inherited_text().clone_color());
         return Some(c.to_css_string());
     }
     if p.name == RULE_WIDTH {

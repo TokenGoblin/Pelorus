@@ -247,23 +247,7 @@ impl ByteCompiler<'_> {
                 let no_exception_thrown = self.jump();
                 self.patch_handler(handler_index);
 
-                let has_exception = self.register_allocator.alloc();
-                let exception = self.register_allocator.alloc();
-                self.bytecode
-                    .emit_maybe_exception(has_exception.variable(), exception.variable());
-
-                let iterator_close_handler = self.push_handler();
-                self.iterator_close(false);
-                self.patch_handler(iterator_close_handler);
-
-                let jump = self.jump_if_false(&has_exception);
-                self.register_allocator.dealloc(has_exception);
-
-                self.bytecode.emit_throw(exception.variable());
-                self.register_allocator.dealloc(exception);
-
-                self.patch_jump(jump);
-                self.bytecode.emit_re_throw();
+                self.iterator_close_and_throw(false);
 
                 self.patch_jump(no_exception_thrown);
 
@@ -281,21 +265,15 @@ impl ByteCompiler<'_> {
         match element {
             // ArrayBindingPattern : [ Elision ]
             Elision => {
-                self.bytecode.emit_iterator_next();
+                self.bytecode.emit_iterator_step();
             }
             // SingleNameBinding : BindingIdentifier Initializer[opt]
             SingleName {
                 ident,
                 default_init,
             } => {
-                self.bytecode.emit_iterator_next();
                 let value = self.register_allocator.alloc();
-                self.bytecode.emit_iterator_done(value.variable());
-                self.if_else(
-                    &value,
-                    |compiler| compiler.bytecode.emit_store_undefined(value.variable()),
-                    |compiler| compiler.bytecode.emit_iterator_value(value.variable()),
-                );
+                self.bytecode.emit_iterator_step_value(value.variable());
 
                 if let Some(init) = default_init {
                     let skip = self.jump_if_not_undefined(&value);
@@ -312,13 +290,7 @@ impl ByteCompiler<'_> {
             } => {
                 let value = self.register_allocator.alloc();
                 self.access_set(Access::Property { access }, |compiler| {
-                    compiler.bytecode.emit_iterator_next();
-                    compiler.bytecode.emit_iterator_done(value.variable());
-                    compiler.if_else(
-                        &value,
-                        |compiler| compiler.bytecode.emit_store_undefined(value.variable()),
-                        |compiler| compiler.bytecode.emit_iterator_value(value.variable()),
-                    );
+                    compiler.bytecode.emit_iterator_step_value(value.variable());
 
                     if let Some(init) = default_init {
                         let skip = compiler.jump_if_not_undefined(&value);
@@ -335,14 +307,8 @@ impl ByteCompiler<'_> {
                 pattern,
                 default_init,
             } => {
-                self.bytecode.emit_iterator_next();
                 let value = self.register_allocator.alloc();
-                self.bytecode.emit_iterator_done(value.variable());
-                self.if_else(
-                    &value,
-                    |compiler| compiler.bytecode.emit_store_undefined(value.variable()),
-                    |compiler| compiler.bytecode.emit_iterator_value(value.variable()),
-                );
+                self.bytecode.emit_iterator_step_value(value.variable());
 
                 if let Some(init) = default_init {
                     let skip = self.jump_if_not_undefined(&value);

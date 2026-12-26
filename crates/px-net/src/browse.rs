@@ -894,6 +894,12 @@ impl Loader<'_> {
         self.fetcher.connect_to = addr.into();
     }
 
+    /// Test-only: what hosts are another name for.
+    #[cfg(feature = "testing")]
+    pub fn tell_names(&mut self, names: fn(&str) -> Vec<String>) {
+        self.fetcher.told_names = Some(names);
+    }
+
     /// Navigate to `url` (an absolute http(s) URL): the browser-initiated
     /// top-level fetch, no referrer.
     pub fn navigate(&mut self, url: &str) -> Result<Document, LoadError> {

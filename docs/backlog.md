@@ -943,9 +943,10 @@ defect that belongs to a closed phase has nobody whose phase it is, and
   - **How fast the machine is**, by how much a script gets done in a while.
 - **Not told, and why:** that the window is dark (`prefers-color-scheme` is always light).
   Sites with a dark design show their light one, which the owner may want otherwise.
-- **Also still to do in that phase:** trackers that hide behind a name of the site's own
-  (`px-block/src/cname.rs` can tell them, and nothing gives it the names a lookup went by),
-  and the ADR on encrypting the profile on the disk.
+- **Also still to do in that phase:** the ADR on encrypting the profile on the disk. Trackers
+  that hide behind a name of the site's own are found since ADR 133. Not found are those that
+  the shop's own machines pass everything on to, and those that have an address in place of a
+  name there.
 
 ## ~~Self-collapsing boxes~~ — done, later in Phase 6
 
@@ -2058,17 +2059,6 @@ ones that sites miss most first:
   there because nobody has missed them: a program can go to an address.
 - The other direction: the browser as a client of servers that others run (build-spec §7.2).
 - `programs.log` has no page of its own. It is a text file in the profile.
-
-## Patterns with the `v` flag refuse two different signs next to each other in a set
-
-- **Found in:** the pattern crate the script engine uses (`regress` 0.12.0), while reading
-  about 90,000 published script files and comparing with another engine
-- **Belongs to:** unassigned
-- **What:** in a set of a pattern with the `v` flag, only a doubled sign (`::`, `;;`) is
-  kept back. `regress` refuses any two such signs in a row, so `/[:;]/v` is a syntax error
-  and the whole file does not run. Three of the 90,000 files have one.
-- **Why deferred:** `regress` is not one of the crates that ADR 070 keeps a copy of, and
-  0.12.0 is the newest that Boa 0.22.0 takes.
 
 ## A page that builds itself again in the browser keeps its process busy for long
 

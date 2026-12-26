@@ -110,7 +110,7 @@ interface DOMRectReadOnly {
   [Default] object toJSON();
 };
 
-[Exposed=Window]
+[Exposed=Window, LegacyWindowAlias=SVGRect]
 interface DOMRect : DOMRectReadOnly {
   constructor(optional unrestricted double x = 0, optional unrestricted double y = 0, optional unrestricted double width = 0, optional unrestricted double height = 0);
   [PxEngine] static any fromRect(optional any other);
@@ -1314,7 +1314,7 @@ interface DOMPointReadOnly {
   [Default] object toJSON();
 };
 
-[Exposed=Window]
+[Exposed=Window, LegacyWindowAlias=SVGPoint]
 interface DOMPoint : DOMPointReadOnly {
   constructor(optional unrestricted double x = 0, optional unrestricted double y = 0, optional unrestricted double z = 0, optional unrestricted double w = 1);
   [PxEngine] static any fromPoint(optional any other);

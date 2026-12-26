@@ -9,6 +9,7 @@ use regress::Match;
 use thin_vec::ThinVec;
 
 use super::RegExp;
+use super::last::Places;
 use crate::builtins::iterable::{getter_of, is_native};
 use crate::builtins::string;
 use crate::object::JsObject;
@@ -56,10 +57,11 @@ impl RegExp {
     }
 
     /// Calls `f` with each match from the start of `text` on, until it says that it has
-    /// enough.
-    fn each(&self, text: &JsString, mut f: impl FnMut(Match) -> bool) {
+    /// enough. The last of them is what `RegExp.$1` is about.
+    fn each(&self, text: &JsString, context: &mut Context, mut f: impl FnMut(Match) -> bool) {
+        let whole = text;
         let pairs = self.original_flags.contains(b'u') || self.original_flags.contains(b'v');
-        let text = match text.as_str().variant() {
+        let text = match whole.as_str().variant() {
             JsStrVariant::Latin1(letters) => match std::str::from_utf8(letters) {
                 Ok(text) if letters.is_ascii() => Text::Ascii(text),
                 _ => Text::Units(letters.iter().map(|b| u16::from(*b)).collect()),
@@ -67,19 +69,27 @@ impl RegExp {
             JsStrVariant::Utf16(units) if pairs => Text::Pairs(units),
             JsStrVariant::Utf16(units) => Text::Units(Cow::Borrowed(units)),
         };
+        let mut last = None;
+        let mut f = |m: Match| {
+            last = Some(Places::of(&m));
+            f(m)
+        };
         // `any` stops at the first that is enough.
         let _ = match &text {
             Text::Ascii(t) => self.matcher.find_from(t, 0).any(&mut f),
             Text::Units(t) => self.matcher.find_from_ucs2(t, 0).any(&mut f),
             Text::Pairs(t) => self.matcher.find_from_utf16(t, 0).any(&mut f),
         };
+        if let Some(last) = last {
+            Self::remember(whole, last, context);
+        }
     }
 
     /// The matches in `text`: all of them, or the first. `None` when the pattern has names,
     /// which make objects.
-    fn found(&self, text: &JsString, all: bool) -> Option<Vec<Match>> {
+    fn found(&self, text: &JsString, all: bool, context: &mut Context) -> Option<Vec<Match>> {
         let mut out = Vec::new();
-        self.each(text, |m| {
+        self.each(text, context, |m| {
             out.push(m);
             !all
         });
@@ -88,9 +98,9 @@ impl RegExp {
     }
 
     /// What every match in `text` says.
-    pub(super) fn all_in(&self, text: &JsString) -> ThinVec<JsValue> {
+    pub(super) fn all_in(&self, text: &JsString, context: &mut Context) -> ThinVec<JsValue> {
         let mut out = ThinVec::new();
-        self.each(text, |m| {
+        self.each(text, context, |m| {
             out.push(text.get_expect(m.range()).into());
             false
         });
@@ -105,7 +115,7 @@ impl RegExp {
         with: With<'_>,
         context: &mut Context,
     ) -> JsResult<Option<JsString>> {
-        let Some(found) = self.found(text, all) else {
+        let Some(found) = self.found(text, all, context) else {
             return Ok(None);
         };
         if found.is_empty() {
@@ -155,11 +165,11 @@ impl RegExp {
 
     /// The parts of `text` between matches, up to `most` of them, with what each match
     /// captured in between. `text` is not empty.
-    pub(super) fn parts(&self, text: &JsString, most: u32) -> ThinVec<JsValue> {
+    pub(super) fn parts(&self, text: &JsString, most: u32, context: &mut Context) -> ThinVec<JsValue> {
         let (size, most) = (text.len(), most as usize);
         let mut out = ThinVec::new();
         let mut from = 0;
-        self.each(text, |m| {
+        self.each(text, context, |m| {
             // One that is empty parts nothing where a part begins, or at the end.
             if m.start() >= size {
                 return true;
