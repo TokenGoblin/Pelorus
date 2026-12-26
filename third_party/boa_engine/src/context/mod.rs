@@ -21,7 +21,7 @@ use crate::module::DynModuleLoader;
 use crate::vm::{CodeBlock, RuntimeLimits, create_function_object_fast};
 use crate::{
     HostDefined, JsNativeError, JsResult, JsString, JsValue, Source,
-    builtins::{self, regexp::KnownPatterns},
+    builtins::{self, regexp::{KnownPatterns, LastMatch}},
     class::{Class, ClassBuilder},
     job::{JobExecutor, SimpleJobExecutor},
     js_string,
@@ -130,6 +130,9 @@ pub struct Context {
 
     /// The patterns that were made ready for looking.
     known_patterns: KnownPatterns,
+
+    /// What a pattern found last.
+    last_match: LastMatch,
 
     /// Unique identifier for each parser instance used during the context lifetime.
     parser_identifier: u32,
@@ -554,6 +557,11 @@ impl Context {
     /// The patterns that were made ready for looking.
     pub(crate) const fn known_patterns(&mut self) -> &mut KnownPatterns {
         &mut self.known_patterns
+    }
+
+    /// What a pattern found last.
+    pub(crate) const fn last_match(&mut self) -> &mut LastMatch {
+        &mut self.last_match
     }
 
     /// Gets the host hooks.
@@ -1266,6 +1274,7 @@ impl ContextBuilder {
             job_executor,
             module_loader,
             known_patterns: KnownPatterns::default(),
+            last_match: LastMatch::default(),
             optimizer_options: OptimizerOptions::OPTIMIZE_ALL,
             root_shape,
             parser_identifier: 0,

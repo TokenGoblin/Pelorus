@@ -42,10 +42,20 @@ impl Page {
             all.push(Flaw::Said);
             says.clone_from(text);
         }
+        let held = self.text_held(id);
+        let alone =
+            px_dom::form::flaws_alone(&self.arena.borrow(), id, &held, crate::pattern::fits);
+        if let Some((more, why)) = alone {
+            all.extend(more);
+            if says.is_empty() {
+                says = why;
+            }
+            return Some((all, says));
+        }
         let empty = match kind.as_str() {
             _ if self.is_html(id, "select") => self.chosen(id).is_empty(),
             "checkbox" | "radio" => !self.is_on(id),
-            _ => self.text_held(id).is_empty(),
+            _ => held.is_empty(),
         };
         if required && empty {
             all.push(Flaw::Missing);

@@ -77,13 +77,11 @@ built-ins/Iterator/prototype/chunks/chunks-last-chunk-partial.js	unexpected-type
 built-ins/Iterator/prototype/chunks/iterator-already-exhausted.js	unexpected-typeerror
 built-ins/Iterator/prototype/chunks/next-method-throws.js	unexpected-typeerror
 built-ins/Iterator/prototype/chunks/this-plain-iterator.js	unexpected-typeerror
-built-ins/Iterator/prototype/drop/argument-effect-order.js	assertion
 built-ins/Iterator/prototype/includes/argument-effect-order.js	assertion
 built-ins/Iterator/prototype/includes/get-return-method-throws.js	unexpected-typeerror
 built-ins/Iterator/prototype/includes/next-method-returns-throwing-done.js	assertion
 built-ins/Iterator/prototype/includes/result-is-boolean.js	unexpected-typeerror
 built-ins/Iterator/prototype/includes/skipped-elements-non-integral-typeerror.js	assertion
-built-ins/Iterator/prototype/take/argument-effect-order.js	assertion
 built-ins/Iterator/prototype/windows/argument-effect-order.js	assertion
 built-ins/Iterator/prototype/windows/get-return-method-throws.js	unexpected-typeerror
 built-ins/Iterator/prototype/windows/next-method-returns-throwing-value.js	unexpected-typeerror
@@ -104,8 +102,6 @@ built-ins/Math/sumPrecise/length.js	unexpected-typeerror
 built-ins/Math/sumPrecise/takes-iterable.js	unexpected-typeerror
 built-ins/Promise/all/does-not-invoke-array-setters.js	async-no-done
 built-ins/Promise/allSettled/does-not-invoke-array-setters.js	async-no-done
-built-ins/Promise/try/avoids-wrap-for-subclass.js	assertion
-built-ins/Promise/try/avoids-wrap.js	assertion
 built-ins/RegExp/named-groups/duplicate-names-exec.js	assertion
 built-ins/SuppressedError/is-a-constructor.js	unexpected-throw
 built-ins/SuppressedError/newtarget-is-undefined.js	unexpected-throw
@@ -121,7 +117,6 @@ built-ins/Uint8Array/prototype/toBase64/alphabet.js	unexpected-typeerror
 built-ins/Uint8Array/prototype/toHex/descriptor.js	assertion
 built-ins/WeakMap/prototype/getOrInsertComputed/returns-value-if-key-is-not-present-symbol-key.js	unexpected-typeerror
 language/expressions/call/tco-member-args.js	limit-terminated
-language/expressions/class/elements/escaped-async-field-asi-before-method.js	syntax-rejected
 language/expressions/class/elements/escaped-get-field-asi-before-field.js	syntax-rejected
 language/expressions/logical-and/tco-right.js	limit-terminated
 language/expressions/logical-or/tco-right.js	limit-terminated
@@ -136,7 +131,6 @@ language/statements/await-using/initializer-Symbol.dispose-called-if-subsequent-
 language/statements/await-using/syntax/await-using-allows-bindingidentifier.js	syntax-rejected
 language/statements/await-using/throws-error-as-is-if-only-one-error-during-disposal.js	syntax-rejected
 language/statements/await-using/throws-if-initializer-not-object.js	syntax-rejected
-language/statements/class/elements/escaped-async-field-asi-before-method.js	syntax-rejected
 language/statements/class/elements/escaped-get-field-asi-before-field.js	syntax-rejected
 language/statements/for-in/dstr/obj-rest-before-comma-invalid.js	negative-wrong-error
 language/statements/for-of/dstr/obj-rest-before-comma-invalid.js	negative-wrong-error

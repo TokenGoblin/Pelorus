@@ -2755,6 +2755,12 @@ impl Array {
         // 3. Let len be ? LengthOfArrayLike(obj).
         let len = obj.length_of_array_like(context)?;
 
+        // One element is not looked at (https://github.com/tc39/ecma262/pull/4103). Programs
+        // that bring their own `sort` where this one does otherwise look for it.
+        if len < 2 {
+            return Ok(obj.into());
+        }
+
         // 4. Let SortCompare be a new Abstract Closure with parameters (x, y) that captures comparefn and performs the following steps when called:
         let sort_compare =
             |x: &JsValue, y: &JsValue, context: &mut Context| -> JsResult<Ordering> {

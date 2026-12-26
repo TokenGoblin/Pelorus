@@ -1448,39 +1448,75 @@ pub fn member(ctx: &mut Context, v: &JsValue, name: &'static str) -> JsResult<Js
 
 // ---- pairs -------------------------------------------------------------------
 
-/// An iterator over an array of pairs, or over one half of each.
+/// The pair at a place, now. There is none past the last, and that says so.
+fn pair_at(
+    ctx: &mut Context,
+    this: &JsValue,
+    pair: Native,
+    at: u32,
+) -> JsResult<Option<JsObject>> {
+    Ok(pair(this, &[at.into()], ctx)?.as_object())
+}
+
+/// An iterator over the pairs, or over one half of each. It asks for one at a time, so what a
+/// program does to them on the way counts.
 #[allow(dead_code)]
-fn walk(ctx: &mut Context, pairs: &JsValue, half: Option<u32>) -> JsResult<JsValue> {
-    let list = match half {
-        None => pairs.clone(),
-        Some(half) => {
-            let mut out = ::std::vec::Vec::new();
-            for p in iterate(ctx, pairs)? {
-                if let Some(p) = p.as_object() {
-                    out.push(p.get(half, ctx)?);
-                }
-            }
-            JsArray::from_iter(out, ctx).into()
-        }
-    };
-    let method = iterator_method(ctx, &list)?.ok_or_else(|| type_error("no iterator"))?;
-    method.call(&list, &[], ctx)
+fn walk(ctx: &mut Context, this: &JsValue, pair: Native, half: Option<u32>) -> JsResult<JsValue> {
+    // One that has no pairs throws now and not at the first.
+    pair_at(ctx, this, pair, MAX_ITEMS)?;
+    let next = NativeFunction::from_copy_closure_with_captures(
+        move |_, _, (this, at): &(JsValue, Cell<u32>), ctx| {
+            let found = pair_at(ctx, this, pair, at.get())?;
+            // The end stays the end.
+            at.set(match found {
+                Some(_) => at.get().saturating_add(1),
+                None => MAX_ITEMS,
+            });
+            let value = match (&found, half) {
+                (None, _) => JsValue::undefined(),
+                (Some(p), None) => p.clone().into(),
+                (Some(p), Some(half)) => p.get(half, ctx)?,
+            };
+            Ok(::boa_engine::builtins::iterable::create_iter_result_object(
+                value,
+                found.is_none(),
+                ctx,
+            ))
+        },
+        (this.clone(), Cell::new(0)),
+    );
+    let next = FunctionObjectBuilder::new(ctx.realm(), next)
+        .name(js_string!("next"))
+        .length(0)
+        .build();
+    let it = JsObject::with_object_proto(ctx.intrinsics());
+    it.set_prototype(Some(ctx.intrinsics().constructors().iterator().prototype()));
+    let next = PropertyDescriptor::builder()
+        .value(next)
+        .writable(true)
+        .enumerable(false)
+        .configurable(true);
+    it.define_property_or_throw(js_string!("next"), next, ctx)?;
+    Ok(it.into())
 }
 
 #[allow(dead_code)]
 fn for_each_pair(
     ctx: &mut Context,
     this: &JsValue,
-    pairs: &JsValue,
+    pair: Native,
     args: &[JsValue],
 ) -> JsResult<JsValue> {
+    pair_at(ctx, this, pair, MAX_ITEMS)?;
     let f = args.first().and_then(JsValue::as_object);
     let f = f
         .filter(|f| f.is_callable())
         .ok_or_else(|| type_error("not a function"))?;
     let with = args.get(1).cloned().unwrap_or_default();
-    for p in iterate(ctx, pairs)? {
-        let Some(p) = p.as_object() else { continue };
+    for at in 0..MAX_ITEMS {
+        let Some(p) = pair_at(ctx, this, pair, at)? else {
+            break;
+        };
         let (k, v) = (p.get(0_u32, ctx)?, p.get(1_u32, ctx)?);
         f.call(&with, &[v, k, this.clone()], ctx)?;
     }

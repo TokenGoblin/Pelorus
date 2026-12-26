@@ -2288,8 +2288,7 @@ impl Page {
 
     /// HTML "value sanitization algorithm".
     fn cleaned(&self, id: NodeId, value: String) -> String {
-        let kind = self.arena.borrow().get(id).and_then(form::kind_of);
-        kind.map_or(value.clone(), |k| form::sanitize(k, &value))
+        form::cleaned(&self.arena.borrow(), id, &value)
     }
 
     /// The kind of an `<input>`, where what it holds is a number or a date.

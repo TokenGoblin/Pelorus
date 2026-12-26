@@ -1374,3 +1374,44 @@ fn a_statement_can_end_on_the_next_line() {
         "1,3,2,4",
     );
 }
+
+/// What was found last is there to read, as programs that write dates by a format do.
+#[test]
+fn what_a_pattern_found_last_can_be_read() {
+    check(
+        r#"(() => {
+          const written = (d, f) => {
+            if (/(y+)/.test(f)) f = f.replace(RegExp.$1, (d.y + "").substr(4 - RegExp.$1.length));
+            const o = { "M+": d.m, "d+": d.d };
+            for (const k in o) if (new RegExp("(" + k + ")").test(f))
+              f = f.replace(RegExp.$1, RegExp.$1.length == 1 ? o[k] : ("00" + o[k]).substr(("" + o[k]).length));
+            return f;
+          };
+          const all = () => [RegExp.$1, RegExp.$2, RegExp.lastMatch, RegExp["$&"], RegExp.lastParen, RegExp.input,
+            RegExp.leftContext, RegExp["$'"]].join();
+          const out = [written({ y: 2026, m: 3, d: 14 }, "yyyy-MM-dd"), written({ y: 2026, m: 3, d: 14 }, "d.M.yy")];
+          /(b)(x)?/.exec("abc"); out.push(all());
+          /nothing/.test("here"); out.push(RegExp.$1);
+          "a1b22c".replace(/([a-z])(\d+)/g, ""); out.push(all());
+          "a1b22c".match(/(\d)/g); out.push(RegExp.$1);
+          "x-y_z".split(/([-_])/); out.push(RegExp.$1);
+          RegExp.$1 = 5; out.push(RegExp.$1, Object.keys(RegExp).length);
+          return out.join("|") })()"#,
+        "2026-03-14|14.3.26|b,,b,b,,abc,a,c|b|b,22,b22,b22,22,a1b22c,a1,c|2|_|_|0",
+    );
+}
+
+/// Three places where the specification was changed of late. Programs that bring parts of the
+/// language along put theirs in the place of ours where ours is as before.
+#[test]
+fn late_changes_to_the_language_are_in() {
+    check(
+        "(() => { let r = []; \
+          [].sort.call(Object.defineProperty({ length: 1 }, 0, { get() { r.push('looked') } })); \
+          const p = Promise.resolve(); r.push(Promise.try(() => p) === p); \
+          for (const n of ['take', 'drop']) \
+            try { Iterator.prototype[n].call({ next() {} }, 2 ** 53) } catch (e) { r.push(e.name) } \
+          return r.join() })()",
+        "true,RangeError,RangeError",
+    );
+}

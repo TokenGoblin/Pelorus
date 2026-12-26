@@ -426,6 +426,18 @@ impl Control {
         self.set_number(v.clamp(min, max.max(min)));
     }
 
+    fn halfway(&self) -> f64 {
+        let (min, max) = self.span();
+        min + (max - min) / 2.0
+    }
+
+    /// Put a number in it that nobody typed.
+    fn settle(&mut self, v: f64) {
+        let (min, max) = self.span();
+        self.set_number(v.clamp(min, max));
+        self.touched = false;
+    }
+
     fn span(&self) -> (f64, f64) {
         if self.kind == Kind::Range {
             let min = self.min.unwrap_or(0.0);
@@ -760,6 +772,49 @@ pub fn sanitize(kind: Kind, value: &str) -> String {
         Kind::Area { .. } => lines(value),
         _ => value.to_string(),
     }
+}
+
+/// The value sanitization algorithm of a control, which for a range goes by what it may be.
+#[must_use]
+pub fn cleaned(arena: &Arena, id: NodeId, value: &str) -> String {
+    let node = arena.get(id);
+    let Some((node, kind)) = node.and_then(|n| Some((n, kind_of(n)?))) else {
+        return value.to_string();
+    };
+    if kind != Kind::Range {
+        return sanitize(kind, value);
+    }
+    let mut c = new_control(arena, id, node, "input", kind, &Above::default(), None);
+    let half = c.halfway();
+    c.settle(number(value.trim()).unwrap_or(half));
+    c.value
+}
+
+/// What is wrong with a text field that is in no document, with this text in it, and what
+/// to say of it. `None` for one that nobody checks, and for what is no text field.
+#[must_use]
+pub fn flaws_alone(
+    arena: &Arena,
+    id: NodeId,
+    text: &str,
+    fits: Fits,
+) -> Option<(Vec<Flaw>, String)> {
+    let node = arena.get(id)?;
+    let kind = kind_of(node)?;
+    if !matches!(kind, Kind::Text(_) | Kind::Area { .. }) {
+        return None;
+    }
+    let mut c = new_control(arena, id, node, html(node)?, kind, &Above::default(), None);
+    if !c.is_checked() {
+        return None;
+    }
+    c.value = cap(text.to_string());
+    let alone = Forms {
+        fits: Asked(Some(fits)),
+        ..Forms::default()
+    };
+    let found = alone.own_complaint(&c);
+    Some(found.map_or_else(Default::default, |(flaw, says)| (vec![flaw], says)))
 }
 
 /// The number that a control of this kind holds as text.
@@ -2024,10 +2079,8 @@ fn new_control(
         aside: up.aside,
     };
     if kind == Kind::Range {
-        let (min, max) = c.span();
-        let v = number(c.value.trim()).unwrap_or(min + (max - min) / 2.0);
-        c.set_number(v.clamp(min, max));
-        c.touched = false;
+        let half = c.halfway();
+        c.settle(number(c.value.trim()).unwrap_or(half));
     }
     c.first_value.clone_from(&c.value);
     c

@@ -1,5 +1,5 @@
 # test262 results (cargo xtask test262 --update). Do not edit by hand.
-# path<TAB>pass|fail|ungraded ; pass 10078 fail 155 ungraded 123
+# path<TAB>pass|fail|ungraded ; pass 10084 fail 149 ungraded 123
 annexB/built-ins/Date/prototype/getYear/B.2.4.js	pass
 annexB/built-ins/Date/prototype/setYear/B.2.5.js	pass
 annexB/built-ins/Date/prototype/setYear/this-time-valid.js	pass
@@ -1729,7 +1729,7 @@ built-ins/Iterator/prototype/chunks/iterator-already-exhausted.js	fail
 built-ins/Iterator/prototype/chunks/next-method-throws.js	fail
 built-ins/Iterator/prototype/chunks/this-plain-iterator.js	fail
 built-ins/Iterator/prototype/constructor/prop-desc.js	pass
-built-ins/Iterator/prototype/drop/argument-effect-order.js	fail
+built-ins/Iterator/prototype/drop/argument-effect-order.js	pass
 built-ins/Iterator/prototype/drop/is-function.js	pass
 built-ins/Iterator/prototype/drop/next-method-returns-non-object.js	pass
 built-ins/Iterator/prototype/drop/result-is-iterator.js	pass
@@ -1777,7 +1777,7 @@ built-ins/Iterator/prototype/some/argument-effect-order.js	pass
 built-ins/Iterator/prototype/some/iterator-has-no-return.js	pass
 built-ins/Iterator/prototype/some/non-callable-predicate.js	pass
 built-ins/Iterator/prototype/some/predicate-throws-then-closing-iterator-also-throws.js	pass
-built-ins/Iterator/prototype/take/argument-effect-order.js	fail
+built-ins/Iterator/prototype/take/argument-effect-order.js	pass
 built-ins/Iterator/prototype/take/is-function.js	pass
 built-ins/Iterator/prototype/take/next-method-returns-throwing-done.js	pass
 built-ins/Iterator/prototype/take/return-is-forwarded.js	pass
@@ -3052,8 +3052,8 @@ built-ins/Promise/resolve/resolve-prms-cstm-then.js	pass
 built-ins/Promise/resolve/resolve-self.js	pass
 built-ins/Promise/resolve/resolve-thenable.js	pass
 built-ins/Promise/try/args.js	pass
-built-ins/Promise/try/avoids-wrap-for-subclass.js	fail
-built-ins/Promise/try/avoids-wrap.js	fail
+built-ins/Promise/try/avoids-wrap-for-subclass.js	pass
+built-ins/Promise/try/avoids-wrap.js	pass
 built-ins/Promise/try/ctx-ctor-for-error.js	pass
 built-ins/Promise/try/ctx-ctor-throws.js	pass
 built-ins/Promise/try/ctx-ctor.js	pass
@@ -5803,7 +5803,7 @@ language/expressions/class/elements/class-name-static-initializer-anonymous.js	p
 language/expressions/class/elements/derived-cls-direct-eval-contains-superproperty-1.js	pass
 language/expressions/class/elements/derived-cls-indirect-eval-err-contains-supercall.js	pass
 language/expressions/class/elements/escaped-accessor-field-asi-before-generator.js	pass
-language/expressions/class/elements/escaped-async-field-asi-before-method.js	fail
+language/expressions/class/elements/escaped-async-field-asi-before-method.js	pass
 language/expressions/class/elements/escaped-get-field-asi-before-field.js	fail
 language/expressions/class/elements/escaped-keyword-fields.js	pass
 language/expressions/class/elements/escaped-set-field-no-asi-before-method.js	pass
@@ -7374,7 +7374,7 @@ language/statements/class/elements/class-field-is-observable-by-proxy.js	pass
 language/statements/class/elements/derived-cls-direct-eval-contains-superproperty-1.js	pass
 language/statements/class/elements/derived-cls-indirect-eval-err-contains-supercall.js	pass
 language/statements/class/elements/escaped-accessor-field-asi-before-generator.js	pass
-language/statements/class/elements/escaped-async-field-asi-before-method.js	fail
+language/statements/class/elements/escaped-async-field-asi-before-method.js	pass
 language/statements/class/elements/escaped-get-field-asi-before-field.js	fail
 language/statements/class/elements/escaped-keyword-fields.js	pass
 language/statements/class/elements/escaped-set-field-no-asi-before-method.js	pass

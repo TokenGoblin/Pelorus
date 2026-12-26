@@ -115,6 +115,17 @@ Nothing on our side of the engine can put these right.
    `if` or a `do` from the start of the next line, and `[(a)] = b`. What is still refused is a
    call that something is assigned to, `f() = 1`. That can be read and throws when it is run.
 
+   A list of what every large browser offers was held against ours. In the engine `RegExp.$1`
+   and its like were missing, which say what a pattern found last. A function that writes dates
+   by a format, copied from page to page for fifteen years, reads them. No specification has
+   them, and every other engine does; a page that finds nothing there writes `undefined` into
+   its dates. That is something a page gets wrong, so it is put right here (decision 2).
+
+   Three late changes to the language are in as well: `sort` asks nothing about a list of one,
+   `Promise.try` gives back the promise that it is handed, and `take` and `drop` of an iterator
+   refuse a number that no list is long enough for. A library that mends browsers looks for
+   each of them, and where one is missing it puts its own, slower program in the place of ours.
+
 The mistakes are not reported to the makers of Boa or of `regress` yet. That speaks for the owner in public,
 so it waits for the owner's word.
 

@@ -123,6 +123,43 @@ fn declarations_are_read_changed_and_written_again() {
     assert!(wraps.set("scroll-margin", "1px 2px", false));
     assert_eq!(wraps.get("scroll-margin-left").0, "2px");
     assert!(!wraps.set("text-wrap", "sideways", false));
+    for (text, name, value) in [
+        ("scroll-margin: 1px 2px", "scroll-margin", "1px 2px"),
+        ("scroll-margin: 1px", "scroll-margin", "1px"),
+        ("scroll-margin: 1px 2px 3px", "scroll-margin", "1px 2px 3px"),
+        (
+            "scroll-margin: 1px 2px 1px 4px",
+            "scroll-margin",
+            "1px 2px 1px 4px",
+        ),
+        ("scroll-margin-top: 1px", "scroll-margin", ""),
+        ("scroll-margin-top: 1px", "scroll-margin-block-start", "1px"),
+        (
+            "scroll-padding-inline: 1px 4px",
+            "scroll-padding-inline",
+            "1px 4px",
+        ),
+        ("text-wrap: balance", "text-wrap", "balance"),
+        ("text-wrap: nowrap", "text-wrap", "nowrap"),
+        ("container: a / inline-size", "container", "a / inline-size"),
+        ("container: a", "container", "a"),
+        ("column-rule: solid 1px", "column-rule", "1px solid"),
+        (
+            "-webkit-text-stroke: 1px red",
+            "-webkit-text-stroke",
+            "1px red",
+        ),
+        ("marker: none", "marker", "none"),
+        ("page-break-after: avoid", "page-break-after", "avoid"),
+        ("page-break-after: always", "break-after", "page"),
+    ] {
+        let mut d = Declarations::parse(text);
+        assert_eq!(d.get(name).0, value, "{text}: {name}");
+        d.remove(name);
+        if !value.is_empty() {
+            assert_eq!(d.text(), "", "{text}: {name}");
+        }
+    }
     assert_eq!(d.get("--own").0, "a b");
     d.remove("margin");
     assert_eq!(d.text(), "color: rgb(0, 0, 255) !important; --own: a b;");
@@ -132,7 +169,15 @@ fn declarations_are_read_changed_and_written_again() {
 #[test]
 fn the_properties_have_their_names() {
     let all = properties();
-    for p in ["color", "margin", "grid-template-columns", "zoom"] {
+    for p in [
+        "color",
+        "margin",
+        "grid-template-columns",
+        "zoom",
+        "scroll-margin",
+        "page-break-after",
+        "text-wrap",
+    ] {
         assert!(all.iter().any(|x| x == p), "{p}");
     }
 }
@@ -169,6 +214,10 @@ fn computed_values_are_what_the_cascade_came_to() {
         ("d", "border", ""),
         ("d", "border-width", "2px 0px 0px"),
         ("d", "column-rule-width", "3px"),
+        ("d", "column-rule", "3px solid rgb(0, 0, 0)"),
+        ("a", "scroll-margin", "0px"),
+        ("a", "text-wrap", "wrap"),
+        ("a", "page-break-after", "auto"),
         // In one that is not displayed.
         ("c", "color", "rgb(0, 0, 255)"),
         ("c", "font-size", "20px"),

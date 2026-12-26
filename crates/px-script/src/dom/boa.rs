@@ -1454,39 +1454,75 @@ pub fn member(ctx: &mut Context, v: &JsValue, name: &'static str) -> JsResult<Js
 
 // ---- pairs -------------------------------------------------------------------
 
-/// An iterator over an array of pairs, or over one half of each.
+/// The pair at a place, now. There is none past the last, and that says so.
+fn pair_at(
+    ctx: &mut Context,
+    this: &JsValue,
+    pair: Native,
+    at: u32,
+) -> JsResult<Option<JsObject>> {
+    Ok(pair(this, &[at.into()], ctx)?.as_object())
+}
+
+/// An iterator over the pairs, or over one half of each. It asks for one at a time, so what a
+/// program does to them on the way counts.
 #[allow(dead_code)]
-fn walk(ctx: &mut Context, pairs: &JsValue, half: Option<u32>) -> JsResult<JsValue> {
-    let list = match half {
-        None => pairs.clone(),
-        Some(half) => {
-            let mut out = ::std::vec::Vec::new();
-            for p in iterate(ctx, pairs)? {
-                if let Some(p) = p.as_object() {
-                    out.push(p.get(half, ctx)?);
-                }
-            }
-            JsArray::from_iter(out, ctx).into()
-        }
-    };
-    let method = iterator_method(ctx, &list)?.ok_or_else(|| type_error("no iterator"))?;
-    method.call(&list, &[], ctx)
+fn walk(ctx: &mut Context, this: &JsValue, pair: Native, half: Option<u32>) -> JsResult<JsValue> {
+    // One that has no pairs throws now and not at the first.
+    pair_at(ctx, this, pair, MAX_ITEMS)?;
+    let next = NativeFunction::from_copy_closure_with_captures(
+        move |_, _, (this, at): &(JsValue, Cell<u32>), ctx| {
+            let found = pair_at(ctx, this, pair, at.get())?;
+            // The end stays the end.
+            at.set(match found {
+                Some(_) => at.get().saturating_add(1),
+                None => MAX_ITEMS,
+            });
+            let value = match (&found, half) {
+                (None, _) => JsValue::undefined(),
+                (Some(p), None) => p.clone().into(),
+                (Some(p), Some(half)) => p.get(half, ctx)?,
+            };
+            Ok(::boa_engine::builtins::iterable::create_iter_result_object(
+                value,
+                found.is_none(),
+                ctx,
+            ))
+        },
+        (this.clone(), Cell::new(0)),
+    );
+    let next = FunctionObjectBuilder::new(ctx.realm(), next)
+        .name(js_string!("next"))
+        .length(0)
+        .build();
+    let it = JsObject::with_object_proto(ctx.intrinsics());
+    it.set_prototype(Some(ctx.intrinsics().constructors().iterator().prototype()));
+    let next = PropertyDescriptor::builder()
+        .value(next)
+        .writable(true)
+        .enumerable(false)
+        .configurable(true);
+    it.define_property_or_throw(js_string!("next"), next, ctx)?;
+    Ok(it.into())
 }
 
 #[allow(dead_code)]
 fn for_each_pair(
     ctx: &mut Context,
     this: &JsValue,
-    pairs: &JsValue,
+    pair: Native,
     args: &[JsValue],
 ) -> JsResult<JsValue> {
+    pair_at(ctx, this, pair, MAX_ITEMS)?;
     let f = args.first().and_then(JsValue::as_object);
     let f = f
         .filter(|f| f.is_callable())
         .ok_or_else(|| type_error("not a function"))?;
     let with = args.get(1).cloned().unwrap_or_default();
-    for p in iterate(ctx, pairs)? {
-        let Some(p) = p.as_object() else { continue };
+    for at in 0..MAX_ITEMS {
+        let Some(p) = pair_at(ctx, this, pair, at)? else {
+            break;
+        };
         let (k, v) = (p.get(0_u32, ctx)?, p.get(1_u32, ctx)?);
         f.call(&with, &[v, k, this.clone()], ctx)?;
     }
@@ -7545,33 +7581,26 @@ fn formdata_set<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Conte
     settle::<H>(ctx)?;
     Ok(r)
 }
-fn formdata_pairs<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, formdata_pairs::<H>, this, args); }
+fn formdata_pair<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, formdata_pair::<H>, this, args); }
     let this = this_handle::<H, FormData>(ctx, this, FormData::NAME)?;
-    let mut items = ::std::vec::Vec::new();
-    for at in 0..MAX_ITEMS {
-        let Some((k, x)) = with_host::<H, _>(ctx, |h| <H as FormDataHost>::iterable_entry(h, this, at))? else { break };
-        let k = JsValue::from(JsString::from(k.as_str()));
-        let x = match x { FileOrUsvString::File(x0) => wrap::<H, _>(ctx, File::NAME, x0)?, FileOrUsvString::UsvString(x0) => JsValue::from(JsString::from(x0.as_str())), };
-        items.push(JsValue::from(JsArray::from_iter([k, x], ctx)));
-    }
-    Ok(JsValue::from(JsArray::from_iter(items, ctx)))
+    let at = args.first().and_then(JsValue::as_number).map_or(MAX_ITEMS, |at| at as u32);
+    let Some((k, x)) = with_host::<H, _>(ctx, |h| <H as FormDataHost>::iterable_entry(h, this, at))? else { return Ok(JsValue::undefined()) };
+    let k = JsValue::from(JsString::from(k.as_str()));
+    let x = match x { FileOrUsvString::File(x0) => wrap::<H, _>(ctx, File::NAME, x0)?, FileOrUsvString::UsvString(x0) => JsValue::from(JsString::from(x0.as_str())), };
+    Ok(JsValue::from(JsArray::from_iter([k, x], ctx)))
 }
-fn formdata_entries<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    let pairs = formdata_pairs::<H>(this, args, ctx)?;
-    walk(ctx, &pairs, None)
+fn formdata_entries<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    walk(ctx, this, formdata_pair::<H>, None)
 }
-fn formdata_keys<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    let pairs = formdata_pairs::<H>(this, args, ctx)?;
-    walk(ctx, &pairs, Some(0))
+fn formdata_keys<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    walk(ctx, this, formdata_pair::<H>, Some(0))
 }
-fn formdata_values<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    let pairs = formdata_pairs::<H>(this, args, ctx)?;
-    walk(ctx, &pairs, Some(1))
+fn formdata_values<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    walk(ctx, this, formdata_pair::<H>, Some(1))
 }
 fn formdata_for_each<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    let pairs = formdata_pairs::<H>(this, args, ctx)?;
-    for_each_pair(ctx, this, &pairs, args)
+    for_each_pair(ctx, this, formdata_pair::<H>, args)
 }
 fn framedlocation_get_href<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
@@ -8025,33 +8054,26 @@ fn headers_set<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Contex
     settle::<H>(ctx)?;
     Ok(r)
 }
-fn headers_pairs<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, headers_pairs::<H>, this, args); }
+fn headers_pair<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, headers_pair::<H>, this, args); }
     let this = this_handle::<H, Headers>(ctx, this, Headers::NAME)?;
-    let mut items = ::std::vec::Vec::new();
-    for at in 0..MAX_ITEMS {
-        let Some((k, x)) = with_host::<H, _>(ctx, |h| <H as HeadersHost>::iterable_entry(h, this, at))? else { break };
-        let k = JsValue::from(JsString::from(k.iter().map(|&b| char::from(b)).collect::<::std::string::String>()));
-        let x = JsValue::from(JsString::from(x.iter().map(|&b| char::from(b)).collect::<::std::string::String>()));
-        items.push(JsValue::from(JsArray::from_iter([k, x], ctx)));
-    }
-    Ok(JsValue::from(JsArray::from_iter(items, ctx)))
+    let at = args.first().and_then(JsValue::as_number).map_or(MAX_ITEMS, |at| at as u32);
+    let Some((k, x)) = with_host::<H, _>(ctx, |h| <H as HeadersHost>::iterable_entry(h, this, at))? else { return Ok(JsValue::undefined()) };
+    let k = JsValue::from(JsString::from(k.iter().map(|&b| char::from(b)).collect::<::std::string::String>()));
+    let x = JsValue::from(JsString::from(x.iter().map(|&b| char::from(b)).collect::<::std::string::String>()));
+    Ok(JsValue::from(JsArray::from_iter([k, x], ctx)))
 }
-fn headers_entries<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    let pairs = headers_pairs::<H>(this, args, ctx)?;
-    walk(ctx, &pairs, None)
+fn headers_entries<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    walk(ctx, this, headers_pair::<H>, None)
 }
-fn headers_keys<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    let pairs = headers_pairs::<H>(this, args, ctx)?;
-    walk(ctx, &pairs, Some(0))
+fn headers_keys<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    walk(ctx, this, headers_pair::<H>, Some(0))
 }
-fn headers_values<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    let pairs = headers_pairs::<H>(this, args, ctx)?;
-    walk(ctx, &pairs, Some(1))
+fn headers_values<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    walk(ctx, this, headers_pair::<H>, Some(1))
 }
 fn headers_for_each<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    let pairs = headers_pairs::<H>(this, args, ctx)?;
-    for_each_pair(ctx, this, &pairs, args)
+    for_each_pair(ctx, this, headers_pair::<H>, args)
 }
 fn history_get_length<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
@@ -13130,33 +13152,26 @@ fn urlsearchparams_sort<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &m
     settle::<H>(ctx)?;
     Ok(r)
 }
-fn urlsearchparams_pairs<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, urlsearchparams_pairs::<H>, this, args); }
+fn urlsearchparams_pair<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, urlsearchparams_pair::<H>, this, args); }
     let this = this_handle::<H, URLSearchParams>(ctx, this, URLSearchParams::NAME)?;
-    let mut items = ::std::vec::Vec::new();
-    for at in 0..MAX_ITEMS {
-        let Some((k, x)) = with_host::<H, _>(ctx, |h| <H as URLSearchParamsHost>::iterable_entry(h, this, at))? else { break };
-        let k = JsValue::from(JsString::from(k.as_str()));
-        let x = JsValue::from(JsString::from(x.as_str()));
-        items.push(JsValue::from(JsArray::from_iter([k, x], ctx)));
-    }
-    Ok(JsValue::from(JsArray::from_iter(items, ctx)))
+    let at = args.first().and_then(JsValue::as_number).map_or(MAX_ITEMS, |at| at as u32);
+    let Some((k, x)) = with_host::<H, _>(ctx, |h| <H as URLSearchParamsHost>::iterable_entry(h, this, at))? else { return Ok(JsValue::undefined()) };
+    let k = JsValue::from(JsString::from(k.as_str()));
+    let x = JsValue::from(JsString::from(x.as_str()));
+    Ok(JsValue::from(JsArray::from_iter([k, x], ctx)))
 }
-fn urlsearchparams_entries<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    let pairs = urlsearchparams_pairs::<H>(this, args, ctx)?;
-    walk(ctx, &pairs, None)
+fn urlsearchparams_entries<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    walk(ctx, this, urlsearchparams_pair::<H>, None)
 }
-fn urlsearchparams_keys<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    let pairs = urlsearchparams_pairs::<H>(this, args, ctx)?;
-    walk(ctx, &pairs, Some(0))
+fn urlsearchparams_keys<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    walk(ctx, this, urlsearchparams_pair::<H>, Some(0))
 }
-fn urlsearchparams_values<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    let pairs = urlsearchparams_pairs::<H>(this, args, ctx)?;
-    walk(ctx, &pairs, Some(1))
+fn urlsearchparams_values<H: ScriptHost>(this: &JsValue, _: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    walk(ctx, this, urlsearchparams_pair::<H>, Some(1))
 }
 fn urlsearchparams_for_each<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    let pairs = urlsearchparams_pairs::<H>(this, args, ctx)?;
-    for_each_pair(ctx, this, &pairs, args)
+    for_each_pair(ctx, this, urlsearchparams_pair::<H>, args)
 }
 fn useractivation_get_hasbeenactive<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let _ = args;
@@ -28667,6 +28682,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_dompoint, "w", Some(native(dompoint_get_w::<H>)), Some(native(dompoint_set_w::<H>)))?;
     def_method(ctx, &o_dompoint_ctor, "fromPoint", dompoint_frompoint::<H>, 0)?;
     ctx.register_global_property(js_string!("DOMPoint"), o_dompoint_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    ctx.register_global_property(js_string!("SVGPoint"), o_dompoint_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // DOMRect
     let o_domrect = make_proto(ctx, "DOMRect", protos.get("DOMRectReadOnly").cloned())?;
     let o_domrect_ctor = make_constructor(ctx, "DOMRect", domrect_construct::<H>, 0, &o_domrect, ctors.get("DOMRectReadOnly").cloned())?;
@@ -28674,6 +28690,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     ctors.insert(DOMRect::NAME, o_domrect_ctor.clone());
     def_method(ctx, &o_domrect_ctor, "fromRect", domrect_fromrect::<H>, 0)?;
     ctx.register_global_property(js_string!("DOMRect"), o_domrect_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
+    ctx.register_global_property(js_string!("SVGRect"), o_domrect_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // DocumentTimeline
     let o_documenttimeline = make_proto(ctx, "DocumentTimeline", protos.get("AnimationTimeline").cloned())?;
     let o_documenttimeline_ctor = make_constructor(ctx, "DocumentTimeline", documenttimeline_construct::<H>, 0, &o_documenttimeline, ctors.get("AnimationTimeline").cloned())?;

@@ -11,11 +11,12 @@ use super::things::{Thing, Which};
 use super::write::Writing;
 use super::{Ask, H, Kind, Page, R, cast, dom, on, refused};
 
-/// The elements a label may stand for, and whose names a form knows.
+/// What `createEvent()` makes for each name (DOM), in small letters.
 const EVENT_INTERFACES: &[(&str, &str)] = &[
     ("beforeunloadevent", "BeforeUnloadEvent"),
     ("compositionevent", "CompositionEvent"),
     ("customevent", "CustomEvent"),
+    ("dragevent", "DragEvent"),
     ("event", "Event"),
     ("events", "Event"),
     ("focusevent", "FocusEvent"),
