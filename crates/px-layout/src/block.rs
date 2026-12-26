@@ -328,6 +328,16 @@ impl Tables {
         }
     }
 
+    /// An item is this tall by what its container has decided: what is a share of that in it
+    /// can be known from now on.
+    fn know(&mut self, id: FragmentId, stated: Stated) {
+        if let Some(basis) = self.percent_basis.get_mut(id.index())
+            && stated.definite
+        {
+            *basis = Some(stated.height);
+        }
+    }
+
     /// The floats around the content of `kid`, whose border box starts at `at` in a content
     /// box with `floats` in it, if those are not the ones that it was laid out among.
     fn other_floats(
@@ -1052,7 +1062,7 @@ fn lay_out(
     ];
 
     // Buttons, with the height their content took and how far it was moved down.
-    let mut centred: Vec<(FragmentId, Au, Au)> = Vec::new();
+    let mut centred: Vec<Leaning> = Vec::new();
 
     let viewport_overflow = px_css::view::with_dom(arena, root, |dom| {
         crate::scroll::viewport_overflow(arena, dom)
@@ -1636,6 +1646,8 @@ fn lay_out(
                                 tables.specified_block_sizes[fragment.index()] = Some(min);
                                 tables.percent_basis[fragment.index()] = Some(min);
                             }
+                        } else if px_css::paint::sized_as_empty(&style).1 {
+                            tables.specified_block_sizes[fragment.index()] = Some(Au(0));
                         }
                     } else if !sized_elsewhere || forced.is_some_and(|f| f.honour_height) {
                         let own = resolve_block_size(&style, basis, inner);
@@ -1646,6 +1658,9 @@ fn lay_out(
                         let mut specified = own.or(shaped.flatten());
                         let known = specified.map(|h| bounds.clamp(h));
                         tables.percent_basis[fragment.index()] = known;
+                        if known.is_none() && px_css::paint::sized_as_empty(&style).1 {
+                            specified = Some(Au(0));
+                        }
                         // What is in a box with a shape makes it taller, unless it scrolls
                         // (css-sizing-4, section 5.3).
                         if let Some(h) = known.filter(|_| own.is_none() && grows(&style)) {
@@ -1931,9 +1946,13 @@ fn lay_out(
                     if let Some(s) = style.as_ref().filter(|_| is_grid) {
                         let bounds = tables.block_bounds[fragment.index()];
                         let specified = tables.specified_block_sizes[fragment.index()];
+                        let held = |inset: &style::values::computed::Inset| {
+                            !matches!(inset, style::values::computed::Inset::Auto)
+                        };
+                        let between = held(&s.clone_left()) && held(&s.clone_right());
                         let shrink = (is_inline_grid(s)
                             || float_side(s).is_some()
-                            || is_absolutely_positioned(s))
+                            || is_absolutely_positioned(s) && !between)
                             && definite_inline_size(s, Some(available), Au(0)).is_none();
                         let inside = |n| partition_content(dom, arena, n);
                         let inputs = grid::Inputs {
@@ -2281,13 +2300,13 @@ fn lay_out(
                             lay_again(&mut stack, &tables, fragment, again);
                             continue;
                         }
-                        if let Some(crate::flex::Finished::Done(content, kids, first, away)) =
-                            finished
-                        {
-                            for (id, rests) in away {
+                        if let Some(crate::flex::Finished::Done(done)) = finished {
+                            for (id, stated) in done.told {
+                                tables.know(id, stated);
+                            }
+                            for (id, rests) in done.away {
                                 tables.rest(id, rests);
                             }
-
                             if let Some(slot) = tables.self_collapsing.get_mut(fragment.index()) {
                                 *slot = false;
                             }
@@ -2295,10 +2314,16 @@ fn lay_out(
                             if let Some(slot) = tables.collapsed_margins.get_mut(fragment.index()) {
                                 *slot = (edges.margin.block_start, edges.margin.block_end);
                             }
-                            tree.set_children(fragment, &kids);
+                            tree.set_children(fragment, &done.kids);
                             if let Some(f) = tree.get_mut(fragment) {
-                                f.size.block = content + edges.block_surround();
-                                f.baseline = first;
+                                f.size.block = done.height + edges.block_surround();
+                                let style = f.node.and_then(|n| computed_style(dom, n));
+                                let cut = style.is_some_and(|s| !shows_outside(&s));
+                                f.baseline = if cut {
+                                    done.first.max(Au(0)).min(f.size.block)
+                                } else {
+                                    done.first
+                                };
                             }
                             if let Some(slot) = legends.get(&fragment.index()) {
                                 stand_legend(&mut tree, &mut tables, fragment, *slot);
@@ -3079,14 +3104,25 @@ fn lay_out(
                     }
 
                     tree.set_children(fragment, &kids);
-                    if tree
-                        .get(fragment)
-                        .and_then(|f| f.node)
-                        .is_some_and(|n| is_button(arena, n))
-                    {
-                        let spare = crate::control::centred(content, cursor).max(Au(0));
-                        shift_children(&mut tree, fragment, spare);
-                        centred.push((fragment, surround + cursor, spare));
+                    let node = tree.get(fragment).and_then(|f| f.node);
+                    let leans = node.and_then(|n| {
+                        if is_button(arena, n) {
+                            return Some((1, true));
+                        }
+                        let style = computed_style(dom, n)?;
+                        content_lean(&style).filter(|(halves, _)| *halves != 0)
+                    });
+                    if let Some((halves, safe)) = leans {
+                        let mut lean = Leaning {
+                            fragment,
+                            taken: surround + cursor,
+                            halves,
+                            safe,
+                            by: Au(0),
+                        };
+                        lean.by = lean.of(content + surround);
+                        shift_children(&mut tree, fragment, lean.by);
+                        centred.push(lean);
                     }
                     if let Some(f) = tree.get_mut(fragment) {
                         // A specified `height` wins; `auto` takes the content's
@@ -3102,10 +3138,9 @@ fn lay_out(
 
     let memo = keep.then(|| tree.snapshot());
     // A button its container made taller has its content in the middle still.
-    for (button, taken, had) in centred.iter().copied() {
-        let height = tree.get(button).map_or(Au(0), |f| f.size.block);
-        let spare = crate::control::centred(height, taken).max(Au(0));
-        shift_children(&mut tree, button, spare - had);
+    for lean in &centred {
+        let height = tree.get(lean.fragment).map_or(Au(0), |f| f.size.block);
+        shift_children(&mut tree, lean.fragment, lean.of(height) - lean.by);
     }
 
     make_offsets_absolute(&mut tree);
@@ -3212,6 +3247,13 @@ fn apply_translations(tree: &mut FragmentTree, tables: &Tables, dom: px_css::vie
             let all = [p.block_start, p.inline_end, p.block_end, p.inline_start];
             tree.set_padding(id, all);
         }
+        if px_css::image_style::has_shares_of_margin(&style)
+            && let Some(e) = tables.edges.get(id.index())
+        {
+            let m = e.margin;
+            let all = [m.block_start, m.inline_end, m.block_end, m.inline_start];
+            tree.set_margin(id, all);
+        }
         let (inline, block) = px_css::paint::moved(&style, size.inline, size.block);
         if inline != Au(0) || block != Au(0) {
             shift_subtree(tree, id, inline, block);
@@ -3241,9 +3283,12 @@ fn apply_relative(tree: &mut FragmentTree, tables: &Tables) {
     let mut stack = vec![(root, None::<FragmentId>, Au(0), Au(0))];
     while let Some((id, parent, mut inline, mut block)) = stack.pop() {
         if let Some(offsets) = tables.relative.get(id.index()).and_then(Option::as_ref) {
-            // The containing block's content height, if it is a specified one.
+            // The containing block's content height, if that is definite.
             let basis = parent.and_then(|p| {
-                tables.specified_block_sizes.get(p.index()).copied()??;
+                if let Some(area) = tables.grid_areas.get(&id) {
+                    return Some(area.bottom - area.top);
+                }
+                tables.percent_basis.get(p.index()).copied()??;
                 let size = tree.get(p)?.size.block;
                 let edges = tables.edges.get(p.index()).copied().unwrap_or(Edges::ZERO);
                 Some((size - edges.border.block_sum() - edges.padding.block_sum()).max(Au(0)))
@@ -4243,6 +4288,7 @@ fn exit_grid(
             (f.inline_offset, f.block_offset) = p.at;
         }
         tables.grid_areas.insert(kid, p.area);
+        tables.know(kid, p.stated);
         children.push(kid);
     }
     let around = owner.and_then(style);
@@ -4299,10 +4345,16 @@ fn is_inline_grid(style: &ComputedValues) -> bool {
 /// Whether `height`, `min-height` or `max-height` has a percentage in it.
 fn depends_on_containing_height(style: &ComputedValues) -> bool {
     use style::values::computed::{MaxSize, Size};
-    let size = |s: Size| matches!(s, Size::LengthPercentage(ref l) if l.0.has_percentage());
+    let size = |s: Size| match s {
+        Size::LengthPercentage(ref l) => l.0.has_percentage(),
+        s => is_stretch(&s),
+    };
     size(style.clone_height())
         || size(style.clone_min_height())
-        || matches!(style.clone_max_height(), MaxSize::LengthPercentage(ref l) if l.0.has_percentage())
+        || match style.clone_max_height() {
+            MaxSize::LengthPercentage(ref l) => l.0.has_percentage(),
+            max => matches!(max, MaxSize::Stretch | MaxSize::WebkitFillAvailable),
+        }
 }
 
 /// Whether this box is `position: fixed`.
@@ -5470,7 +5522,10 @@ impl IntrinsicWalk<'_, '_> {
                 .flatten();
             let wide = |unsized_container: bool| {
                 let mut bounds = inline_bounds(&style, Au(0), around.0);
-                if unsized_container && max_width_is_relative(&style) {
+                if unsized_container && node == self.root && self.ignore_root_width {
+                    // Who asks sees to the bounds.
+                    bounds = Bounds::NONE;
+                } else if unsized_container && max_width_is_relative(&style) {
                     bounds.max = None;
                 }
                 let tall = block_bounds(&style, None, around.1);
@@ -5488,7 +5543,9 @@ impl IntrinsicWalk<'_, '_> {
                     height_bounds: (tall.min, tall.max),
                 })
             };
-            if let (Some((least, _)), Some((most, _))) = (wide(false), wide(true)) {
+            // One to press is not among those that shrink (HTML, 15.5).
+            let firm = is_button_input(arena, node);
+            if let (Some((least, _)), Some((most, _))) = (wide(firm), wide(true)) {
                 let value = Intrinsic {
                     min: least + surround,
                     max: most.max(least) + surround,
@@ -5500,7 +5557,7 @@ impl IntrinsicWalk<'_, '_> {
 
         // Nothing inside says how wide a box is that what is inside asks about
         // (CSS Containment 3, "inline-size containment").
-        if px_css::paint::is_container(&style) && own_contents.is_none() {
+        if px_css::paint::sized_as_empty(&style).0 && own_contents.is_none() {
             let total = definite_inline_size(
                 &style,
                 None,
@@ -5536,7 +5593,16 @@ impl IntrinsicWalk<'_, '_> {
 
         // Nor one that its height makes as wide as it is.
         if own_contents.is_none()
-            && let Some(width) = crate::shape::own_width(&style, None, &edges)
+            && let Some(width) = crate::shape::own_width(&style, None, &edges).or_else(|| {
+                // A share of a height that is known.
+                let share = matches!(
+                    style.clone_height(),
+                    style::values::computed::Size::LengthPercentage(_)
+                );
+                let of = share && crate::shape::has_one(&style);
+                let height = of.then(|| crate::shape::definite_height(dom, arena, node));
+                crate::shape::width_for(&style, height.flatten()?, &edges)
+            })
         {
             let same = Intrinsic {
                 min: width,
@@ -5779,16 +5845,22 @@ pub(crate) fn inline_bounds(style: &ComputedValues, containing: Au, inner: Au) -
     Bounds { min, max }
 }
 
-/// How wide a box would like to be, as far as `min-width` and `max-width` let it (CSS Sizing
-/// 3, section 5.2). A percentage of what is being measured says nothing (section 5.2.1).
-fn within(style: &ComputedValues, of: Intrinsic) -> Intrinsic {
-    use style::values::computed::Size;
+/// What `min-width` and `max-width` say of the width of a content box, whatever is around it.
+pub(crate) fn stated_inline_bounds(style: &ComputedValues) -> Bounds {
     let edges = resolve_edges(style, Au(0));
     let around = edges.border.inline_sum() + edges.padding.inline_sum();
     let mut bounds = inline_bounds(style, Au(0), around);
     if max_width_is_relative(style) {
         bounds.max = None;
     }
+    bounds
+}
+
+/// How wide a box would like to be, as far as `min-width` and `max-width` let it (CSS Sizing
+/// 3, section 5.2). A percentage of what is being measured says nothing (section 5.2.1).
+fn within(style: &ComputedValues, of: Intrinsic) -> Intrinsic {
+    use style::values::computed::Size;
+    let mut bounds = stated_inline_bounds(style);
     if matches!(style.clone_min_width(), Size::MaxContent) {
         bounds.min = of.max;
     }
@@ -5796,6 +5868,19 @@ fn within(style: &ComputedValues, of: Intrinsic) -> Intrinsic {
         min: bounds.clamp(of.min),
         max: bounds.clamp(of.max),
     }
+}
+
+/// Whether this is an `<input>` that is a button with text.
+fn is_button_input(arena: &Arena, node: NodeId) -> bool {
+    let kind = arena.get(node).and_then(|n| {
+        let all = n.attrs()?;
+        all.iter().find(|a| &*a.name.local == "type")
+    });
+    let presses = |k: &px_dom::Attribute| {
+        let of = ["submit", "reset", "button"];
+        of.iter().any(|of| k.value.eq_ignore_ascii_case(of))
+    };
+    is_html(arena, node, "input") && kind.is_some_and(presses)
 }
 
 /// Whether `max-width` asks how wide the containing block is.
@@ -5814,13 +5899,18 @@ fn max_width_is_relative(style: &ComputedValues) -> bool {
 pub(crate) fn block_bounds(style: &ComputedValues, basis: Option<Au>, inner: Au) -> Bounds {
     use style::values::computed::{MaxSize, Size};
 
+    let whole = inner;
     let inner = if is_border_box(style) { inner } else { Au(0) };
+    // All of what is around it, as a border box or not.
+    let all = || basis.map(|b| stretched(style, b, whole) + inner);
     let min = match style.clone_min_height() {
+        s if is_stretch(&s) => all().unwrap_or(Au(0)),
         Size::LengthPercentage(ref lp) => lp.0.maybe_to_used_value(basis).unwrap_or(Au(0)),
         _ => Au(0),
     };
     let max = match style.clone_max_height() {
         MaxSize::LengthPercentage(ref lp) => lp.0.maybe_to_used_value(basis),
+        MaxSize::Stretch | MaxSize::WebkitFillAvailable => all(),
         _ => None,
     };
     Bounds {
@@ -6029,12 +6119,85 @@ fn establishes_formatting_context(style: &ComputedValues) -> bool {
     use style::values::computed::Overflow;
     use style::values::specified::box_::DisplayInside;
 
+    // `clip` only cuts (css-overflow-3 section 3.1).
+    let scrolls = |o| !matches!(o, Overflow::Visible | Overflow::Clip);
     matches!(
         style.clone_display().inside(),
         DisplayInside::FlowRoot | DisplayInside::Flex | DisplayInside::Grid
     ) || float_side(style).is_some()
-        || style.clone_overflow_x() != Overflow::Visible
-        || style.clone_overflow_y() != Overflow::Visible
+        || scrolls(style.clone_overflow_x())
+        || scrolls(style.clone_overflow_y())
+        || px_css::paint::is_apart(style)
+        || content_lean(style).is_some()
+}
+
+/// A box whose content does not begin at its top: that of a button is in the middle, and
+/// `align-content` says of any other (css-align-3 section 5.1.1).
+#[derive(Clone, Copy, Debug)]
+struct Leaning {
+    fragment: FragmentId,
+    /// How tall its border box is by what is in it.
+    taken: Au,
+    /// How many halves of what is left are above that.
+    halves: i32,
+    /// What does not fit begins at the top.
+    safe: bool,
+    /// How far down it is by now.
+    by: Au,
+}
+
+impl Leaning {
+    /// How far down it goes in a border box `height` tall.
+    fn of(&self, height: Au) -> Au {
+        let left = height - self.taken;
+        let left = if self.safe { left.max(Au(0)) } else { left };
+        left * self.halves / 2
+    }
+}
+
+/// What `align-content` says of the content of a block container: how many halves of the
+/// room that is left are above it, and whether it stays in what does not hold it. `None` for
+/// `normal`, and where the container is of another kind.
+fn content_lean(style: &ComputedValues) -> Option<(i32, bool)> {
+    use style::values::specified::align::AlignFlags;
+    use style::values::specified::box_::{DisplayInside, DisplayOutside};
+    let said = style.clone_align_content().primary();
+    let value = said.value();
+    if value == AlignFlags::NORMAL {
+        return None;
+    }
+    let display = style.clone_display();
+    let boxed = match display.inside() {
+        DisplayInside::Flow => display.outside() != DisplayOutside::Inline,
+        inside => inside == DisplayInside::FlowRoot,
+    };
+    if !boxed {
+        return None;
+    }
+    let ends = [
+        AlignFlags::END,
+        AlignFlags::FLEX_END,
+        AlignFlags::LAST_BASELINE,
+    ];
+    let shares = [AlignFlags::SPACE_AROUND, AlignFlags::SPACE_EVENLY];
+    let halves = if ends.contains(&value) {
+        2
+    } else if value == AlignFlags::CENTER || shares.contains(&value) {
+        1
+    } else {
+        0
+    };
+    let safe = said.contains(AlignFlags::SAFE)
+        || shares.contains(&value)
+        || value == AlignFlags::LAST_BASELINE
+        || !shows_outside(style) && !said.contains(AlignFlags::UNSAFE);
+    Some((halves, safe))
+}
+
+/// Whether what is in a box and goes past it is seen there.
+fn shows_outside(style: &ComputedValues) -> bool {
+    use style::values::computed::Overflow;
+    style.clone_overflow_x() == Overflow::Visible && style.clone_overflow_y() == Overflow::Visible
 }
 
 /// The content boxes of the elements that `@container` may ask about, in the pixels of a
@@ -6168,8 +6331,10 @@ pub(crate) fn resolve_block_size(
     inner: Au,
 ) -> Option<Au> {
     use style::values::computed::Size;
+    let whole = inner;
     let inner = if is_border_box(style) { inner } else { Au(0) };
     match style.clone_height() {
+        s if is_stretch(&s) => basis.map(|b| stretched(style, b, whole)),
         // `maybe_to_used_value(None)` is exactly this function's semantics: a
         // definite length converts, and a percentage — which has no basis while
         // the containing block's height is auto — returns None, which is the
@@ -6182,6 +6347,19 @@ pub(crate) fn resolve_block_size(
         }
         _ => None,
     }
+}
+
+/// Whether a size is all that the containing block has (css-sizing-4 section 6.1).
+pub(crate) fn is_stretch(size: &style::values::computed::Size) -> bool {
+    use style::values::computed::Size;
+    matches!(size, Size::Stretch | Size::WebkitFillAvailable)
+}
+
+/// How tall the content box is of a box that is as tall as what is around it, which is
+/// `basis` tall, where `around` are its borders and paddings.
+pub(crate) fn stretched(style: &ComputedValues, basis: Au, around: Au) -> Au {
+    let margins = resolve_edges(style, Au(0)).margin.block_sum();
+    (basis - margins - around).max(Au(0))
 }
 
 /// One margin's used value, with `auto` resolving to zero here.

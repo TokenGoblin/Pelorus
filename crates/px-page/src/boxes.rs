@@ -365,6 +365,17 @@ impl Kept {
         sum
     }
 
+    /// The paddings or the margins of an element of which some are shares of what is around
+    /// it, as they came out: left, right, top, bottom.
+    pub fn used_sides(&self, node: NodeId, margins: bool) -> Option<[Au; 4]> {
+        let f = self.place(node)?.of?;
+        let all = match margins {
+            true => self.tree.margin(f),
+            false => self.tree.padding(f),
+        };
+        all.map(|[top, right, bottom, left]| [left, right, top, bottom])
+    }
+
     /// How wide the columns of a grid are, or how tall its rows.
     pub fn tracks(&self, node: NodeId, rows: bool) -> Option<&[Au]> {
         let [columns, down] = self.tree.tracks(self.place(node)?.of?)?;

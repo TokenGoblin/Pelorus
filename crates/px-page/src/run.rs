@@ -412,6 +412,13 @@ impl Live {
             let at = SIDES.iter().position(|side| name.ends_with(side))?;
             return self.used_paddings(node).get(at).copied();
         }
+        if inner && !auto {
+            let laid = self.laid.as_ref()?;
+            let at = SIDES.iter().position(|side| name.ends_with(side))?;
+            if let Some(used) = laid.kept.used_sides(node, true) {
+                return used.get(at).map(|v| crate::boxes::css_px(*v, laid.zoom));
+            }
+        }
         let place = self.value(node, "position");
         let out = matches!(place.as_str(), "absolute" | "fixed");
         if !inner && !out && place != "relative" {
@@ -498,10 +505,6 @@ impl Live {
         })
     }
 
-    fn is_out(&self, node: NodeId) -> bool {
-        matches!(self.value(node, "position").as_str(), "absolute" | "fixed")
-    }
-
     /// The element that a `position: fixed` stays in, where it is not the window.
     fn fixed_in(&self, node: NodeId) -> Option<NodeId> {
         let kept = &self.laid.as_ref()?.kept;
@@ -529,32 +532,19 @@ impl Live {
     /// The paddings of an element as they came out, in the order of [`SIDES`]. A part is one
     /// of the width of what is around it, which may have such paddings itself.
     fn used_paddings(&self, node: NodeId) -> [f64; 4] {
-        let mut chain = Vec::new();
-        let mut next = Some(node);
-        let mut wide = 0.0;
-        while let Some(n) = next {
-            let given = SIDES.map(|side| self.value(n, &format!("padding-{side}")));
-            let parts = given.iter().any(|g| g.contains('%'));
-            if !parts && chain.is_empty() {
-                return given.each_ref().map(|g| part_of(g, 0.0).unwrap_or(0.0));
-            }
-            let Some(b) = self.boxed(n) else { break };
-            let out = self.is_out(n);
-            next = self.holder(n, &b, out).filter(|_| parts);
-            chain.push((given, b.client[2]));
-            if out {
-                wide = next
-                    .and_then(|n| self.boxed(n))
-                    .map_or(0.0, |b| b.client[2]);
-                break;
-            }
+        let laid = self.laid.as_ref();
+        if let Some((l, used)) = laid.and_then(|l| Some((l, l.kept.used_sides(node, false)?))) {
+            return used.map(|v| crate::boxes::css_px(v, l.zoom));
         }
-        let mut used = [0.0; 4];
-        for (given, inside) in chain.iter().rev() {
-            used = given.each_ref().map(|g| part_of(g, wide).unwrap_or(0.0));
-            wide = inside - used[0] - used[1];
-        }
-        used
+        let own = SIDES.map(|side| self.value(node, &format!("padding-{side}")));
+        // Of an inline box they are shares of what the box is in that holds its line.
+        let shares = own.iter().any(|v| v.contains('%'));
+        let around = || {
+            let up = self.holder(node, &self.boxed(node)?, false)?;
+            Some(self.room_in(up)?.0)
+        };
+        let wide = shares.then(around).flatten().unwrap_or(0.0);
+        own.map(|v| part_of(&v, wide).unwrap_or(0.0))
     }
 
     /// Where a box is, laid out as it is now.

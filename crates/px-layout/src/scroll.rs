@@ -699,8 +699,9 @@ impl Facts {
             };
             fact.sticky = style.clone_position() == Position::Sticky;
             let (x, y) = (style.clone_overflow_x(), style.clone_overflow_y());
+            let apart = px_css::paint::shows_inside_only(&style);
             if fragment.node == inputs.viewport_overflow
-                || (x == Overflow::Visible && y == Overflow::Visible)
+                || (x == Overflow::Visible && y == Overflow::Visible && !apart)
             {
                 continue;
             }

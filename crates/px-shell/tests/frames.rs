@@ -1383,9 +1383,10 @@ fn a_page_fills_a_frame_of_its_own_and_hears_of_what_is_pressed_there() {
 #[test]
 fn a_frame_that_was_drawn_empty_shows_what_is_written_into_it_later() {
     let outer = page(
-        "<iframe id=f style='width:200px;height:100px' src=''></iframe><script>f.onload = () => { f.onload = null; setTimeout(() => {\
+        "<script>const go = () => { f.onload = null; setTimeout(() => {\
            const d = f.contentDocument, at_once = [f.contentWindow.innerWidth, f.contentWindow.innerHeight]; d.open(); d.write('<body style=\"background:#f00\">'); d.close();\
-           setTimeout(() => document.title = [at_once, f.contentWindow.innerWidth], 20) }, 50) }</script>",
+           setTimeout(() => document.title = [at_once, f.contentWindow.innerWidth], 20) }, 50) }</script>\
+         <iframe id=f style='width:200px;height:100px' src='' onload='go()'></iframe>",
     );
     let (addr, _) = serve(&[("a.test/", "", &outer)]);
     let mut r = Reader::at(addr, "http://a.test/");

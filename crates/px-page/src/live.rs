@@ -797,10 +797,13 @@ impl Live {
         let view = self.sight_size();
         let Some(laid) = &self.laid else { return };
         if let Some(to) = self.place.take() {
-            // Where a script has put things meanwhile they stay, unless they were elsewhere when
-            // the reader left.
-            if to.document != (0, 0) {
-                self.scroll.document = to.document;
+            // Where a script has put things while the page was read they stay, unless they were
+            // elsewhere when the reader left.
+            if self.arranged || to.document != (0, 0) {
+                self.scroll = Positions {
+                    document: to.document,
+                    ..Positions::default()
+                };
             }
             for (number, x, y) in to.boxes.as_slice() {
                 laid.put_box(*number, (*x, *y), &mut self.scroll);

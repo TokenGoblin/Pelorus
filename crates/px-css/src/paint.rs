@@ -185,6 +185,9 @@ pub struct PaintStyle {
     /// `float` is not `none` (and the box is not absolutely positioned, which
     /// computes `float` to `none` by CSS 2.1 section 9.7).
     pub floated: bool,
+    /// What is in it are items of a flex or grid container, each drawn as a whole
+    /// (css-flexbox-1 section 5.4, css-grid-1 section 17).
+    pub holds_items: bool,
     /// `border-radius` and `corner-shape`, corners in the order top-left,
     /// top-right, bottom-right, bottom-left.
     pub corners: [PaintCorner; 4],
@@ -491,7 +494,7 @@ pub fn collapsed_sides(style: &ComputedValues) -> [CollapsedSide; 4] {
 /// Whether this box is a containing block for its fixed descendants, as well as its
 /// absolutely positioned ones: it has a transform, a perspective or a filter, or
 /// says it will have (css-transforms-1 section 3, filter-effects-1 section 5,
-/// css-will-change-1 section 3). Each of these is a stacking context too. `transform` does not apply to an inline box, and
+/// css-will-change-1 section 3), or `contain` says so. Each of these is a stacking context too. `transform` does not apply to an inline box, and
 /// nothing asks about one.
 #[must_use]
 pub fn contains_fixed(style: &ComputedValues) -> bool {
@@ -511,6 +514,7 @@ pub fn contains_fixed(style: &ComputedValues) -> bool {
             .clone_will_change()
             .bits
             .intersects(WillChangeBits::TRANSFORM | WillChangeBits::PERSPECTIVE)
+        || is_apart(style)
 }
 
 /// All that `translate`, `rotate`, `scale` and `transform` do to a border box of this size, in
@@ -881,6 +885,11 @@ pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
         },
         floated: !matches!(style.clone_float(), Float::None)
             && !matches!(style.clone_position(), Position::Absolute | Position::Fixed),
+        holds_items: matches!(
+            style.clone_display().inside(),
+            style::values::specified::box_::DisplayInside::Flex
+                | style::values::specified::box_::DisplayInside::Grid
+        ),
     }
 }
 
@@ -994,6 +1003,54 @@ pub fn paint_style(dom: Dom<'_>, node: NodeId) -> Option<PaintStyle> {
         }
     }
     Some(paint)
+}
+
+/// What of `contain` holds for a box of this style (css-contain-2 section 2): nothing for an
+/// inline box or a part of a table that is no cell.
+fn contained(style: &ComputedValues) -> style::values::specified::box_::Contain {
+    use style::values::specified::box_::{Contain, DisplayInside, DisplayOutside};
+    let is = style.clone_contain();
+    if is.is_empty() {
+        return is;
+    }
+    let d = style.clone_display();
+    let inline = d.outside() == DisplayOutside::Inline && d.inside() == DisplayInside::Flow;
+    let part = matches!(
+        d.inside(),
+        DisplayInside::TableRow
+            | DisplayInside::TableRowGroup
+            | DisplayInside::TableHeaderGroup
+            | DisplayInside::TableFooterGroup
+            | DisplayInside::TableColumn
+            | DisplayInside::TableColumnGroup
+    );
+    if inline || part { Contain::empty() } else { is }
+}
+
+/// `contain: layout` or `paint`: nothing in the box minds what is outside or is minded there,
+/// so it holds what floats in it and what is fixed (css-contain-2 sections 3.2 and 3.4).
+#[must_use]
+pub fn is_apart(style: &ComputedValues) -> bool {
+    use style::values::specified::box_::Contain;
+    contained(style).intersects(Contain::LAYOUT | Contain::PAINT)
+}
+
+/// `contain: paint`: nothing in the box is seen outside of it.
+#[must_use]
+pub fn shows_inside_only(style: &ComputedValues) -> bool {
+    contained(style).contains(style::values::specified::box_::Contain::PAINT)
+}
+
+/// Whether the box is as wide, and as high, as if there were nothing in it (css-contain-2
+/// section 3.1, css-contain-3 section 3.1).
+#[must_use]
+pub fn sized_as_empty(style: &ComputedValues) -> (bool, bool) {
+    use style::values::specified::box_::Contain;
+    let is = contained(style);
+    (
+        is.contains(Contain::INLINE_SIZE) || is_container(style),
+        is.contains(Contain::BLOCK_SIZE) || is_high_container(style),
+    )
 }
 
 /// Whether `@container` may ask how large the box of an element is.

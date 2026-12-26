@@ -148,27 +148,61 @@ fn resolve_al(flags: AlignFlags, reversed: bool, left: Option<Al>, normal: Al) -
     }
 }
 
-/// Where packing starts and how much extra goes between `n` things, given `free`
-/// space (8.2 and 8.3). What does not fit begins at `start` when it is to be safe, which it
-/// always is around equal gaps (css-align-3, section 4.4).
-fn distribute(al: Al, free: i64, n: usize, safe: bool, start: Al) -> (i64, i64) {
-    let count = i64::try_from(n).unwrap_or(i64::MAX).max(1);
-    let safe = free < 0 && (safe || matches!(al, Al::Around | Al::Evenly));
-    match if safe { start } else { al } {
-        Al::Start | Al::Stretch | Al::Baseline => (0, 0),
-        Al::End => (free, 0),
-        Al::Center => (free / 2, 0),
-        Al::Between if free > 0 && count > 1 => (0, free / (count - 1)),
-        Al::Between => (0, 0),
-        Al::Around if free > 0 => {
-            let space = free / count;
-            (space / 2, space)
+/// How free space goes before and between things (8.2 and 8.3): the one after `k` others
+/// has `(each * k + first) / parts` of it before it. Nothing gets lost by rounding, so the
+/// last of them ends where the room does.
+#[derive(Clone, Copy, Debug)]
+struct Spread {
+    free: i64,
+    each: i64,
+    first: i64,
+    parts: i64,
+}
+
+impl Spread {
+    /// Between `n` things. What does not fit begins at `start` when it is to be safe, which
+    /// it always is around equal gaps (css-align-3, section 4.4).
+    fn new(al: Al, free: i64, n: usize, safe: bool, start: Al) -> Self {
+        let count = i64::try_from(n).unwrap_or(i64::MAX).clamp(1, 1 << 40);
+        let safe = free < 0 && (safe || matches!(al, Al::Around | Al::Evenly));
+        let (each, first, parts) = match if safe { start } else { al } {
+            Al::Start | Al::Stretch | Al::Baseline => (0, 0, 1),
+            Al::End => (0, 1, 1),
+            Al::Center => (0, 1, 2),
+            Al::Between if free > 0 && count > 1 => (1, 0, count - 1),
+            Al::Between => (0, 0, 1),
+            Al::Around if free > 0 => (2, 1, 2 * count),
+            Al::Evenly if free > 0 => (1, 1, count + 1),
+            Al::Around | Al::Evenly => (0, 1, 2),
+        };
+        Self {
+            free,
+            each,
+            first,
+            parts,
         }
-        Al::Evenly if free > 0 => {
-            let space = free / (count + 1);
-            (space, space)
+    }
+
+    /// Of `free`, `n` equal shares.
+    fn shares(free: i64, n: usize) -> Self {
+        Self {
+            free,
+            each: 1,
+            first: 0,
+            parts: i64::try_from(n).unwrap_or(i64::MAX).max(1),
         }
-        Al::Around | Al::Evenly => (free / 2, 0),
+    }
+
+    /// What of it is before the one after `k` others.
+    fn before(self, k: usize) -> i64 {
+        let k = i64::try_from(k).unwrap_or(i64::MAX);
+        let parts = self.each.saturating_mul(k).saturating_add(self.first);
+        mul_div(self.free, parts, self.parts)
+    }
+
+    /// The share after `k` others.
+    fn share(self, k: usize) -> i64 {
+        self.before(k + 1) - self.before(k)
     }
 }
 
@@ -229,7 +263,8 @@ struct Item {
     align: Al,
     /// `safe`: what does not fit begins where the line does.
     safe: bool,
-    /// `overflow: visible`, which is what makes `min-width: auto` content-based.
+    /// Whether what is in it shows outside, along the main axis, which is what makes
+    /// `min-width: auto` content-based.
     visible: bool,
     /// Whether `height` and `min-height` are a word for the height of what is in it.
     by_content: [bool; 2],
@@ -592,8 +627,17 @@ fn read_item(
     let hb = cont.def_h;
     it.ax[0].size = size_of(&style.clone_width(), wb).map(|v| inner(border_box, v, bp_i));
     it.ax[1].size = size_of(&style.clone_height(), hb).map(|v| inner(border_box, v, bp_b));
+    let all = |s: &Size| hb.filter(|_| crate::block::is_stretch(s));
+    let all = |s: &Size| all(s).map(|h| crate::block::stretched(style, h, bp_b));
+    it.ax[1].size = it.ax[1].size.or(all(&style.clone_height()));
     it.ax[0].min = size_of(&style.clone_min_width(), wb).map(|v| inner(border_box, v, bp_i));
-    it.ax[1].min = size_of(&style.clone_min_height(), hb).map(|v| inner(border_box, v, bp_b));
+    // A share of a height that is not known is none, which is not `auto`.
+    it.ax[1].min = match style.clone_min_height() {
+        s @ Size::LengthPercentage(_) => Some(size_of(&s, hb).unwrap_or(Au(0))),
+        s => size_of(&s, hb),
+    }
+    .map(|v| inner(border_box, v, bp_b));
+    it.ax[1].min = it.ax[1].min.or(all(&style.clone_min_height()));
     it.ax[0].max = max_of(&style.clone_max_width(), wb).map(|v| inner(border_box, v, bp_i));
     it.ax[1].max = max_of(&style.clone_max_height(), hb).map(|v| inner(border_box, v, bp_b));
 
@@ -620,13 +664,20 @@ fn read_item(
     let turned = !cont.row && (style.clone_direction() == Reading::Rtl) != cont.rtl;
     let own_side = matches!(own.value(), AlignFlags::SELF_START | AlignFlags::SELF_END);
     let against = cont.against != (turned && own_side);
-    it.align = resolve_al(own, against, None, cont.items_align);
+    let all = match own.value() {
+        AlignFlags::NORMAL => Al::Stretch,
+        _ => cont.items_align,
+    };
+    it.align = resolve_al(own, against, None, all);
     it.safe = match own.value() {
         AlignFlags::AUTO => cont.items_safe,
         _ => own.contains(AlignFlags::SAFE),
     };
-    let shows = |o: Overflow| matches!(o, Overflow::Visible | Overflow::Clip);
-    it.visible = shows(style.clone_overflow_x()) && shows(style.clone_overflow_y());
+    let along = match cont.row {
+        true => style.clone_overflow_x(),
+        false => style.clone_overflow_y(),
+    };
+    it.visible = matches!(along, Overflow::Visible | Overflow::Clip);
 
     // Intrinsic inline sizes are needed by a row for every item's base size and
     // content minimum, and by a column only where the width is not stated.
@@ -983,17 +1034,37 @@ impl FlexState {
             let known = heights.get(i).copied().flatten().and_then(|h| h.first);
             Some(frag.block_offset + known.unwrap_or(frag.size.block))
         });
-        Some(Finished::Done(content, kids, own.unwrap_or(Au(0)), away))
+        let told = |(it, slot): (&Item, &Option<FragmentId>)| {
+            Some(((*slot)?, cont.stated(it).filter(|_| it.node.is_some())?))
+        };
+        Some(Finished::Done(Done {
+            height: content,
+            kids,
+            first: own.unwrap_or(Au(0)),
+            away,
+            told: cont.items.iter().zip(slots).filter_map(told).collect(),
+        }))
     }
 }
 
 /// What [`FlexState::finish`] came to.
 pub(crate) enum Finished {
-    /// Its inner height, what is in it, and its first baseline from the top of its border
-    /// box; and where those that are out of the flow would be.
-    Done(Au, Vec<FragmentId>, Au, Vec<(FragmentId, [Rest; 2])>),
+    Done(Done),
     /// Slots, with the elements in them.
     Again(Vec<(usize, NodeId)>),
+}
+
+/// A flex container whose items are where they go.
+pub(crate) struct Done {
+    /// Its inner height.
+    pub height: Au,
+    pub kids: Vec<FragmentId>,
+    /// Its first baseline, from the top of its border box.
+    pub first: Au,
+    /// Where those that are out of the flow would be.
+    pub away: Vec<(FragmentId, [Rest; 2])>,
+    /// How tall each item is, and whether it may be counted on.
+    pub told: Vec<(FragmentId, Stated)>,
 }
 
 /// How tall the border box of an item is by itself.
@@ -1236,19 +1307,17 @@ fn flex_line(items: &mut [Item], line: &[usize], m: usize, avail: Au, gap: Au) {
                 remaining = scaled;
             }
         }
-        if use_grow {
-            for f in fs.iter_mut().filter(|f| !f.frozen) {
-                f.target = f.base + mul_div(remaining, f.grow, sum_f);
-            }
-        } else {
-            let sum_s: i64 = fs
-                .iter()
-                .filter(|f| !f.frozen)
-                .map(|f| mul_div(f.shrink, f.base, 1))
-                .sum();
-            for f in fs.iter_mut().filter(|f| !f.frozen) {
-                f.target = f.base + mul_div(remaining, mul_div(f.shrink, f.base, 1), sum_s);
-            }
+        let weight = |f: &F| match use_grow {
+            true => f.grow,
+            false => mul_div(f.shrink, f.base, 1),
+        };
+        let all: i64 = fs.iter().filter(|f| !f.frozen).map(weight).sum();
+        let mut so_far = 0;
+        for f in fs.iter_mut().filter(|f| !f.frozen) {
+            // Nothing is lost by rounding.
+            let before = mul_div(remaining, so_far, all);
+            so_far += weight(f);
+            f.target = f.base + mul_div(remaining, so_far, all) - before;
         }
         // Fix min/max violations.
         let clamped: Vec<i64> = fs
@@ -1409,6 +1478,18 @@ fn place(cont: &mut Cont, heights: &[Option<Tall>]) -> (Au, Vec<Option<Spot>>) {
         for line in &lines {
             flex_line(&mut cont.items, line, 1, m_size, cont.main_gap);
         }
+        // How tall a picture is now says how wide it is, if nothing else does.
+        for &i in &flow {
+            let Some(it) = cont.items.get_mut(i) else {
+                continue;
+            };
+            let ax = it.ax[0];
+            let stretched = !cont.wrap && it.align == Al::Stretch && ax.auto_margins() == 0;
+            if let Some((w, h)) = it.shape.filter(|_| ax.size.is_none() && !stretched) {
+                let width = from_raw(mul_div(raw(it.main), w, h));
+                it.cross = clamp_au(width, ax.min.unwrap_or(Au(0)), ax.max);
+            }
+        }
         m_size
     };
 
@@ -1449,29 +1530,25 @@ fn place(cont: &mut Cont, heights: &[Option<Tall>]) -> (Au, Vec<Option<Spot>>) {
     let sum_lines = line_cross.iter().sum::<i64>() + gaps_total;
     let mut free = cross_total - sum_lines;
     if cont.wrap && cont.content == Al::Stretch && free > 0 && n_lines > 0 {
-        let share = free / i64::try_from(n_lines).unwrap_or(1);
-        for lc in &mut line_cross {
-            *lc += share;
+        let shares = Spread::shares(free, n_lines);
+        for (k, lc) in line_cross.iter_mut().enumerate() {
+            *lc += shares.share(k);
         }
         free = cross_total - (line_cross.iter().sum::<i64>() + gaps_total);
     }
-    let (line_start, line_extra) = if cont.wrap {
-        distribute(
-            cont.content,
-            free,
-            n_lines,
-            cont.content_safe,
-            cont.starts[1],
-        )
+    let spread = if cont.wrap {
+        let start = cont.starts[1];
+        Spread::new(cont.content, free, n_lines, cont.content_safe, start)
     } else {
-        (0, 0)
+        Spread::shares(0, 1)
     };
 
     let main_total = raw(main_size);
-    let mut line_pos = line_start;
+    let mut lines_before = 0;
     let lines = cont.lines.clone();
     for (l, line) in lines.iter().enumerate() {
         let lc = line_cross.get(l).copied().unwrap_or(0);
+        let line_pos = lines_before + spread.before(l);
 
         // 9.4 steps 11-14 and 9.6: cross sizes and offsets inside the line.
         let line_phys = if cont.cross_rev {
@@ -1546,27 +1623,31 @@ fn place(cont: &mut Cont, heights: &[Option<Tall>]) -> (Au, Vec<Option<Spot>>) {
         let count = line.len();
         let main_free =
             main_total - outer_sum - gap * i64::try_from(count.saturating_sub(1)).unwrap_or(0);
-        let (start, extra, auto_share) = if autos_total > 0 && main_free > 0 {
-            (0, 0, main_free / i64::try_from(autos_total).unwrap_or(1))
+        let (spread, autos) = if autos_total > 0 && main_free > 0 {
+            (Spread::shares(0, 1), Spread::shares(main_free, autos_total))
         } else {
-            let (s, e) = distribute(
-                cont.justify,
-                main_free,
-                count,
-                cont.justify_safe,
-                cont.starts[0],
-            );
-            (s, e, 0)
+            let start = cont.starts[0];
+            let spread = Spread::new(cont.justify, main_free, count, cont.justify_safe, start);
+            (spread, Spread::shares(0, 1))
         };
 
-        let mut pos = start;
+        let mut before = 0;
+        let mut autos_before = 0;
         for (k, &i) in line.iter().enumerate() {
             let Some(it) = cont.items.get(i) else {
                 continue;
             };
             let ax = it.ax[m];
-            let lo = raw(ax.margin[0].unwrap_or(from_raw(auto_share)));
-            let hi = raw(ax.margin[1].unwrap_or(from_raw(auto_share)));
+            let pos = before + spread.before(k);
+            let [lo, hi] = ax.margin.map(|m| {
+                m.map_or_else(
+                    || {
+                        autos_before += 1;
+                        autos.share(autos_before - 1)
+                    },
+                    raw,
+                )
+            });
             let outer = raw(it.main + ax.bp) + lo + hi;
             let phys_outer = if cont.main_rev {
                 main_total - pos - outer
@@ -1574,7 +1655,7 @@ fn place(cont: &mut Cont, heights: &[Option<Tall>]) -> (Au, Vec<Option<Spot>>) {
                 pos
             };
             let main_pos = phys_outer + lo;
-            pos += outer + gap + extra;
+            before += outer + gap;
 
             let cross_pos = cross_off.get(k).copied().unwrap_or(0);
             let (at_x, at_y) = if cont.row {
@@ -1595,7 +1676,7 @@ fn place(cont: &mut Cont, heights: &[Option<Tall>]) -> (Au, Vec<Option<Spot>>) {
                 });
             }
         }
-        line_pos += lc + cross_gap + line_extra;
+        lines_before += lc + cross_gap;
     }
 
     // Absolutely positioned children: out of flow, at the content origin plus
