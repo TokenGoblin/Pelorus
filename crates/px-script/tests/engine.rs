@@ -1245,3 +1245,92 @@ fn a_function_says_all_of_its_text() {
         "x=>`a${1}` x=>x`a${1}b` x=>/a/g x=>x=>`${x}`",
     );
 }
+
+/// What goes through an iterator lets go of it once, however it is left: by a throw, `break`,
+/// `return` or a generator's `return()`, and also when the letting go throws. A page could end its
+/// own process before, by catching what an iterator throws in the middle of a loop.
+#[test]
+fn an_iterator_is_let_go_of_once() {
+    let js = |body: &str| {
+        format!(
+            r#"(() => {{
+            const log = [], t = x => log.push(x);
+            const I = (n, c, bad) => {{ let i = 0; return {{
+                [Symbol.iterator]() {{ return this }},
+                next() {{ t(n + i); if (bad === i) throw n; return {{ done: i >= c, value: i++ }} }},
+                return() {{ t(n + "<"); if (bad === "end") throw n; return {{}} }} }} }};
+            {body}
+            return log.join(" ") }})()"#
+        )
+    };
+    let all = [
+        // An iterator that is done is not asked again.
+        ("const [a, b, , ...c] = I('A', 1); t(c.length)", "A0 A1 0"),
+        // What throws in a pattern leaves the loop around it as it was.
+        (
+            "for (const x of I('A', 2)) { try { const [a, b] = I('B', 3, 1) } catch (e) { t('c' + e) } }",
+            "A0 B0 B1 cB A1 B0 B1 cB A2",
+        ),
+        (
+            "for (const x of I('A', 1)) { try { const [...b] = I('B', 3, 1) } catch (e) { t('c' + e) } }",
+            "A0 B0 B1 cB A1",
+        ),
+        // So does what throws as an inner loop is left.
+        (
+            "for (const x of I('A', 2)) { try { for (const y of I('B', 3, 'end')) break } catch (e) { t('c' + e) } }",
+            "A0 B0 B< cB A1 B0 B< cB A2",
+        ),
+        (
+            "for (const x of I('A', 1)) { try { out: for (const y of I('B', 3, 'end')) { \
+             try { for (const z of I('C', 3)) break out } catch { t('no') } } } catch (e) { t('c' + e) } }",
+            "A0 B0 C0 C< B< cB A1",
+        ),
+        // A generator that is told to return leaves all of its loops.
+        (
+            "function* g() { for (const x of I('A', 2)) for (const k in { q: 1 }) for (const y of I('B', 2)) { \
+             try { yield y } finally { t('f') } } } for (const v of g()) break; \
+             const h = g(); h.next(); t(JSON.stringify(h.return(7))); t(h.next().done)",
+            "A0 B0 f B< A< A0 B0 f B< A< {\"value\":7,\"done\":true} true",
+        ),
+        (
+            "function* g() { for (const x of I('A', 3)) { yield* [5, 6] } } const h = g(); h.next(); \
+             t(JSON.stringify(h.return(4)))",
+            "A0 A< {\"value\":4,\"done\":true}",
+        ),
+    ];
+    for (body, expected) in all {
+        check(&js(body), expected);
+    }
+}
+
+/// `eval` in a method sees the names around the method. It got others, or ended the process.
+#[test]
+fn eval_in_a_method_sees_what_is_around_it() {
+    check(
+        r#"(() => { let a = "A", b = "B", c = "C";
+          const o = { get x() { return eval("b") }, y(q) { return eval("a + b + c + q") } };
+          class Z { static s = eval("b + c"); #p = () => eval("c"); p() { return this.#p() }
+            static { let q = 1; this.t = () => eval("b + q") } }
+          return [o.x, o.y(1), Z.s, new Z().p(), Z.t()].join() })()"#,
+        "B,ABC1,BC,C,B1",
+    );
+}
+
+/// Nothing is written to a name before its `let`.
+#[test]
+fn a_name_is_not_written_before_it_is_there() {
+    for body in [
+        "v = 1; let v",
+        "{ ({ v } = { v: 1 }); let v }",
+        "for (let v of [v = 1]);",
+        "for (v of [1]); let v",
+        "'use strict'; for (nobody of [1]);",
+    ] {
+        check(
+            &format!(
+                "(function () {{ try {{ (function () {{ {body} }})() }} catch (e) {{ return e.name }} }})()"
+            ),
+            "ReferenceError",
+        );
+    }
+}

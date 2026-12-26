@@ -1,5 +1,5 @@
 use crate::{
-    Context, JsExpect, JsResult,
+    Context, JsExpect, JsResult, JsValue,
     builtins::{
         Array,
         iterable::{IteratorRecord, create_iter_result_object},
@@ -167,6 +167,85 @@ impl Operation for IteratorNext {
     const NAME: &'static str = "IteratorNext";
     const INSTRUCTION: &'static str = "INST - IteratorNext";
     const COST: u8 = 6;
+}
+
+/// `IteratorStep` implements the Opcode Operation for `Opcode::IteratorStep`
+///
+/// Operation:
+///  - Calls the `next` method of an iterator that is not done. It stays where it is.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct IteratorStep;
+
+impl IteratorStep {
+    /// Is there a value?
+    #[inline(always)]
+    fn step(context: &mut Context) -> JsResult<bool> {
+        let iterators = &mut context.vm.frame_mut().iterators;
+        let iterator = iterators
+            .last_mut()
+            .expect("iterator stack should have at least an iterator");
+        if iterator.done() {
+            return Ok(false);
+        }
+        if iterator.step_plainly() {
+            return Ok(!iterator.done());
+        }
+        let mut iterator = iterators
+            .pop()
+            .expect("iterator stack should have at least an iterator");
+        let done = iterator.step(context);
+        context.vm.frame_mut().iterators.push(iterator);
+        done.map(|done| !done)
+    }
+
+    #[inline(always)]
+    pub(crate) fn operation((): (), context: &mut Context) -> JsResult<()> {
+        Self::step(context).map(|_| ())
+    }
+}
+
+impl Operation for IteratorStep {
+    const NAME: &'static str = "IteratorStep";
+    const INSTRUCTION: &'static str = "INST - IteratorStep";
+    const COST: u8 = 6;
+}
+
+/// `IteratorStepValue` implements the Opcode Operation for `Opcode::IteratorStepValue`
+///
+/// Operation:
+///  - The same, and gets the value, `undefined` once it is done.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct IteratorStepValue;
+
+impl IteratorStepValue {
+    #[inline(always)]
+    pub(crate) fn operation(dst: RegisterOperand, context: &mut Context) -> JsResult<()> {
+        let mut value = JsValue::undefined();
+        if IteratorStep::step(context)? {
+            let last = context.vm.frame().iterators.last();
+            if let Some(plain) = last.and_then(IteratorRecord::plain_value) {
+                value = plain;
+            } else {
+                let mut iterator = context
+                    .vm
+                    .frame_mut()
+                    .iterators
+                    .pop()
+                    .expect("iterator on the call frame must exist");
+                let got = iterator.value(context);
+                context.vm.frame_mut().iterators.push(iterator);
+                value = got?;
+            }
+        }
+        context.vm.set_register(dst.into(), value);
+        Ok(())
+    }
+}
+
+impl Operation for IteratorStepValue {
+    const NAME: &'static str = "IteratorStepValue";
+    const INSTRUCTION: &'static str = "INST - IteratorStepValue";
+    const COST: u8 = 8;
 }
 
 /// `IteratorFinishAsyncNext` implements the Opcode Operation for `Opcode::IteratorFinishAsyncNext`.
@@ -376,7 +455,7 @@ impl IteratorToArray {
 
         let mut values = Vec::new();
 
-        loop {
+        while !iterator.done() {
             let done = match iterator.step(context) {
                 Ok(done) => done,
                 Err(err) => {

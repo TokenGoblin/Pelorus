@@ -236,9 +236,10 @@ impl ByteCompiler<'_> {
                 } else {
                     self.bytecode.emit_move(value.variable(), dst.variable());
                 }
-                self.close_active_iterators();
-
-                self.return_value(value);
+                // What it is in ends as it does for any `yield`.
+                self.bytecode.emit_set_accumulator(value.variable());
+                self.register_allocator.dealloc(value);
+                self.bytecode.emit_re_throw();
 
                 self.patch_jump(throw_method_undefined);
 

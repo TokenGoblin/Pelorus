@@ -132,6 +132,8 @@ impl Gives {
 pub(crate) struct Handler {
     pub(crate) start: Address,
     pub(crate) end: Address,
+    /// Where to go. It may be past the end: a part of the statement can have another handler.
+    pub(crate) address: Address,
     pub(crate) environment_count: u32,
     /// Is it for the statements of a `try`? What an expression left on the stack goes then.
     pub(crate) is_statement: bool,
@@ -140,7 +142,7 @@ pub(crate) struct Handler {
 impl Handler {
     /// Get the handler address.
     pub(crate) const fn handler(&self) -> Address {
-        self.end
+        self.address
     }
 
     /// Check if the provided `pc` is contained in the handler range.
@@ -895,6 +897,7 @@ impl CodeBlock {
             }
             Instruction::IteratorDone { dst }
             | Instruction::IteratorValue { dst }
+            | Instruction::IteratorStepValue { dst }
             | Instruction::IteratorResult { dst }
             | Instruction::IteratorToArray { dst }
             | Instruction::IteratorStackEmpty { dst }
@@ -958,6 +961,7 @@ impl CodeBlock {
             | Instruction::PopEnvironment
             | Instruction::IncrementLoopIteration
             | Instruction::IteratorNext
+            | Instruction::IteratorStep
             | Instruction::SuperCallDerived
             | Instruction::CallSpread
             | Instruction::NewSpread
@@ -1020,9 +1024,7 @@ impl CodeBlock {
             | Instruction::Reserved53
             | Instruction::Reserved54
             | Instruction::Reserved55
-            | Instruction::Reserved56
-            | Instruction::Reserved57
-            | Instruction::Reserved58 => unreachable!("Reserved opcodes are unreachable"),
+            | Instruction::Reserved56 => unreachable!("Reserved opcodes are unreachable"),
         }
     }
 }

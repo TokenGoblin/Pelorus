@@ -1976,6 +1976,19 @@ generate_opcodes! {
     /// - Iterator Stack: `iterator` **=>** `iterator`
     IteratorNext,
 
+    /// The same for a pattern: nothing is asked of an iterator that is done, and it stays where
+    /// it is when it throws.
+    ///
+    /// - Iterator Stack: `iterator` **=>** `iterator`
+    IteratorStep,
+
+    /// The same, and gets the value, `undefined` once it is done.
+    ///
+    /// - Registers:
+    ///   - Output: dst
+    /// - Iterator Stack: `iterator` **=>** `iterator`
+    IteratorStepValue { dst: RegisterOperand },
+
     /// Updates the result of the currently active iterator.
     /// - Registers (inout)
     ///  - result: `JsValue` (in), `bool` (out) with the `done` value of the iterator.
@@ -2264,10 +2277,6 @@ generate_opcodes! {
     Reserved55 => Reserved,
     /// Reserved [`Opcode`].
     Reserved56 => Reserved,
-    /// Reserved [`Opcode`].
-    Reserved57 => Reserved,
-    /// Reserved [`Opcode`].
-    Reserved58 => Reserved,
     /// Store an object with the properties whose values are in the registers from `first`.
     ///
     /// - Operands:

@@ -103,6 +103,13 @@ Nothing on our side of the engine can put these right.
    `1 ** NaN`, `10 ** 25`, rounding of two that are as near in `toPrecision` and
    `toExponential`, and `BigInt("1_000")`.
 
+   And 40,000 made-up programs. Those that make functions out of texts lost what they say of
+   themselves. An iterator that throws in the middle of a pattern, or as a loop over it is
+   left, took the iterator of the loop around it along: the next turn of that loop ended the
+   process, so any page could end its own. A generator that is told to `return` did not let go
+   of what its loops go through. `eval` in a method got other names than those around it, or
+   ended the process too. A write to a name before its `let` was let through.
+
 The mistakes are not reported to the makers of Boa or of `regress` yet. That speaks for the owner in public,
 so it waits for the owner's word.
 
@@ -125,8 +132,8 @@ so it waits for the owner's word.
 - Every new version of Boa costs work to merge. That is the price.
 - cargo-vet treats the copies like the published crates: nobody has audited them, and the
   exemptions say so.
-- Left as it is, being rare: some uses of a name before its `let` do not throw, an assignment
-  to a function expression's own name in strict code does not throw, and a program whose text
+- Left as it is, being rare: a name that another `case` of the same `switch` declares can be
+  read before it is there, and a program whose text
   has 10,000 brackets inside each other brings its process down.
 
 ## Verification
