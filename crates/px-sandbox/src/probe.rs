@@ -191,6 +191,8 @@ pub const ESCAPES: &[&str] = &[
     "signal_group",
     "call_of_another_kind",
     "call_to_come",
+    "clock_of_peer",
+    "read_terminal",
 ];
 
 /// One escape attempt and what the kernel answered.
@@ -262,8 +264,7 @@ pub fn escape_attempts() -> EscapeReport {
     };
 
     let mut attempts = Vec::with_capacity(ESCAPES.len());
-    // SAFETY: getppid(2) takes no arguments and cannot fail.
-    let parent = unsafe { libc::getppid() };
+    let parent = i32::try_from(crate::gpu_linux::parent()).unwrap_or(1);
     let pid = std::process::id();
 
     // ---- the filesystem: read, enumerate, write -----------------------------
@@ -526,6 +527,26 @@ pub fn escape_attempts() -> EscapeReport {
     // but zeros.
     let later = unsafe { libc::syscall(1999, 0, 0, 0, 0, 0, 0) };
     attempts.push(raw("call_to_come", later));
+    // How much time another process has used: everybody may ask, and it tells that it is there
+    // and when it is busy.
+    let mut used = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: clock_gettime(2) writes one timespec, and `used` is one that lives for the call.
+    let clock = unsafe {
+        libc::syscall(
+            libc::SYS_clock_gettime,
+            ((!parent) << 3) | 2,
+            std::ptr::addr_of_mut!(used),
+        )
+    };
+    attempts.push(raw("clock_of_peer", clock));
+    // Where it writes what went wrong may be a terminal, which others type into. Nothing is
+    // read: the kernel is only asked whether it could be.
+    // SAFETY: read(2) of no bytes writes nothing, so that the null pointer is not followed.
+    let typed = unsafe { libc::read(2, std::ptr::null_mut(), 0) };
+    attempts.push(raw("read_terminal", typed as i64));
 
     EscapeReport {
         landlock_abi: crate::gpu_linux::landlock_in_force(),
@@ -914,6 +935,7 @@ mod tests {
             "memory_to_run",
             "memory_file",
             "signal_group",
+            "clock_of_peer",
         ] {
             assert!(find(works).succeeded, "unconfined, {works} should work");
         }

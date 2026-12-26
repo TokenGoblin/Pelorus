@@ -58,6 +58,17 @@ use crate::{allow_linux, linux};
 /// The Landlock ABI that this process confined itself with. It cannot ask the kernel afterwards.
 static ENFORCED: AtomicU32 = AtomicU32::new(0);
 
+/// Who started this process, as it was before it confined itself: it cannot ask that either.
+static PARENT: AtomicU32 = AtomicU32::new(0);
+
+#[cfg(feature = "testing")]
+pub(crate) fn parent() -> u32 {
+    match PARENT.load(Ordering::Relaxed) {
+        0 => std::os::unix::process::parent_id(),
+        id => id,
+    }
+}
+
 /// What [`enter`] confined this process with, or what the kernel would offer.
 #[cfg(feature = "testing")]
 pub(crate) fn landlock_in_force() -> u32 {
@@ -198,9 +209,11 @@ pub(crate) fn enter(read_only: &[PathBuf]) -> Result<Entered, PolicyError> {
     let failed = |rung, detail| PolicyError::Failed { rung, detail };
 
     require_single_threaded()?;
+    leave_behind()?;
 
     // Everything that allocates or reads a file happens before the first
     // restriction lands, because after it neither is possible.
+    let parent = std::os::unix::process::parent_id();
     let program = allow_linux::build(std::process::id())?;
     let grants = open_grants(read_only)?;
 
@@ -215,6 +228,7 @@ pub(crate) fn enter(read_only: &[PathBuf]) -> Result<Entered, PolicyError> {
 
     linux::install_filter(&program)?;
     ENFORCED.store(abi, Ordering::Relaxed);
+    PARENT.store(parent, Ordering::Relaxed);
 
     // Behavioural self-check. Not authority, which is the broker's, and
     // verified from outside, but a process that finds the door still open
@@ -245,6 +259,44 @@ pub(crate) fn enter(read_only: &[PathBuf]) -> Result<Entered, PolicyError> {
             "after the profile, open failed for a reason other than denial",
         )),
     }
+}
+
+/// What a process was given by accident: descriptors that whoever started the browser had open,
+/// a terminal, and a copy of its memory on the disk when it ends badly.
+fn leave_behind() -> Result<(), PolicyError> {
+    use std::io::IsTerminal;
+    let failed = |detail| PolicyError::Failed {
+        rung: Rung::Seccomp,
+        detail,
+    };
+    // SAFETY: close_range(2) touches no memory. This runs first in `main`, with one thread, when
+    // the program owns no descriptor besides the first three: nothing is closed that a value
+    // here refers to.
+    let closed = unsafe { libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32) };
+    if closed != 0 {
+        return Err(failed("what was left open could not be closed"));
+    }
+    // What is written to a terminal is also a language that terminals obey. Who works on the
+    // browser wants to read what went wrong.
+    if !cfg!(debug_assertions) && std::io::stderr().is_terminal() {
+        use std::os::fd::AsRawFd;
+        let nothing = std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/null")
+            .map_err(|_| failed("there is no /dev/null"))?;
+        // SAFETY: dup2(2) takes two descriptors that are open, `nothing` for the call and 2
+        // from the start on, and makes the second stand for what the first does. No value owns
+        // descriptor 2; `std` writes to it by its number.
+        if unsafe { libc::dup2(nothing.as_raw_fd(), 2) } != 2 {
+            return Err(failed("the terminal could not be let go of"));
+        }
+    }
+    // SAFETY: prctl(2) with PR_SET_DUMPABLE takes one number and three that are ignored, and
+    // touches no memory.
+    if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } != 0 {
+        return Err(failed("the process could still be written to the disk"));
+    }
+    Ok(())
 }
 
 fn require_single_threaded() -> Result<(), PolicyError> {
@@ -382,7 +434,10 @@ fn apply_landlock(abi: u32, grants: &[Grant]) -> Result<(), PolicyError> {
 ///
 /// Pure over the text of `/proc/<pid>/status`, so it is tested with every
 /// shape of that file (old kernels, partial confinement, hostile spellings).
-pub(crate) fn judge_status(status: &str) -> Result<Vec<Rung>, &'static str> {
+///
+/// A child has the filters of who started it too, and a container or a service manager may have
+/// given the browser some: `inherited` is how many it has itself.
+pub(crate) fn judge_status(status: &str, inherited: u32) -> Result<Vec<Rung>, &'static str> {
     let field = |name: &str| -> Option<&str> {
         status
             .lines()
@@ -396,10 +451,21 @@ pub(crate) fn judge_status(status: &str) -> Result<Vec<Rung>, &'static str> {
         return Err("the kernel does not report seccomp in filter mode");
     }
     match field("Seccomp_filters").and_then(|value| value.parse::<u32>().ok()) {
-        Some(count) if count >= 2 => Ok(vec![Rung::NoNewPrivs, Rung::Seccomp]),
+        Some(count) if count >= inherited.saturating_add(2) => {
+            Ok(vec![Rung::NoNewPrivs, Rung::Seccomp])
+        }
         Some(_) => Err("fewer than two seccomp filters are installed: stage two is not in place"),
         None => Err("the kernel does not report the filter count, so stage two cannot be verified"),
     }
+}
+
+/// How many filters a process has. A kernel that does not say so does not say it of the child
+/// either, which is refused for that.
+fn filters(status: &str) -> u32 {
+    let count = status
+        .lines()
+        .find_map(|line| line.strip_prefix("Seccomp_filters:"));
+    count.and_then(|c| c.trim().parse().ok()).unwrap_or(0)
 }
 
 /// Read the kernel's view of `pid` and judge it. See the module documentation.
@@ -410,7 +476,11 @@ pub(crate) fn verify_pid(pid: u32) -> Result<Vec<Rung>, PolicyError> {
             detail: "the process's confinement could not be read from the kernel",
         }
     })?;
-    judge_status(&text).map_err(|detail| PolicyError::Failed {
+    let own = std::fs::read_to_string("/proc/self/status").map_err(|_| PolicyError::Failed {
+        rung: Rung::Seccomp,
+        detail: "the browser's own filters could not be counted",
+    })?;
+    judge_status(&text, filters(&own)).map_err(|detail| PolicyError::Failed {
         rung: Rung::Seccomp,
         detail,
     })
@@ -477,9 +547,15 @@ mod tests {
     #[test]
     fn a_status_with_both_stages_is_verified() {
         assert_eq!(
-            judge_status(GOOD),
+            judge_status(GOOD, 0),
             Ok(vec![Rung::NoNewPrivs, Rung::Seccomp])
         );
+        // The browser itself was started under a filter, which its children have too.
+        assert_eq!(filters("Seccomp_filters:\t1\n"), 1);
+        assert_eq!(filters("Seccomp:\t0\n"), 0);
+        assert!(judge_status(GOOD, 1).is_err());
+        let three = GOOD.replace("filters:\t2", "filters:\t3");
+        assert!(judge_status(&three, 1).is_ok());
     }
 
     #[test]
@@ -509,7 +585,7 @@ mod tests {
             ("NoNewPrivs:\t1\nSeccomp:\t2\n", "cannot be verified"),
             ("", "no_new_privs"),
         ] {
-            let error = judge_status(bad).expect_err(bad);
+            let error = judge_status(bad, 0).expect_err(bad);
             assert!(error.contains(why), "{bad:?} gave {error}");
         }
     }
@@ -518,6 +594,6 @@ mod tests {
     #[test]
     fn a_lookalike_field_does_not_satisfy_the_check() {
         let forged = "XNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t2\n";
-        assert!(judge_status(forged).is_err());
+        assert!(judge_status(forged, 0).is_err());
     }
 }

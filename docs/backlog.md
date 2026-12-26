@@ -1270,6 +1270,9 @@ built"). Left:
     not narrowed any further than the switched-off window system does.
   - **Landlock is best effort for the content process** (no Landlock on the kernel: stage two
     is seccomp alone, still verified by the filter count). The ladder floor is unchanged.
+  - **A page can start threads without end** (ADR 129): 3,000 were made on one small stack. Each
+    takes memory of the kernel's that `RLIMIT_AS` does not count, and one of the processes that
+    the reader may have at all. `pids.max` of a cgroup would hold it.
   - The user-namespace rung (mount/PID/network isolation) and cgroup membership are still
     not applied by `spawn`; the grandchild-orphan case in `SandboxedChild::kill` stays open.
   - Clipboard: Linux has none without a display; a display-server connection is the

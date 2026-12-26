@@ -17,11 +17,18 @@
 //! The filter sees the numbers that a call is made with, and not what they point at.
 //!
 //! - `mmap` and `mprotect` with `PROT_EXEC`: no memory is ever made to be run. There is no JIT
-//!   (invariant 6), and what the loader mapped is mapped before this.
+//!   (invariant 6), and what the loader mapped is mapped before this. `madvise` gives memory back
+//!   and guards stacks, and does nothing that shows outside.
+//! - `read` is for the pipe it was given to read from, and `write` for the two to write to. The
+//!   last of those is often a terminal, which can be read as well as written.
+//! - The clocks are the machine's and its own. Every process has one that others can read, which
+//!   tells who is there and when they are busy.
 //! - `clone` makes threads of this process and nothing else. `clone3` hands its flags over in
 //!   memory, where a filter cannot read them, so it is answered as by a kernel that does not
 //!   have it (`ENOSYS`), and libc uses `clone`.
 //! - `tgkill` for this very process: that is how it aborts.
+//! - `sched_getaffinity` for itself. For another process it is answered as by a kernel without
+//!   it, because libc asks for one thread of its own and takes that answer.
 //! - `prctl` names a thread and reads the state of the sandbox.
 //! - `futex` without the operations that hand priorities on, which nothing here uses and which
 //!   had their share of holes.
@@ -55,8 +62,15 @@ const PROT_EXEC: u32 = 4;
 const CLONE_THREAD: u32 = 0x0001_0000;
 /// Every namespace there is a flag for (the one of time is in the bits of the signal that says
 /// that a child ended, of which a thread has none), and to be traced, to be waited for, and to be
-/// a child of the parent.
-const CLONE_NEVER: u32 = 0x7E02_0000 | 0xFF | 0x0000_2000 | 0x0000_4000 | 0x0000_8000;
+/// a child of the parent. A thread can have a descriptor of its own too, which nobody needs.
+const CLONE_NEVER: u32 = 0x7E02_0000 | 0xFF | 0x1000 | 0x2000 | 0x4000 | 0x8000;
+/// `MAP_HUGETLB` and `MAP_GROWSDOWN`.
+const MAP_NEVER: u32 = 0x0004_0000 | 0x0000_0100;
+/// The clocks that are nobody's: what day it is, how long the machine runs, and what this
+/// process and thread used.
+const CLOCKS: &[u32] = &[0, 1, 2, 3, 4, 5, 6, 7];
+/// To take memory back, now or when it is short; in large pages or not; and guards for stacks.
+const ADVICE: &[u32] = &[4, 8, 14, 15, 102, 103];
 /// `FUTEX_PRIVATE_FLAG` and `FUTEX_CLOCK_REALTIME`, which go with an operation.
 const FUTEX_FLAGS: u32 = 128 | 256;
 /// Wait, wake, requeue, compare and requeue, wake with an operation, and wait and wake by bits.
@@ -70,12 +84,16 @@ enum When {
     Always,
     /// None of these bits is set.
     Without(u32, u32),
-    /// All of the first is set and nothing of the second.
+    /// None of these bits is set in the one argument, nor of those in the other.
+    WithoutBoth((u32, u32), (u32, u32)),
+    /// The first bit is set and nothing of the second.
     With(u32, u32, u32),
     /// Once these bits are taken off it is one of those.
     OneOf(u32, u32, &'static [u32]),
     /// It is this one.
     Is(u32, u32),
+    /// It is nothing. Otherwise the answer is as from a kernel that does not have the call.
+    Own(u32),
     /// Both arguments are nothing at all, in all of their 64 bits.
     Nothing(u32, u32),
     /// It is answered as by a kernel that does not have it.
@@ -107,22 +125,25 @@ fn rules(own: u32) -> Vec<Rule> {
             When::OneOf(1, !FUTEX_FLAGS, FUTEX_OPERATIONS),
         ),
         // The two pipes it was given, and what it says to the terminal.
-        always(libc::SYS_read),
-        always(libc::SYS_write),
-        always(libc::SYS_readv),
-        always(libc::SYS_writev),
+        when(libc::SYS_read, When::Is(0, 0)),
+        when(libc::SYS_write, When::OneOf(0, u32::MAX, &[1, 2])),
+        when(libc::SYS_readv, When::Is(0, 0)),
+        when(libc::SYS_writev, When::OneOf(0, u32::MAX, &[1, 2])),
         // Memory.
         when(libc::SYS_mprotect, When::Without(2, PROT_EXEC)),
-        when(libc::SYS_mmap, When::Without(2, PROT_EXEC)),
+        when(
+            libc::SYS_mmap,
+            When::WithoutBoth((2, PROT_EXEC), (3, MAP_NEVER)),
+        ),
         always(libc::SYS_munmap),
         always(libc::SYS_mremap),
-        always(libc::SYS_madvise),
+        when(libc::SYS_madvise, When::OneOf(2, u32::MAX, ADVICE)),
         always(libc::SYS_brk),
         // Clocks, where the kernel does not answer without being called.
-        always(libc::SYS_clock_nanosleep),
+        when(libc::SYS_clock_nanosleep, When::OneOf(0, u32::MAX, CLOCKS)),
         always(libc::SYS_nanosleep),
-        always(libc::SYS_clock_gettime),
-        always(libc::SYS_clock_getres),
+        when(libc::SYS_clock_gettime, When::OneOf(0, u32::MAX, CLOCKS)),
+        when(libc::SYS_clock_getres, When::OneOf(0, u32::MAX, CLOCKS)),
         always(libc::SYS_gettimeofday),
         always(libc::SYS_restart_syscall),
         always(libc::SYS_getrandom),
@@ -133,7 +154,7 @@ fn rules(own: u32) -> Vec<Rule> {
         always(libc::SYS_rseq),
         always(libc::SYS_gettid),
         always(libc::SYS_getpid),
-        always(libc::SYS_sched_getaffinity),
+        when(libc::SYS_sched_getaffinity, When::Own(0)),
         always(libc::SYS_sched_yield),
         when(
             libc::SYS_prctl,
@@ -200,10 +221,19 @@ fn verdict(when: &When) -> Vec<SockFilter> {
         When::Always => vec![ALLOW],
         When::Unknown => vec![UNKNOWN],
         When::Without(argument, bits) => vec![low(*argument), any_of(*bits, 1, 0), ALLOW, REFUSE],
-        When::With(argument, all, none) => vec![
+        When::WithoutBoth((one, bits), (two, others)) => vec![
+            low(*one),
+            any_of(*bits, 3, 0),
+            low(*two),
+            any_of(*others, 1, 0),
+            ALLOW,
+            REFUSE,
+        ],
+        When::Own(argument) => vec![low(*argument), equal(0, 0, 1), ALLOW, UNKNOWN],
+        When::With(argument, bit, none) => vec![
             low(*argument),
             any_of(*none, 2, 0),
-            any_of(*all, 0, 1),
+            any_of(*bit, 0, 1),
             ALLOW,
             REFUSE,
         ],
@@ -370,6 +400,49 @@ mod tests {
                 assert_eq!(asks(number, [0, 4096, high, 0x22, 0, 0]), fine, "{prot}");
             }
         }
+        let map = |flags: u64| asks(libc::SYS_mmap, [0, 4096, 3, flags, 0, 0]);
+        assert!(map(0x22) && map(0x2_0022) && map(0x32) && map(0x28));
+        assert!(!map(0x4_0022) && !map(0x122));
+        let advice = |a: u64| asks(libc::SYS_madvise, [0, 4096, a, 0, 0, 0]);
+        assert!(advice(4) && advice(8) && advice(102));
+        // To hand memory to the disk, to share what is the same, and to call it broken.
+        assert!(!advice(21) && !advice(12) && !advice(100) && !advice(101) && !advice(9));
+    }
+
+    #[test]
+    fn sandbox_allow_list_no_other_process_is_asked_about() {
+        for number in [
+            libc::SYS_clock_gettime,
+            libc::SYS_clock_getres,
+            libc::SYS_clock_nanosleep,
+        ] {
+            assert!(asks(number, [0; 6]) && asks(number, [1, 0, 0, 0, 0, 0]));
+            // The clock of the first process, and of a thread.
+            for of in [1i32, 4711] {
+                let clock = ((!of) << 3) | 2;
+                assert!(!asks(number, [clock as u32 as u64, 0, 0, 0, 0, 0]));
+                assert!(!asks(number, [i64::from(clock | 4) as u64, 0, 0, 0, 0, 0]));
+            }
+        }
+        let cores = libc::SYS_sched_getaffinity as u32;
+        assert_eq!(answer(cores, [0; 6]), SECCOMP_RET_ALLOW);
+        assert_eq!(
+            answer(cores, [1, 0, 0, 0, 0, 0]),
+            SECCOMP_RET_ERRNO | ENOSYS
+        );
+    }
+
+    #[test]
+    fn sandbox_allow_list_only_the_pipes_are_read_and_written() {
+        for number in [libc::SYS_read, libc::SYS_readv] {
+            assert!(asks(number, [0; 6]));
+            assert!(!asks(number, [1, 0, 0, 0, 0, 0]) && !asks(number, [2, 0, 0, 0, 0, 0]));
+            assert!(!asks(number, [3, 0, 0, 0, 0, 0]));
+        }
+        for number in [libc::SYS_write, libc::SYS_writev] {
+            assert!(asks(number, [1, 0, 0, 0, 0, 0]) && asks(number, [2, 0, 0, 0, 0, 0]));
+            assert!(!asks(number, [0; 6]) && !asks(number, [3, 0, 0, 0, 0, 0]));
+        }
     }
 
     #[test]
@@ -390,6 +463,7 @@ mod tests {
             0x4000_0000,    // CLONE_NEWNET
             0x0000_0080,    // CLONE_NEWTIME
             0x0000_2000,    // CLONE_PTRACE
+            0x0000_1000,    // CLONE_PIDFD
         ] {
             assert!(!clone(0x003D_0F00 | more), "{more:#x}");
         }
