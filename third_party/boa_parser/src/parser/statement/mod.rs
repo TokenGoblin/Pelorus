@@ -197,8 +197,7 @@ where
                 cursor.advance(interner);
                 Ok(ast::Statement::Empty)
             }
-            TokenKind::IdentifierName(_)
-            | TokenKind::Keyword((Keyword::Await | Keyword::Yield, _)) => {
+            name if name.may_be_name() => {
                 // Labelled Statement check
                 cursor.set_goal(InputElement::Div);
                 let tok = cursor.peek(1, interner)?;
@@ -431,7 +430,10 @@ where
                 .parse(cursor, interner)
                 .map(ast::StatementListItem::from),
             TokenKind::Keyword((Keyword::Let, false))
-                if allowed_token_after_let(cursor.peek(1, interner)?) =>
+                if {
+                    cursor.set_goal(InputElement::Div);
+                    allowed_token_after_let(cursor.peek(1, interner)?)
+                } =>
             {
                 Declaration::new(self.allow_yield, self.allow_await)
                     .parse(cursor, interner)
@@ -440,6 +442,7 @@ where
             // `using` is a word like any other, unless a name follows it on the same line.
             TokenKind::Keyword((Keyword::Using, false))
                 if {
+                    cursor.set_goal(InputElement::Div);
                     // A line may end before it.
                     let next = if cursor.peek_is_line_terminator(0, interner).or_abrupt()? {
                         2
@@ -449,16 +452,7 @@ where
                     cursor.peek_no_skip_line_term(next, interner)?
                 }
                     .is_some_and(|next| {
-                        matches!(next.kind(), TokenKind::IdentifierName(_))
-                            || matches!(next.kind(), TokenKind::Keyword((
-                                Keyword::Await
-                                | Keyword::Yield
-                                | Keyword::Let
-                                | Keyword::Async
-                                | Keyword::Of
-                                | Keyword::Using,
-                                _,
-                            )))
+                        next.kind().may_be_name()
                     }) =>
             {
                 Declaration::new(self.allow_yield, self.allow_await)
@@ -482,6 +476,7 @@ where
                     .map(ast::StatementListItem::from)
             }
             TokenKind::Keyword((Keyword::Async, false)) => {
+                cursor.set_goal(InputElement::Div);
                 let skip_n = if cursor.peek_is_line_terminator(0, interner).or_abrupt()? {
                     2
                 } else {
@@ -755,6 +750,17 @@ where
                     "object binding pattern",
                     interner,
                 )?;
+            } else {
+                // One after another needs a comma.
+                let next = cursor.peek(0, interner).or_abrupt()?;
+                if next.kind() != &TokenKind::Punctuator(Punctuator::CloseBlock) {
+                    return Err(Error::expected(
+                        [",".to_owned(), Punctuator::CloseBlock.to_string()],
+                        next.to_string(interner),
+                        next.span(),
+                        "object binding pattern",
+                    ));
+                }
             }
         }
     }
@@ -967,6 +973,17 @@ where
                     patterns.push(ArrayPatternElement::Elision);
                 } else {
                     last_elision_or_first = true;
+                }
+            } else {
+                // One after another needs a comma.
+                let next = cursor.peek(0, interner).or_abrupt()?;
+                if next.kind() != &TokenKind::Punctuator(Punctuator::CloseBracket) {
+                    return Err(Error::expected(
+                        [",".to_owned(), Punctuator::CloseBracket.to_string()],
+                        next.to_string(interner),
+                        next.span(),
+                        "array binding pattern",
+                    ));
                 }
             }
         }

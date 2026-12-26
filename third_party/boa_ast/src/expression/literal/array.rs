@@ -66,7 +66,7 @@ impl ArrayLiteral {
                 bindings.push(ArrayPatternElement::Elision);
                 continue;
             };
-            match expr {
+            match expr.target_in_pattern() {
                 Expression::Identifier(ident) => {
                     if strict && *ident == Sym::ARGUMENTS {
                         return None;
@@ -78,7 +78,7 @@ impl ArrayLiteral {
                     });
                 }
                 Expression::Spread(spread) => {
-                    match spread.target() {
+                    match spread.target().target_in_pattern() {
                         Expression::Identifier(ident) => {
                             bindings.push(ArrayPatternElement::SingleNameRest { ident: *ident });
                         }

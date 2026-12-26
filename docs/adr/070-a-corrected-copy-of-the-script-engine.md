@@ -110,6 +110,11 @@ Nothing on our side of the engine can put these right.
    of what its loops go through. `eval` in a method got other names than those around it, or
    ended the process too. A write to a name before its `let` was let through.
 
+   And 70,000 made-up texts, which are programs or are not, went to both parsers. Refused were
+   `of => of.x` and `async => 1`, where a word is a name, a `;` that ends the statement of an
+   `if` or a `do` from the start of the next line, and `[(a)] = b`. What is still refused is a
+   call that something is assigned to, `f() = 1`. That can be read and throws when it is run.
+
 The mistakes are not reported to the makers of Boa or of `regress` yet. That speaks for the owner in public,
 so it waits for the owner's word.
 

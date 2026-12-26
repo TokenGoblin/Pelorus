@@ -1,5 +1,4 @@
 use crate::{
-    lexer::{Token, TokenKind},
     parser::{
         AllowAwait, AllowYield, ParseResult, TokenParser,
         cursor::{Cursor, SemicolonResult},
@@ -7,7 +6,7 @@ use crate::{
     },
     source::ReadChar,
 };
-use boa_ast::{Keyword, Punctuator, statement::Return};
+use boa_ast::{Keyword, statement::Return};
 use boa_interner::Interner;
 
 /// Return statement parsing
@@ -48,8 +47,8 @@ where
         cursor.expect((Keyword::Return, false), "return statement", interner)?;
 
         if let SemicolonResult::Found(tok) = cursor.peek_semicolon(interner)? {
-            if tok.map(Token::kind) == Some(&TokenKind::Punctuator(Punctuator::Semicolon)) {
-                cursor.advance(interner);
+            if tok.is_some() {
+                cursor.expect_semicolon("return statement", interner)?;
             }
 
             return Ok(Return::new(None));

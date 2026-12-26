@@ -256,8 +256,20 @@ where
     ) -> ParseResult<()> {
         match self.peek_semicolon(interner)? {
             SemicolonResult::Found(Some(tk)) => match *tk.kind() {
-                TokenKind::Punctuator(Punctuator::Semicolon) | TokenKind::LineTerminator => {
+                TokenKind::Punctuator(Punctuator::Semicolon) => {
                     let _next = self.buffered_lexer.next(false, interner)?;
+                    Ok(())
+                }
+                TokenKind::LineTerminator => {
+                    let _next = self.buffered_lexer.next(false, interner)?;
+                    // One at the start of the next line is this statement's. If it were not, an
+                    // `else` or a `while` after it would have no `if` and no `do`.
+                    self.set_goal(InputElement::RegExp);
+                    if self.peek(0, interner)?.is_some_and(|next| {
+                        next.kind() == &TokenKind::Punctuator(Punctuator::Semicolon)
+                    }) {
+                        self.advance(interner);
+                    }
                     Ok(())
                 }
                 _ => Ok(()),

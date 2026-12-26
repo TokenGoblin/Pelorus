@@ -1334,3 +1334,43 @@ fn a_name_is_not_written_before_it_is_there() {
         );
     }
 }
+
+/// Words that are names in most places are names there: what makes programs small calls things
+/// `of`, too.
+#[test]
+fn words_that_can_be_names_are_names() {
+    check(
+        "[(of => of + 1)(1), (async => async + 1)(2), [3].map(of => of), \
+          (() => { of: for (;;) { async: for (;;) break of } return 4 })(), \
+          (() => { var async = 8, b = 2, g = 1; return async / b / g })(), \
+          (() => { var let_ = 0; class A { async\n e() { return 5 } } return new A().e() })()].join()",
+        "2,3,3,4,4,5",
+    );
+    for bad in [
+        "let [a b] = c",
+        "let [a...b] = c",
+        "let {a b} = c",
+        "let [[a]b] = c",
+    ] {
+        let js = format!(
+            "(() => {{ try {{ new Function('{bad}') }} catch (e) {{ return e.name }} }})()"
+        );
+        check(&js, "SyntaxError");
+    }
+}
+
+/// A statement can end with a `;` at the start of the next line. An `else` after it is still
+/// the one of its `if`.
+#[test]
+fn a_statement_can_end_on_the_next_line() {
+    check(
+        "(a => { let r = 0; if (a) r = 1\n;else r = 2\n; do r++\n;while (r < 5)\n for (;;) { if (a) break\n;else continue\n;}\n\
+          if (!a) return 0\n;else return r\n\n;})(1)",
+        "5",
+    );
+    check(
+        "(() => { let a, b, c, o = {}; [(a), ...(o.x)] = [1, 2]; ({ q: (b), r: (o.y) } = { q: 3, r: 4 }); \
+        return [a, b, o.x, o.y].join() })()",
+        "1,3,2,4",
+    );
+}
