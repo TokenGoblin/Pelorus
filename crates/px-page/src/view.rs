@@ -312,6 +312,11 @@ impl View {
         }
     }
 
+    /// It is in the window that a page of its origin opened by this number.
+    pub(crate) fn is_near(&mut self, to: Option<(PageId, u32)>) {
+        self.load.near = to;
+    }
+
     /// The page that a script made in a frame of another before the window knew of it.
     pub(crate) fn adopt(&mut self, mut scripts: Scripts) {
         let (kept, base) = (self.live.page, self.live.res.base.take());

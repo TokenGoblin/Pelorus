@@ -91,6 +91,9 @@ pub struct Place<'a> {
     pub origin: Option<&'a String>,
     pub within: Option<&'a px_ipc::page::Within>,
     pub opened: Option<&'a str>,
+    /// Who opened its window, by which number, when the two may do with each other what they
+    /// like.
+    pub near: Option<(PageId, u32)>,
     pub is_worker: bool,
 }
 
@@ -144,6 +147,11 @@ impl Scripts {
             let of = place.within.and_then(|w| w.of);
             if let Some((around, frame)) = of.and_then(|of| kin::around(&means.kin, of)) {
                 host.is_within(around, Some(frame));
+            }
+            if let Some((by, window)) = place.near
+                && let Some(by) = kin::scripts_of(&means.kin, by)
+            {
+                host.is_opened_by(by, Some(window));
             }
             if let Some(page) = live.page {
                 kin::has_scripts(&means.kin, page, host.around());

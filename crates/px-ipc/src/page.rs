@@ -1020,8 +1020,9 @@ pub enum ToPage {
         top: i32,
         high: i32,
     },
-    /// The page that is opened next with the number `opens` is the empty one that this page made
-    /// for the window that it opened ([`FromPage::Open`]), by the number it gave that.
+    /// The page that is opened next with the number `opens` goes into the window that this page
+    /// opened ([`FromPage::Open`]), by the number it gave that, and is of its origin: the two may
+    /// do with each other what they like. The first is the empty one that this page has made.
     Near {
         /// The page.
         page: PageId,

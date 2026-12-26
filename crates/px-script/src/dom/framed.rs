@@ -14,7 +14,7 @@ use boa_engine::{Context, JsResult, JsValue};
 use px_dom::NodeId;
 
 use super::host::{self, FramedLocation, FramedWindow, Window, WindowOrFramedWindow, rt};
-use super::{Ask, H, Kind, Page, R, clone, dom, key, parcel, ports};
+use super::{Ask, H, Kind, Page, R, boa, clone, dom, key, parcel, ports};
 
 /// A window, as a page can say which.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -384,27 +384,44 @@ impl host::FramedWindowHost for Page {
     }
 }
 
+/// The window that a place is of.
+fn window_of(at: H<FramedLocation>) -> H<FramedWindow> {
+    let kind = match Kind::of(at.index()) {
+        Some(Kind::AroundPlace) => Kind::AroundWindow,
+        Some(Kind::KnownPlace) => Kind::KnownWindow,
+        Some(Kind::OpenedPlace) => Kind::OpenedWindow,
+        Some(Kind::OpenerPlace) => Kind::OpenerWindow,
+        _ => Kind::InnerWindow,
+    };
+    let index = kind.only::<FramedWindow>().index() | (at.index() & super::NUMBER);
+    rt::Handle::new(index, at.generation())
+}
+
+impl Page {
+    /// The page that is in a window, if this one may do with it what it likes.
+    fn page_there(&mut self, at: H<FramedLocation>) -> Option<Rc<RefCell<Page>>> {
+        let window = window_of(at);
+        let number = self.reach_by(window.index(), window.generation().get())?;
+        boa::host_numbered::<Page>(number)
+    }
+
+    /// Where another window is. A page that sent the reader elsewhere to sign in looks at this
+    /// until they are back.
+    pub(super) fn address_there(&mut self, at: H<FramedLocation>) -> R<String> {
+        match self.page_there(at) {
+            Some(p) => Ok(p.borrow().address.clone()),
+            None => not_ours(),
+        }
+    }
+}
+
 impl host::FramedLocationHost for Page {
     fn href(&mut self, this: H<FramedLocation>) -> R<String> {
-        // Scripts wait for the window to be somewhere else by looking at this.
-        let is_opened = Kind::of(this.index()) == Some(Kind::OpenedPlace);
-        if is_opened && self.is_empty_window(this.index() & super::NUMBER) {
-            return Ok("about:blank".to_owned());
-        }
-        not_ours()
+        self.address_there(this)
     }
 
     fn set_href(&mut self, this: H<FramedLocation>, value: String) -> R<()> {
-        let n = this.index() & super::NUMBER;
-        let kind = match Kind::of(this.index()) {
-            Some(Kind::AroundPlace) => Kind::AroundWindow,
-            Some(Kind::KnownPlace) => Kind::KnownWindow,
-            Some(Kind::OpenedPlace) => Kind::OpenedWindow,
-            Some(Kind::OpenerPlace) => Kind::OpenerWindow,
-            _ => Kind::InnerWindow,
-        };
-        let index = kind.only::<FramedWindow>().index() | n;
-        let to = whom::<FramedWindow>(rt::Handle::new(index, this.generation()))?;
+        let to = whom(window_of(this))?;
         let Some(address) = self.resolve(&value) else {
             return dom("SyntaxError", "that is not an address");
         };
@@ -412,7 +429,23 @@ impl host::FramedLocationHost for Page {
         Ok(())
     }
 
+    fn assign(&mut self, this: H<FramedLocation>, url: String) -> R<()> {
+        self.set_href(this, url)
+    }
+
     fn replace(&mut self, this: H<FramedLocation>, url: String) -> R<()> {
         self.set_href(this, url)
     }
+
+    fn reload(&mut self, this: H<FramedLocation>) -> R<()> {
+        match self.page_there(this) {
+            Some(p) => {
+                p.borrow_mut().ask(Ask::Reload);
+                Ok(())
+            }
+            None => not_ours(),
+        }
+    }
+
+    super::url::all_address_parts!(FramedLocation);
 }

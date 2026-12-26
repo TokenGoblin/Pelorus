@@ -83,6 +83,20 @@ impl Shell {
         })
     }
 
+    /// Who has opened the window that a page comes into, when that is of its origin and keeps
+    /// what it keeps in the same place: then the two may reach into each other.
+    pub(super) fn near_in(&self, tab: usize, page: &Arrived) -> Option<Near> {
+        let opened = self.tabs.get(tab)?.opened.as_ref()?;
+        let d = self.docs.get(&opened.by)?;
+        let own = page.from.as_ref()?.origin()?;
+        let is_like = d.from.as_ref()?.origin()? == own && d.site == page.site;
+        (is_like && !page.failed).then(|| Near {
+            by: opened.by.page(),
+            number: opened.number,
+            group: d.group,
+        })
+    }
+
     /// The pages that wait for each other: what one says the other is to hear at once.
     pub(super) fn linked(&self) -> Vec<DocId> {
         let mut out = Vec::new();
@@ -99,7 +113,12 @@ impl Shell {
     /// closed by a page.
     pub(super) fn close_for(&mut self, by: DocId, whom: Whom) {
         let tab = match whom {
-            Whom::Own => self.tabs.iter().find(|t| t.doc == Some(by)).map(|t| t.id),
+            // Also one that has had enough before it could be seen.
+            Whom::Own => {
+                let comes = |t: &super::TabState| t.loading.as_ref()?.doc;
+                let is = |t: &&super::TabState| t.doc == Some(by) || comes(t) == Some(by);
+                self.tabs.iter().find(is).map(|t| t.id)
+            }
             Whom::Opened(n) => {
                 let d = self.docs.get(&by);
                 d.and_then(|d| d.opened.get(&n)).copied()

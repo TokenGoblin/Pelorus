@@ -100,6 +100,8 @@ pub(crate) enum AddressOf {
     Link(H<host::Element>),
     /// The page.
     Here,
+    /// The page in another window.
+    Window(H<host::FramedLocation>),
 }
 
 impl From<H<host::URL>> for AddressOf {
@@ -122,6 +124,11 @@ impl From<H<host::Location>> for AddressOf {
         AddressOf::Here
     }
 }
+impl From<H<host::FramedLocation>> for AddressOf {
+    fn from(h: H<host::FramedLocation>) -> Self {
+        AddressOf::Window(h)
+    }
+}
 impl AddressOf {
     pub fn of(h: impl Into<AddressOf>) -> Self {
         h.into()
@@ -136,7 +143,7 @@ impl Page {
         }
     }
 
-    fn whole_address(&self, of: AddressOf) -> R<Option<Url>> {
+    fn whole_address(&mut self, of: AddressOf) -> R<Option<Url>> {
         Ok(match of {
             AddressOf::Url(k) => Some(self.address(k)?.url.clone()),
             AddressOf::Link(h) => {
@@ -145,10 +152,11 @@ impl Page {
                 href.and_then(|h| self.resolve_url(&h))
             }
             AddressOf::Here => Url::parse(&self.address).ok(),
+            AddressOf::Window(h) => Url::parse(&self.address_there(h)?).ok(),
         })
     }
 
-    pub fn read_part(&self, of: AddressOf, read: impl Fn(&Url) -> String) -> R<String> {
+    pub fn read_part(&mut self, of: AddressOf, read: impl Fn(&Url) -> String) -> R<String> {
         if let Some(u) = self.whole_address(of)? {
             return Ok(read(&u));
         }
@@ -176,6 +184,7 @@ impl Page {
                 self.go_to(u, false);
                 Ok(())
             }
+            AddressOf::Window(h) => host::FramedLocationHost::set_href(self, h, u.into()),
         }
     }
 

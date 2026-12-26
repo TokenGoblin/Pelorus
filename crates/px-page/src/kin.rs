@@ -89,6 +89,11 @@ pub(crate) fn is_gone(kin: &Kin, page: PageId) {
     drop(gone);
 }
 
+/// The number of the scripts of a page.
+pub(crate) fn scripts_of(kin: &Kin, page: PageId) -> Option<u32> {
+    *kin.borrow().pages.get(&page)?.around.first()?
+}
+
 /// Who is around a page that is in this frame, and the frame.
 pub(crate) fn around(
     kin: &Kin,
@@ -181,12 +186,13 @@ pub(crate) fn blank_window(
         origin: Some(&origin),
         within: None,
         opened: Some(name),
+        near: None,
         is_worker: false,
     };
     let mut scripts = Scripts::new(&mut inner, &place, "UTF-8", means)?;
     let made = scripts.host().number();
     scripts.host_mut().is_blank();
-    scripts.host_mut().is_opened_by(by);
+    scripts.host_mut().is_opened_by(by, None);
     scripts.lend(&mut inner);
     means.kin.borrow_mut().made.push(Made {
         of,
@@ -234,6 +240,7 @@ pub(crate) fn blank(
         origin: Some(&origin),
         within: Some(&within),
         opened: None,
+        near: None,
         is_worker: false,
     };
     let mut scripts = Scripts::new(&mut inner, &place, "UTF-8", means)?;

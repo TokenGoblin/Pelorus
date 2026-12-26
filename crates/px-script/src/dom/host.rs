@@ -8700,8 +8700,42 @@ pub trait FramedLocationHost {
     fn href(&mut self, this: rt::Handle<FramedLocation>) -> rt::HostResult<USVString>;
     /// Setter for `href`.
     fn set_href(&mut self, this: rt::Handle<FramedLocation>, value: USVString) -> rt::HostResult<()>;
+    /// Getter for `origin`.
+    fn origin(&mut self, this: rt::Handle<FramedLocation>) -> rt::HostResult<USVString>;
+    /// Getter for `protocol`.
+    fn protocol(&mut self, this: rt::Handle<FramedLocation>) -> rt::HostResult<USVString>;
+    /// Setter for `protocol`.
+    fn set_protocol(&mut self, this: rt::Handle<FramedLocation>, value: USVString) -> rt::HostResult<()>;
+    /// Getter for `host`.
+    fn host(&mut self, this: rt::Handle<FramedLocation>) -> rt::HostResult<USVString>;
+    /// Setter for `host`.
+    fn set_host(&mut self, this: rt::Handle<FramedLocation>, value: USVString) -> rt::HostResult<()>;
+    /// Getter for `hostname`.
+    fn hostname(&mut self, this: rt::Handle<FramedLocation>) -> rt::HostResult<USVString>;
+    /// Setter for `hostname`.
+    fn set_hostname(&mut self, this: rt::Handle<FramedLocation>, value: USVString) -> rt::HostResult<()>;
+    /// Getter for `port`.
+    fn port(&mut self, this: rt::Handle<FramedLocation>) -> rt::HostResult<USVString>;
+    /// Setter for `port`.
+    fn set_port(&mut self, this: rt::Handle<FramedLocation>, value: USVString) -> rt::HostResult<()>;
+    /// Getter for `pathname`.
+    fn pathname(&mut self, this: rt::Handle<FramedLocation>) -> rt::HostResult<USVString>;
+    /// Setter for `pathname`.
+    fn set_pathname(&mut self, this: rt::Handle<FramedLocation>, value: USVString) -> rt::HostResult<()>;
+    /// Getter for `search`.
+    fn search(&mut self, this: rt::Handle<FramedLocation>) -> rt::HostResult<USVString>;
+    /// Setter for `search`.
+    fn set_search(&mut self, this: rt::Handle<FramedLocation>, value: USVString) -> rt::HostResult<()>;
+    /// Getter for `hash`.
+    fn hash(&mut self, this: rt::Handle<FramedLocation>) -> rt::HostResult<USVString>;
+    /// Setter for `hash`.
+    fn set_hash(&mut self, this: rt::Handle<FramedLocation>, value: USVString) -> rt::HostResult<()>;
+    /// Operation.
+    fn assign(&mut self, this: rt::Handle<FramedLocation>, url: USVString) -> rt::HostResult<()>;
     /// Operation.
     fn replace(&mut self, this: rt::Handle<FramedLocation>, url: USVString) -> rt::HostResult<()>;
+    /// Operation.
+    fn reload(&mut self, this: rt::Handle<FramedLocation>) -> rt::HostResult<()>;
 }
 
 /// Interface `Performance`, exposed in Window.

@@ -160,8 +160,10 @@ impl Host {
             let means = self.means(page);
             let of = opening.within.as_ref().and_then(|w| w.of);
             let made = of.and_then(|of| crate::kin::taken(&self.kin, of));
+            let near = self.near.take().filter(|n| n.1 == page);
+            let near = near.map(|(by, _, number)| (by, number));
             let made = made.or_else(|| {
-                let (by, _, number) = self.near.take().filter(|n| n.1 == page)?;
+                let (by, number) = near?;
                 crate::kin::taken_window(&self.kin, by, number)
             });
             if let Some(of) = of {
@@ -170,6 +172,7 @@ impl Host {
                 crate::kin::has_come(&self.kin, page, of);
             }
             let mut view = View::new(page, opening, primary, means);
+            view.is_near(near);
             if let Some(made) = made {
                 let mut made = Some(made);
                 self.pages.values_mut().for_each(View::lend);

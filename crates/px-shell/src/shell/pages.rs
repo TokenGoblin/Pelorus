@@ -449,11 +449,13 @@ impl Shell {
 
     /// A page has come for a tab: hand it to a process, and wait until it can be shown.
     pub(super) fn arrive(&mut self, tab: usize, page: Arrived) {
+        let opened = self.still_opened(tab, page.from.as_deref());
+        let near = opened.as_ref().and_then(|_| self.near_in(tab, &page));
+        let near = page.near.or(near);
         let id = self.new_doc_id();
         let Some(t) = self.tabs.get_mut(tab) else {
             return;
         };
-        let near = page.near;
         let group = near.map_or(t.id.0, |n| n.group);
         let home = page.home(group);
         let of = t.id;
@@ -490,10 +492,12 @@ impl Shell {
             let dark = self.theme == px_ui::theme::Theme::Dark;
             body = px_pages::in_window(own, dark, self.net.is_private()).into_bytes();
         }
-        opening.opened = self.still_opened(tab, page.from.as_deref());
+        opening.opened = opened;
         let (asks, more) = (page.asks, page.more);
         let mut doc = Doc::new(of, page, load);
         doc.group = group;
+        // One that is put aside would still be what the other finds there.
+        doc.may_keep &= near.is_none();
         self.docs.insert(id, doc);
         if let Some(asks) = asks {
             self.asks_who(id, asks);

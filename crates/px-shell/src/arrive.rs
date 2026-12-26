@@ -41,11 +41,11 @@ pub struct Arrived {
     pub asks: Option<Asks>,
     /// It is written in the page around it (`srcdoc`), so it has no address.
     pub written: bool,
-    /// It is the empty page that this one has made for a window that it opened.
+    /// It is in the window that this one opened, and of its origin.
     pub near: Option<Near>,
 }
 
-/// Who has made a page that comes: by which number, and of which tab its process is.
+/// Who has opened the window of a page: by which number, and of which tab its process is.
 #[derive(Clone, Copy, Debug)]
 pub struct Near {
     pub by: PageId,

@@ -1208,6 +1208,81 @@ fn a_page_fills_the_window_that_it_has_opened_and_sends_it_on() {
     assert_eq!(r.address(), "http://a.test/thanks");
 }
 
+/// "Sign in with": another site sends the reader back to a page of the shop's own, in the window
+/// that the shop opened for it. That page calls the shop's, or the shop's has looked where it is
+/// all the time.
+#[test]
+fn a_page_of_the_same_site_in_an_opened_window_is_reached_and_reaches_back() {
+    let shop = "<title>shop</title><a id=calls>in</a><a id=looks style='position:absolute;top:100px'>\
+        in</a><a id=again style='position:absolute;top:150px'>in</a><b id=n></b><script>\
+        const said = []; const note = x => { said.push(x); document.title = said.join(' ') };\
+        window.signedIn = (who, w) => { note(who + (w.opener.document === document)); return 'thanks' };\
+        calls.onclick = () => window.open('//b.test/in?calls', 'in');\
+        looks.onclick = () => { const w = window.open('//b.test/in?looks'); let no = 0;\
+          const t = setInterval(() => { try { const l = w.location;\
+            if (l.pathname != '/looks') return; clearInterval(t);\
+            note([l.hash, l.href, String(l), l.origin, no > 0, w.document.body.id, w.token].join());\
+            w.close(); note(w.closed) } catch (e) { no++ } }, 5) };\
+        again.onclick = () => window.open('/again');</script>";
+    let on = "<title>in</title><script>setTimeout(() => location = '//a.test/' + location.search.slice(1) + '#t=1', 40)\
+        </script>";
+    let (addr, log) = serve(&[
+        ("a.test/", "", &page(shop)),
+        ("b.test/in?calls", "", on),
+        ("b.test/in?looks", "", on),
+        (
+            "a.test/calls",
+            "",
+            "<title>x</title><script>document.title = opener.signedIn(location.hash, window) + \
+             opener.document.title + opener.location.pathname</script>",
+        ),
+        (
+            "a.test/looks",
+            "",
+            "<body id=here><script>token = 5</script>",
+        ),
+        (
+            "a.test/again",
+            "",
+            "<script>opener.location.reload(); close()</script>",
+        ),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    let to_first = |r: &mut Reader| {
+        let first = r.shell.tab_ids()[0];
+        r.shell.apply(px_ui::input::AppRequest::ActivateTab(first));
+        r.settle();
+    };
+    r.click(5, 5);
+    std::thread::sleep(Duration::from_millis(60));
+    r.settle();
+    assert_eq!(r.tabs().0, ["#t=1true", "thanks#t=1true/"]);
+    to_first(&mut r);
+    r.click(5, 105);
+    for _ in 0..200 {
+        if r.tabs().0[0].ends_with("true") && r.tabs().0.len() == 2 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        r.settle();
+    }
+    let at = "http://a.test/looks#t=1";
+    let looked = format!("#t=1,{at},{at},http://a.test,true,here,5 true");
+    assert_eq!(
+        r.tabs().0,
+        [format!("#t=1true {looked}"), "thanks#t=1true/".into()]
+    );
+    r.click(5, 155);
+    assert_eq!(r.tabs().0, ["shop", "thanks#t=1true/"]);
+    let asked = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|a| *a == "a.test/")
+        .count();
+    assert_eq!(asked, 2);
+}
+
 #[test]
 fn a_page_behind_another_is_still_heard() {
     let shop = "<title>shop</title><a id=go>in</a><script>go.onclick = () => {\

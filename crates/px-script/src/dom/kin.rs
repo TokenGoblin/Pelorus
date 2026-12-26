@@ -50,9 +50,9 @@ pub(crate) struct Kin {
     frames: HashMap<NodeId, u32>,
     /// Those of them with a page that is there only until another comes.
     early: HashSet<NodeId>,
-    /// The empty pages in the windows that this one opened, by the numbers of those.
+    /// The pages in the windows that this one opened, by the numbers of those.
     opened: HashMap<u32, u32>,
-    /// The page that opened the window of this one, which was empty.
+    /// The page that opened the window of this one.
     opener: Option<u32>,
     /// Reads what scripts write into the page once that is there.
     writer: Option<Reader>,
@@ -164,12 +164,6 @@ impl Page {
             inner.borrow_mut().stores.clone_from(&self.stores);
         }
         boa::let_reach();
-    }
-
-    /// Whether the empty page is still in a window that this page opened.
-    pub(super) fn is_empty_window(&self, number: u32) -> bool {
-        let made = self.kin.opened.get(&number);
-        made.is_some_and(|n| boa::global_of(*n).is_some())
     }
 
     /// Whether what is written into the page is read here and now, and not as a new page: a
@@ -561,11 +555,16 @@ impl crate::Host {
         }
     }
 
-    /// This page is in the window that a script of that one has opened, and is empty.
-    pub fn is_opened_by(&mut self, number: u32) {
-        if let Some(p) = self.page() {
-            p.borrow_mut().kin.opener = Some(number);
+    /// This page is in a window that a script of that one has opened, and is of its origin.
+    /// `window` is the number of that window there, if that one is to know.
+    pub fn is_opened_by(&mut self, by: u32, window: Option<u32>) {
+        let Some(p) = self.page() else { return };
+        let own = p.borrow().kin.number;
+        p.borrow_mut().kin.opener = Some(by);
+        if let (Some(window), Some(by)) = (window, boa::host_numbered::<Page>(by)) {
+            by.borrow_mut().kin.opened.insert(window, own);
         }
+        boa::let_reach();
     }
 
     /// This page is in others, from the inside out: these are the numbers of those of its

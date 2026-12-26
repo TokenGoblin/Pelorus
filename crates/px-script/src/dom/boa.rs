@@ -7554,12 +7554,165 @@ fn framedlocation_set_href<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx:
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn framedlocation_get_origin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_get_origin::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::origin(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn framedlocation_get_protocol<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_get_protocol::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::protocol(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn framedlocation_set_protocol<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_set_protocol::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::set_protocol(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn framedlocation_get_host<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_get_host::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::host(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn framedlocation_set_host<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_set_host::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::set_host(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn framedlocation_get_hostname<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_get_hostname::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::hostname(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn framedlocation_set_hostname<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_set_hostname::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::set_hostname(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn framedlocation_get_port<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_get_port::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::port(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn framedlocation_set_port<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_set_port::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::set_port(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn framedlocation_get_pathname<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_get_pathname::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::pathname(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn framedlocation_set_pathname<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_set_pathname::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::set_pathname(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn framedlocation_get_search<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_get_search::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::search(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn framedlocation_set_search<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_set_search::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::set_search(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn framedlocation_get_hash<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_get_hash::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::hash(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn framedlocation_set_hash<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_set_hash::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::set_hash(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn framedlocation_assign<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_assign::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::assign(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn framedlocation_replace<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_replace::<H>, this, args); }
     let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
     let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::replace(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn framedlocation_reload<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_reload::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::reload(h, this))?;
     let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
     Ok(r)
@@ -27025,7 +27178,18 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     protos.insert(FramedLocation::NAME, o_framedlocation.clone());
     ctors.insert(FramedLocation::NAME, o_framedlocation_ctor.clone());
     def_accessor(ctx, &o_framedlocation, "href", Some(native(framedlocation_get_href::<H>)), Some(native(framedlocation_set_href::<H>)))?;
+    def_method(ctx, &o_framedlocation, "toString", framedlocation_get_href::<H>, 0)?;
+    def_accessor(ctx, &o_framedlocation, "origin", Some(native(framedlocation_get_origin::<H>)), None)?;
+    def_accessor(ctx, &o_framedlocation, "protocol", Some(native(framedlocation_get_protocol::<H>)), Some(native(framedlocation_set_protocol::<H>)))?;
+    def_accessor(ctx, &o_framedlocation, "host", Some(native(framedlocation_get_host::<H>)), Some(native(framedlocation_set_host::<H>)))?;
+    def_accessor(ctx, &o_framedlocation, "hostname", Some(native(framedlocation_get_hostname::<H>)), Some(native(framedlocation_set_hostname::<H>)))?;
+    def_accessor(ctx, &o_framedlocation, "port", Some(native(framedlocation_get_port::<H>)), Some(native(framedlocation_set_port::<H>)))?;
+    def_accessor(ctx, &o_framedlocation, "pathname", Some(native(framedlocation_get_pathname::<H>)), Some(native(framedlocation_set_pathname::<H>)))?;
+    def_accessor(ctx, &o_framedlocation, "search", Some(native(framedlocation_get_search::<H>)), Some(native(framedlocation_set_search::<H>)))?;
+    def_accessor(ctx, &o_framedlocation, "hash", Some(native(framedlocation_get_hash::<H>)), Some(native(framedlocation_set_hash::<H>)))?;
+    def_method(ctx, &o_framedlocation, "assign", framedlocation_assign::<H>, 1)?;
     def_method(ctx, &o_framedlocation, "replace", framedlocation_replace::<H>, 1)?;
+    def_method(ctx, &o_framedlocation, "reload", framedlocation_reload::<H>, 0)?;
     // FramedWindow
     let o_framedwindow = make_proto(ctx, "FramedWindow", None)?;
     let o_framedwindow_ctor = make_constructor(ctx, "FramedWindow", illegal_constructor, 0, &o_framedwindow, None)?;

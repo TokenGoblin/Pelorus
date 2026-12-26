@@ -1,4 +1,4 @@
-# 130 — An empty window is the page's that opened it
+# 130 — Windows of one site reach into each other
 
 - **Status:** Accepted
 - **Date:** 2026-12-26
@@ -13,6 +13,11 @@ that take payments for them write "please wait" into it and send it on once they
 Bills to be printed are written into one as well. Here such a window was one of nobody's: whoever
 reached into it got a `SecurityError` in the middle of paying, and what came after that line never
 ran.
+
+"Sign in with" has the same need at its end. The other site sends the reader back to a page of
+the shop's own, in the window that the shop opened, and that page calls a function of the shop's
+(`opener.signedIn(…)`), or the shop has looked every moment at where the window is
+(`w.location`) until it could read it.
 
 By the standard the empty document of a window has the origin of whoever opened it, and the two
 do with each other what they like. For the empty page of a frame that is so since ADR 093.
@@ -32,8 +37,13 @@ do with each other what they like. For the empty page of a frame that is so sinc
 4. **It ends when something comes into the window.** That is a page of its own, in a process of
    its own, and the two have messages from there on (ADR 087). Scripts hold a window and not the
    page in it, so they find what is there now.
-5. **Only empty ones.** A page of the same origin that a page opens by its address is still in a
-   process of its own, and the two can only send each other messages.
+5. **A page of the same origin that comes into the window goes to the process of the one that
+   opened it,** and the two do with each other what they like. The window decides, by what it
+   knows of both and not by what they say: one origin that is somebody's, one place for what they
+   keep, and neither of them asked to be apart (`Cross-Origin-Opener-Policy`).
+6. **Where a window is, is told only to who may reach into it.** For everybody else reading any
+   part of `w.location` is a `SecurityError`, as it was.
+7. Such a page is not put aside for going back. It would still be what the other finds there.
 
 ## Alternatives rejected
 
@@ -46,16 +56,18 @@ next line, and reads what it has written.
 
 ## Consequences
 
-- Two tabs can have one process now, the empty one that of its page. It stays there as long as
-  either is open.
-- If a page ends its process, its empty windows end with it.
+- Two tabs can have one process now. It stays as long as either is open, and if one page in it
+  hangs so does the other, as with frames.
 - Going back to an empty page is going back to nothing: what was written is not kept.
-- A window that was opened with an address of the page's own site stays shut to it, which other
-  browsers do not do. Pages that fill in a field of the page that opened them need this.
+- A page that is in a frame of another site and opens one of its own reaches only what is empty:
+  the two keep things in different places (invariant 2), and so are in different processes.
+- `w.opener === window` is false when asked from the outside about a page that is there: what one
+  page holds of another's window is an object of its own.
 
 ## Verification
 
-- `crates/px-shell/tests/frames.rs`: `a_page_fills_the_window_that_it_has_opened_and_sends_it_on`.
+- `crates/px-shell/tests/frames.rs`: `a_page_fills_the_window_that_it_has_opened_and_sends_it_on` and
+  `a_page_of_the_same_site_in_an_opened_window_is_reached_and_reaches_back`.
 - `crates/px-content/tests/framed.rs`:
   `sandbox_framed_an_opened_window_is_its_pages_until_it_goes_elsewhere`, with the processes there
   are before and after.
