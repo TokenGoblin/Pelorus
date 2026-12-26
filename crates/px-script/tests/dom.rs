@@ -606,6 +606,15 @@ fn a_page_is_told_when_the_reader_comes_back_to_a_place_it_made() {
         "pop {\"n\":1} #one,hash one,pop null #three,hash three"
     );
     assert_eq!(p.run("String(history.state)"), "null");
+    // What is after the `#` is taken away without the page being gone for.
+    let clear = "said = []; location.hash = ''; location.hash = ''; said + location.href.slice(-2)";
+    assert_eq!(p.run(clear), "pop null 1#");
+    let asks = p.host.take_asks();
+    assert!(
+        !asks.iter().any(|a| matches!(a, Ask::Go { .. })),
+        "{asks:?}"
+    );
+    p.run("location.hash = 'three'");
     // No address is that of the page, whatever its base is.
     let same = "document.head.innerHTML = '<base href=/shop/>'; history.pushState(1, '', '');";
     let same = format!("{same} location.pathname + location.hash");

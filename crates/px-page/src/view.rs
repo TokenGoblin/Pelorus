@@ -1172,11 +1172,8 @@ impl View {
             if let Some(opened) = opened {
                 return Whom::Opened(opened);
             }
-            // It may be of a frame beside this one, or in one (`frameset`), which is not known
-            // here.
-            if self.load.within.is_none() && !self.live.frames.has_any() {
-                return Whom::Beside;
-            }
+            // It may be of a frame beside this one, or in one (`frameset`), or of a window that a
+            // link here or on the page before has opened, which is not known here.
             self.out.push(FromPage::Calls {
                 page: self.id,
                 name: ShortText::truncated(name.to_owned()),

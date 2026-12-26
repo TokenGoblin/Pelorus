@@ -31,7 +31,48 @@ pub(super) struct Opened {
     apart: bool,
 }
 
+/// The name of a tab, for those pages that may mean it: of one origin, in the tab that it was
+/// opened from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Called {
+    from: TabId,
+    origin: String,
+    name: ShortText,
+}
+
 impl Shell {
+    fn as_called(&self, by: DocId, name: &ShortText) -> Option<Called> {
+        let top = self.docs.get(&by).filter(|_| !name.as_str().is_empty())?;
+        Some(Called {
+            from: top.tab,
+            origin: top.from.as_ref()?.origin()?,
+            name: name.clone(),
+        })
+    }
+
+    /// Open a tab for a page, or go on in the one that it, or one before it in its place, has
+    /// opened by this name (`target=help`).
+    pub(super) fn send_called(&mut self, by: DocId, trip: Trip, name: &ShortText) -> Option<TabId> {
+        let called = self.as_called(by, name);
+        let is = |t: &super::TabState| called.is_some() && t.called == called;
+        let there = self.tabs.iter().position(is);
+        if let Some(tab) = there.filter(|_| !trip.alone && !trip.behind) {
+            let is_seen = self.tabs.get(self.active).map(|t| t.id) == called.map(|c| c.from);
+            let id = self.tabs.get(tab).map(|t| t.id);
+            self.navigate(tab, trip);
+            if is_seen {
+                self.active = tab;
+                self.sync();
+            }
+            return id;
+        }
+        let id = self.send_beside(by, trip)?;
+        if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
+            t.called = called;
+        }
+        Some(id)
+    }
+
     /// A script opens a window. `may` when the reader has just pressed something in that
     /// page: nothing else opens one.
     pub(super) fn open_for(
@@ -51,11 +92,16 @@ impl Shell {
         };
         let own = self.empty_for(by, number, address).map(Box::new);
         let to = to.filter(|_| may && room).and_then(|at| {
+            let is_new = own.is_some();
             let trip = Trip {
                 own,
                 ..Trip::from_page(at, by)
             };
-            self.send_beside(by, trip)
+            if is_new {
+                // Its page is made already, for a window of its own.
+                return self.send_beside(by, trip);
+            }
+            self.send_called(by, trip, &name)
         });
         let tab = to.and_then(|id| self.tabs.iter_mut().find(|t| t.id == id));
         let Some(tab) = tab else {

@@ -28,7 +28,9 @@ macro_rules! address_parts {
             }
 
             fn $set(&mut self, this: H<$t>, value: String) -> R<()> {
-                self.write_part(super::url::AddressOf::of(this), |u| $write(u, &value))
+                let is_hash = stringify!($set) == "set_hash";
+                let of = super::url::AddressOf::of(this);
+                self.write_part((of, is_hash), |u| $write(u, &value))
             }
         )*
     };
@@ -169,11 +171,24 @@ impl Page {
         })
     }
 
-    pub fn write_part(&mut self, of: AddressOf, write: impl Fn(&mut Url)) -> R<()> {
+    pub fn write_part(
+        &mut self,
+        (of, is_hash): (AddressOf, bool),
+        write: impl Fn(&mut Url),
+    ) -> R<()> {
         let Some(mut u) = self.whole_address(of)? else {
             return Ok(());
         };
+        let old = u.fragment().unwrap_or_default().to_owned();
         write(&mut u);
+        if is_hash && matches!(of, AddressOf::Here | AddressOf::Window(_)) {
+            // Another place in the page, also when that is its top, and never the page anew.
+            let new = u.fragment().unwrap_or_default().to_owned();
+            if old == new {
+                return Ok(());
+            }
+            u.set_fragment(Some(&new));
+        }
         match of {
             AddressOf::Url(k) => {
                 self.set_address(k, u);

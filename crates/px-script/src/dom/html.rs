@@ -515,7 +515,7 @@ impl Page {
     fn tab_index_of<T>(&self, this: H<T>) -> R<i32> {
         let id = self.node(this)?;
         let given = self.attribute_of(id, "tabindex");
-        if let Some(n) = given.and_then(|g| g.trim().parse().ok()) {
+        if let Some(n) = given.and_then(|g| px_dom::form::integer(&g)) {
             return Ok(n);
         }
         let takes = self.look(id, |n| match html_name(n) {
@@ -678,6 +678,10 @@ impl Page {
 pub(crate) fn click(ctx: &mut Context, page: &Rc<RefCell<Page>>, at: Key) -> JsResult<()> {
     let event = {
         let mut p = page.borrow_mut();
+        // One that is told of a click by script, and clicks itself for it, is not told again.
+        if p.clicks.contains(&at) {
+            return Ok(());
+        }
         let id = p.node::<HTMLElement>(from_key(at)).ok();
         if id.is_some_and(|id| {
             p.attribute_of(id, "disabled").is_some()
@@ -694,7 +698,10 @@ pub(crate) fn click(ctx: &mut Context, page: &Rc<RefCell<Page>>, at: Key) -> JsR
         e.composed = true;
         p.things.add(Thing::Event(Box::new(e)))
     };
-    let (_, does) = send_click(ctx, page, at, event, true)?;
+    page.borrow_mut().clicks.push(at);
+    let sent = send_click(ctx, page, at, event, true);
+    page.borrow_mut().clicks.retain(|k| *k != at);
+    let (_, does) = sent?;
     if let Some(node) = does {
         activate(ctx, page, node)?;
     }
@@ -1024,7 +1031,8 @@ impl host::HTMLElementHost for Page {
     fn translate(&mut self, this: H<HTMLElement>) -> R<bool> {
         let mut at = Some(self.node(this)?);
         while let Some(id) = at {
-            match self.attribute_of(id, "translate").as_deref() {
+            let said = self.attribute_of(id, "translate");
+            match said.map(|s| s.to_ascii_lowercase()).as_deref() {
                 Some("" | "yes") => return Ok(true),
                 Some("no") => return Ok(false),
                 _ => at = self.parent_of(id),
@@ -1301,98 +1309,237 @@ enum Say {
     /// So many line breaks at least.
     Break(u32),
     Tab,
+    /// The end of a box of its own in a line.
+    Boxed,
+}
+
+/// Those that show something else than what is in them, by their names.
+const SHOW_NO_TEXT: &[&str] = &[
+    "audio", "canvas", "iframe", "img", "input", "meter", "noscript", "object", "progress",
+    "textarea", "video",
+];
+/// And of a drawing those that are only drawn where something else names them.
+const DRAWN_ELSEWHERE: &[&str] = &[
+    "clipPath",
+    "defs",
+    "filter",
+    "linearGradient",
+    "marker",
+    "mask",
+    "metadata",
+    "pattern",
+    "radialGradient",
+    "stop",
+    "symbol",
+];
+
+/// Text as it is seen, with its spaces and lines as they fall.
+#[derive(Default)]
+struct Seen {
+    text: String,
+    /// The breaks that come before whatever is next, if anything is.
+    breaks: u32,
+    /// A space that may turn out to be at the end of a line, where it is none.
+    space: bool,
+    /// Something is in the line already.
+    in_line: bool,
+}
+
+impl Seen {
+    fn put_breaks(&mut self) {
+        let breaks = std::mem::take(&mut self.breaks);
+        if !self.text.is_empty() {
+            (0..breaks).for_each(|_| self.text.push('\n'));
+        }
+    }
+
+    /// What was held back is not at the end of a line.
+    fn go_on(&mut self) {
+        self.put_breaks();
+        if std::mem::take(&mut self.space) && self.in_line {
+            self.text.push(' ');
+        }
+    }
+
+    /// A line ends here.
+    fn end_line(&mut self) {
+        self.space = false;
+        self.in_line = false;
+    }
+
+    /// `keeps` its spaces, and its lines.
+    fn put(&mut self, text: &str, keeps: (bool, bool)) {
+        for c in text.chars() {
+            match c {
+                '\n' if keeps.1 => {
+                    self.put_breaks();
+                    self.end_line();
+                    self.text.push('\n');
+                }
+                ' ' | '\t' | '\n' | '\r' | '\x0C' if !keeps.0 => self.space = true,
+                c => {
+                    self.go_on();
+                    self.text.push(c);
+                    self.in_line = true;
+                }
+            }
+        }
+    }
+}
+
+/// `text-transform`, as far as it is of no language.
+fn in_case(text: String, how: &str) -> String {
+    if how.contains("uppercase") {
+        text.to_uppercase()
+    } else if how.contains("lowercase") {
+        text.to_lowercase()
+    } else if how.contains("capitalize") {
+        let mut out = String::with_capacity(text.len());
+        let mut within = false;
+        for c in text.chars() {
+            if within || !c.is_alphanumeric() {
+                out.push(c);
+            } else {
+                out.extend(c.to_uppercase());
+            }
+            within = c.is_alphanumeric() || within && matches!(c, '\'' | '\u{2019}');
+        }
+        out
+    } else {
+        text
+    }
 }
 
 impl Page {
     /// The text of an element as it is seen (HTML, "rendered text").
     fn seen_text(&mut self, id: NodeId) -> String {
         let mut left = vec![Say::Node(id)];
-        let mut out = String::new();
-        let mut breaks = 0;
-        let mut space = false;
+        let mut out = Seen::default();
         while let Some(say) = left.pop() {
-            let node = match say {
+            match say {
                 Say::Break(n) => {
-                    breaks = breaks.max(n);
-                    space = false;
-                    continue;
+                    out.breaks = out.breaks.max(n);
+                    out.end_line();
                 }
                 Say::Tab => {
-                    out.push('\t');
-                    space = false;
-                    continue;
+                    out.text.push('\t');
+                    out.end_line();
                 }
-                Say::Node(n) => n,
-            };
-            let text = self.look(node, |n| n.text().map(ToString::to_string));
-            if let Ok(Some(text)) = text {
-                let near = self.element_from(self.parent_of(node), Node::parent);
-                let style = |p: &mut Page, name: &str| {
-                    near.map(|n| p.outside.computed(n, None, name))
-                        .unwrap_or_default()
-                };
-                if style(self, "visibility") == "hidden" {
-                    continue;
+                Say::Boxed => {
+                    out.space = false;
+                    out.in_line = true;
                 }
-                let keep = style(self, "white-space-collapse").starts_with("preserve");
-                for c in text.chars() {
-                    if !keep && matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0C') {
-                        space = true;
-                        continue;
-                    }
-                    if breaks > 0 {
-                        if !out.is_empty() {
-                            (0..breaks).for_each(|_| out.push('\n'));
-                        }
-                        breaks = 0;
-                        space = false;
-                    }
-                    if std::mem::take(&mut space) && !out.is_empty() && !out.ends_with(['\n', '\t'])
-                    {
-                        out.push(' ');
-                    }
-                    out.push(c);
-                }
-                continue;
-            }
-            if self.is_html(node, "br") {
-                (0..std::mem::take(&mut breaks)).for_each(|_| out.push('\n'));
-                out.push('\n');
-                space = false;
-                continue;
-            }
-            let element = self.look(node, Node::is_element).unwrap_or(false);
-            let display = if element {
-                self.outside.computed(node, None, "display")
-            } else {
-                String::new()
-            };
-            if display == "none" {
-                continue;
-            }
-            let around = match display.as_str() {
-                _ if self.is_html(node, "p") => 2,
-                "block" | "flex" | "grid" | "list-item" | "table" | "table-caption"
-                | "flow-root" | "table-row" => 1,
-                _ => 0,
-            };
-            if around > 0 {
-                left.push(Say::Break(around));
-            }
-            if display == "table-cell"
-                && self
-                    .look(node, Node::next_sibling)
-                    .is_ok_and(|n| self.element_from(n, Node::next_sibling).is_some())
-            {
-                left.push(Say::Tab);
-            }
-            let children = self.children_of(node);
-            left.extend(children.into_iter().rev().map(Say::Node));
-            if around > 0 {
-                left.push(Say::Break(around));
+                Say::Node(node) => self.see_text((node, node == id), &mut left, &mut out),
             }
         }
-        out
+        out.text
+    }
+
+    fn is_folded(&self, node: NodeId) -> bool {
+        self.is_html(node, "details") && self.attribute_of(node, "open").is_none()
+    }
+
+    fn see_text(&mut self, (node, is_first): (NodeId, bool), left: &mut Vec<Say>, out: &mut Seen) {
+        let around = self.element_from(self.parent_of(node), Node::parent);
+        let text = self.look(node, |n| n.text().map(ToString::to_string));
+        if let Ok(Some(text)) = text {
+            let Some(near) = around else {
+                return out.put(&text, (false, false));
+            };
+            let mut style = |name: &str| self.outside.computed(near, None, name);
+            if matches!(&*style("visibility"), "hidden" | "collapse") {
+                return;
+            }
+            let display = style("display");
+            let is_between = display.starts_with("table") || display == "inline-table";
+            let is_between = is_between && !matches!(&*display, "table-cell" | "table-caption");
+            let is_none = self.is_html(near, "select") || self.is_folded(near);
+            if is_between && text.trim().is_empty() || is_none {
+                return;
+            }
+            let mut style = |name: &str| self.outside.computed(near, None, name);
+            let how = style("white-space-collapse");
+            let text = in_case(text, &style("text-transform"));
+            let keeps = matches!(&*how, "preserve" | "break-spaces");
+            return out.put(&text, (keeps, keeps || how == "preserve-breaks"));
+        }
+        if self.is_html(node, "br") {
+            if !is_first {
+                out.put_breaks();
+                out.end_line();
+                out.text.push('\n');
+            }
+            return;
+        }
+        let name = self.look(node, |n| {
+            let name = html_name(n).map(ToOwned::to_owned);
+            (
+                name,
+                n.element_name().map(|q| q.local.to_string()),
+                n.is_element(),
+            )
+        });
+        let Ok((html, local, is_element)) = name else {
+            return;
+        };
+        let html = html.as_deref().unwrap_or_default();
+        let is_choice = matches!(html, "option" | "optgroup");
+        let is_unseen = html.is_empty() && local.is_some_and(|l| DRAWN_ELSEWHERE.contains(&&*l));
+        let mut display = String::new();
+        if is_element {
+            display = self.outside.computed(node, None, "display");
+        }
+        // What is folded away is there and has no box.
+        let is_folded = html != "summary" && around.is_some_and(|d| self.is_folded(d));
+        if display == "none" && !is_choice || is_unseen || is_folded && !is_first {
+            return;
+        }
+        if SHOW_NO_TEXT.contains(&html) {
+            out.space &= out.in_line;
+            if out.breaks == 0 && out.space {
+                out.go_on();
+            }
+            out.in_line = true;
+            return;
+        }
+        let is_seen = !is_element || self.outside.computed(node, None, "visibility") == "visible";
+        let breaks = match display.as_str() {
+            _ if !is_seen => 0,
+            _ if html == "p" => 2,
+            _ if is_choice => 1,
+            "block" | "flex" | "grid" | "list-item" | "table" | "table-caption" | "flow-root"
+            | "table-row" => 1,
+            _ => 0,
+        };
+        let is_boxed = !is_first
+            && matches!(
+                display.as_str(),
+                "inline-block" | "inline-flex" | "inline-grid" | "inline-table"
+            );
+        if breaks > 0 {
+            left.push(Say::Break(breaks));
+        }
+        if is_boxed {
+            left.push(Say::Boxed);
+            if out.space && out.in_line {
+                out.go_on();
+            }
+            out.end_line();
+        }
+        if display == "table-cell"
+            && !is_first
+            && is_seen
+            && self
+                .look(node, Node::next_sibling)
+                .is_ok_and(|n| self.element_from(n, Node::next_sibling).is_some())
+        {
+            left.push(Say::Tab);
+        }
+        let children = self.children_of(node);
+        left.extend(children.into_iter().rev().map(Say::Node));
+        if breaks > 0 {
+            left.push(Say::Break(breaks));
+        }
     }
 }
 

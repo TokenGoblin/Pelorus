@@ -991,6 +991,8 @@ pub(crate) struct Page {
     pub ready: host::DocumentReadyState,
     /// Somebody can see it.
     pub seen: bool,
+    /// Those that a script is clicking now (HTML, "click in progress flag").
+    pub clicks: Vec<Key>,
     /// It is being put on paper.
     pub prints: bool,
     pub script: Option<NodeId>,
@@ -1176,6 +1178,7 @@ impl Page {
             stores: o.stores,
             ready: host::DocumentReadyState::Loading,
             seen: true,
+            clicks: Vec::new(),
             prints: false,
             script: None,
             written: String::new(),

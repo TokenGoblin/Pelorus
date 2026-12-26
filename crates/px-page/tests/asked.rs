@@ -460,3 +460,56 @@ fn how_long_a_page_is_and_where_what_sticks_is() {
     );
     assert_eq!(out, "420|50|0");
 }
+
+/// Scripts of shops look for a button by the words on it, as the reader sees them.
+#[test]
+fn the_text_of_an_element_is_as_it_is_seen() {
+    let of = |css: &str, body: &str| {
+        let script = "say(JSON.stringify($('#t').innerText).replaceAll(' ', '_'))";
+        said(css, &format!("<div id=t>{body}</div>"), script)
+    };
+    let css = ".u { text-transform: uppercase } .c { text-transform: capitalize }\
+        .l { white-space: pre-line } .i { display: inline-block } .h { visibility: hidden }";
+    for (body, seen) in [
+        ("<b class=u>Add to cart</b>", "ADD TO CART"),
+        ("<b class=c>the reader's bag</b>", "The Reader's Bag"),
+        ("a <input> b", "a  b"),
+        ("<img> b", " b"),
+        ("a <i class=i> b </i> c", "a b c"),
+        ("<p class=l> one  two \n three </p>", "one two\nthree"),
+        (
+            "a<select>x<option>one<optgroup><option>two</select>b",
+            "a\none\ntwo\nb",
+        ),
+        ("a<textarea>b</textarea><video>c</video>", "a"),
+        (
+            "a<svg><defs><text>b</text></defs><text>c</text></svg>",
+            "ac",
+        ),
+        ("<details><summary>a</summary>b</details>", "a"),
+        ("<details open><summary>a</summary>b</details>", "a\nb"),
+        ("a<p class=h>b</p>c", "ac"),
+        (
+            "<table style='white-space:pre'> <tr> <td>a</td> <td>b</td> </tr> </table>",
+            "a\tb",
+        ),
+        ("a<br> b <br>", "a\nb\n"),
+    ] {
+        let seen = format!("{seen:?}").replace(' ', "_");
+        assert_eq!(of(css, body), seen, "{body}");
+    }
+}
+
+/// A row that clicks the box in it hears that click as well.
+#[test]
+fn what_is_clicked_by_script_is_not_clicked_again_for_that() {
+    let out = said(
+        "",
+        "<div id=row><input type=checkbox id=box></div>",
+        "let n = 0; $('#row').onclick = () => { n++; $('#box').click() };\
+         $('#row').click(); say(n, $('#box').checked);\
+         say($('#box').dataset['not-one'], delete $('#box').dataset['not-one']);\
+         $('#row').setAttribute('tabindex', ' 2.5'); say($('#row').tabIndex)",
+    );
+    assert_eq!(out, "2|true||true|2");
+}

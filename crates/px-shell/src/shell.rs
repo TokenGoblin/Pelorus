@@ -152,6 +152,8 @@ struct TabState {
     opener: Option<TabId>,
     /// The page with the script that opened it, as long as the two may reach each other.
     opened: Option<windows::Opened>,
+    /// The name that a page gave it as it was made, and whose it is.
+    called: Option<windows::Called>,
     /// A page opened it, so a page may close it.
     by_page: bool,
 }
@@ -720,6 +722,7 @@ impl Shell {
             owner: None,
             opener: None,
             opened: None,
+            called: None,
             by_page: false,
         };
         self.tabs.insert(at, tab);

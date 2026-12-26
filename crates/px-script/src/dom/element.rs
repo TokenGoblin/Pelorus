@@ -1372,7 +1372,8 @@ pub(crate) fn data_names(p: &mut Page, this: H<host::DOMStringMap>) -> R<Vec<Str
 
 impl host::DOMStringMapHost for Page {
     fn anonymous_getter(&mut self, this: H<host::DOMStringMap>, name: String) -> R<String> {
-        self.plain(this, &data_attribute(&name)?)
+        // What can be no name of any is none.
+        data_attribute(&name).map_or(Ok(String::new()), |a| self.plain(this, &a))
     }
 
     fn anonymous_setter(
@@ -1385,7 +1386,7 @@ impl host::DOMStringMapHost for Page {
     }
 
     fn anonymous_deleter(&mut self, this: H<host::DOMStringMap>, name: String) -> R<()> {
-        self.drop_plain(this, &data_attribute(&name)?)
+        data_attribute(&name).map_or(Ok(()), |a| self.drop_plain(this, &a))
     }
 }
 

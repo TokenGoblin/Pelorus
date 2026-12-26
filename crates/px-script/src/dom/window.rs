@@ -38,22 +38,22 @@ impl Page {
         });
         let address = String::from(to.clone());
         if same && to.fragment().is_some() {
-            if address != self.address {
-                let old = std::mem::replace(&mut self.address, address.clone());
-                if !replace {
-                    self.goes_on();
-                }
-                self.history_state = rt::ScriptValue::Null;
-                let mark = self.mark_place();
-                // That it is another place it hears at once, and what is another later.
-                self.later(super::Due::Popped);
-                self.ask(Ask::Moved {
-                    address,
-                    replace,
-                    old: Some(old),
-                    mark,
-                });
+            // The place where it is already is gone to again, and is no other.
+            let replace = replace || address == self.address;
+            let old = std::mem::replace(&mut self.address, address.clone());
+            if !replace {
+                self.goes_on();
             }
+            self.history_state = rt::ScriptValue::Null;
+            let mark = self.mark_place();
+            // That it is another place it hears at once, and what is another later.
+            self.later(super::Due::Popped);
+            self.ask(Ask::Moved {
+                address,
+                replace,
+                old: Some(old),
+                mark,
+            });
             return;
         }
         // A page that goes elsewhere before it is there itself is not one to come back to.

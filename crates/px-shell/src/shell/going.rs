@@ -144,7 +144,9 @@ impl Shell {
                 match self.called(by) {
                     Some(nest) => self.send_frame(nest, by, trip),
                     None => {
-                        self.send_beside(by, trip);
+                        if let Some(name) = self.docs.get(&by).map(|d| d.calls.clone()) {
+                            self.send_called(by, trip, &name);
+                        }
                     }
                 }
                 return;

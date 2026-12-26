@@ -1127,6 +1127,45 @@ fn a_form_goes_to_the_window_that_was_opened_for_it() {
     assert_eq!(r.address(), "http://b.test/other");
 }
 
+/// The size guide opens in a window of its own, and the next one in the same.
+#[test]
+fn a_link_with_the_name_of_a_window_goes_to_that_once_it_is_there() {
+    let links = "<title>shop</title><a href=//b.test/shoes target=guide>1</a>\
+        <a href=//b.test/coats target=guide>2</a><a href=/more>3</a>\
+        <a id=by>4</a><script>by.onclick = () => window.open('//b.test/hats', 'guide')</script>";
+    let links = page(links);
+    let says = "<script>document.title = location.pathname</script>";
+    let (addr, _) = serve(&[
+        ("a.test/", "", &links),
+        ("a.test/more", "", &links),
+        ("b.test/shoes", "", says),
+        ("b.test/coats", "", says),
+        ("b.test/hats", "", says),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    let first = |r: &mut Reader| {
+        let first = r.shell.tab_ids()[0];
+        r.shell.apply(px_ui::input::AppRequest::ActivateTab(first));
+        r.settle();
+    };
+    for (row, seen) in [
+        (0, "/shoes"),
+        (1, "/coats"),
+        (2, ""),
+        (0, "/shoes"),
+        (3, "/hats"),
+    ] {
+        r.click(5, row * 20 + 5);
+        if row == 2 {
+            assert_eq!(r.address(), "http://a.test/more");
+            continue;
+        }
+        assert_eq!(r.tabs().0, ["shop", seen]);
+        assert_eq!(r.address(), format!("http://b.test{seen}"));
+        first(&mut r);
+    }
+}
+
 /// How a bank asks for a code within a shop: the shop makes a frame, sends a form there that it
 /// has just made as well, and takes the form away in the next line.
 #[test]

@@ -710,6 +710,18 @@ fn collapse(s: &str) -> String {
     s.split_ascii_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// HTML's "rules for parsing integers".
+#[must_use]
+pub fn integer(text: &str) -> Option<i32> {
+    let text = text.trim_start_matches([' ', '\t', '\n', '\x0c', '\r']);
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+    let signs = text.len() - digits.len();
+    let end = digits.find(|c: char| !c.is_ascii_digit());
+    text.get(..signs + end.unwrap_or(digits.len()))?
+        .parse()
+        .ok()
+}
+
 /// HTML's "rules for parsing non-negative integers", more than zero.
 fn count(node: &Node, local: &str) -> Option<u32> {
     let v = attr(node, local)?.trim_start();
@@ -1098,7 +1110,7 @@ impl Forms {
             if let Some(i) = attr(node, "id").filter(|i| !i.is_empty()) {
                 ids.entry((tree_of(id), i.to_string())).or_insert(id);
             }
-            let tab_index = attr(node, "tabindex").and_then(|t| t.trim().parse::<i32>().ok());
+            let tab_index = attr(node, "tabindex").and_then(integer);
             // What is edited in place has the keyboard as a whole.
             let edited = || attr(node, "contenteditable").is_some() && is_editing_host(arena, id);
             let tab_index = tab_index.or_else(|| edited().then_some(0));

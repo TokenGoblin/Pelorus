@@ -99,11 +99,6 @@ impl Frames {
         self.all.get(&no).map(|n| n.node)
     }
 
-    /// Whether there are any.
-    pub fn has_any(&self) -> bool {
-        !self.all.is_empty()
-    }
-
     /// The one that goes by a name.
     pub fn named(&self, name: &str) -> Option<FrameNo> {
         let is = |n: &Nested| n.said.name.as_str() == name;
