@@ -289,6 +289,16 @@ fn svg_css_for(arena: &Arena, id: NodeId) -> Option<String> {
         let Some(end) = left_open(value) else {
             continue;
         };
+        if name == "transform-origin" {
+            // Each of its numbers is a length.
+            let all = value.split_whitespace().map(|v| {
+                let number = v.parse::<f32>().is_ok_and(f32::is_finite);
+                format!("{v}{}", if number { "px" } else { "" })
+            });
+            let all = all.collect::<Vec<_>>().join(" ");
+            css.push_str(&format!("{name}:{all}{end};"));
+            continue;
+        }
         let name = crate::lacking::name_of(name);
         let one = format!("{name}:{value}{end}{unit};");
         if name == "pointer-events" {
@@ -784,5 +794,8 @@ mod tests {
             "margin-left:0;margin-right:auto;border-style:solid;border-width:2.5px;width:50%;"
         );
         assert!(css("<table><tr><td align=center>x", "td").contains("text-align:-webkit-center;"));
+        let shape = "<svg><rect transform-origin='100 50%' transform-box='fill-box'/></svg>";
+        let shape = css(shape, "rect");
+        assert!(shape.contains("transform-origin:100px 50%;"), "{shape}");
     }
 }

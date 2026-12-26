@@ -509,6 +509,28 @@ fn background_image_sizes_positions_and_repeats() {
     assert_eq!(cv.pixel(0, 0), Some(RED));
     assert_eq!(cv.pixel(7, 3), Some(GREEN));
     assert_eq!(cv.pixel(0, 4), Some(WHITE));
+    // All but 6px of the width, and half of the height with a pixel less: 2x3.
+    let (_, cv) = page(
+        "<div></div>",
+        &css("background-repeat: no-repeat; background-size: calc(100% - 6px) calc(50% - 1px)"),
+        &[],
+        &urls,
+        8,
+        8,
+    );
+    assert_eq!(cv.pixel(1, 2), Some(YELLOW));
+    assert_eq!(cv.pixel(2, 0), Some(WHITE));
+    assert_eq!(cv.pixel(0, 3), Some(WHITE));
+    // Nothing is left of a height that has less than it.
+    let (_, cv) = page(
+        "<div></div>",
+        &css("background-repeat: no-repeat; background-size: 100% calc(10px - 200%)"),
+        &[],
+        &urls,
+        8,
+        8,
+    );
+    assert_eq!(cv.pixel(0, 0), Some(WHITE));
 }
 
 #[test]

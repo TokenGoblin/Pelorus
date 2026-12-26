@@ -207,6 +207,8 @@ pub struct Own {
     around: Option<[Far; 2]>,
     /// `transform-box`: parts are of the shape itself, and not of the picture.
     of_shape: bool,
+    /// And of the line around that as well.
+    with_line: bool,
 }
 
 impl Own {
@@ -233,7 +235,10 @@ impl Own {
             "moved" => (self.moved, self.with_attribute) = (Moved::numbers(v), false),
             "moved-with" => (self.moved, self.with_attribute) = (Moved::numbers(v), true),
             "transform-origin" => self.around = origin(v),
-            "transform-box" => self.of_shape = matches!(v, "fill-box" | "stroke-box"),
+            "transform-box" => {
+                self.with_line = matches!(v, "stroke-box" | "border-box");
+                self.of_shape = self.with_line || matches!(v, "fill-box" | "content-box");
+            }
             _ => {}
         }
     }
@@ -249,6 +254,15 @@ impl Own {
     /// Whether how it is moved goes by where its shape is.
     pub fn needs_shape(&self) -> bool {
         self.of_shape && (self.moved.is_some() || self.around.is_some())
+    }
+
+    /// The box that parts are of, of the box of the shape, when its line is this wide.
+    pub fn reaches(&self, (x, y, w, h): Box4, line: Q) -> Box4 {
+        if !self.with_line {
+            return (x, y, w, h);
+        }
+        let half = line.scale(1, 2);
+        (x - half, y - half, w + line, h + line)
     }
 
     /// How it is moved. `of` is the box that parts are of.

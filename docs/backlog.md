@@ -1855,8 +1855,10 @@ that sites miss most first:
 
 ## Turned boxes (px-layout `turn`, px-paint `turned`)
 
-- Everything is flat: `perspective` does nothing, and `preserve-3d` only says whose back is
-  seen, not what is before what.
+- Boxes in one space (ADR 139) are drawn whole, one after the other: two that go through each
+  other are not cut where they meet. One that shares its space and has no transform of its own
+  goes with the box it is in when they are put in order.
+- A PDF has what goes away from the reader as large all over as it is in one place.
 - A control in a turned box is drawn there and pressed where it was. A frame in one is put
   where its box goes and is not turned itself. So is the bar of a box that scrolls.
 - What a turned box covers past the page's end cannot be scrolled to.

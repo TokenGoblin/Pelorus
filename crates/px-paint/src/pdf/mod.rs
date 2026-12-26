@@ -538,13 +538,16 @@ fn path_of(r: &Rect) -> String {
     format!("{} {} {} {} re", r.x.0, r.y.0, r.width.0, r.height.0)
 }
 
-/// Where a turned box goes, as a matrix.
+/// Where a turned box goes, as a matrix. A PDF knows nothing of what goes away from the
+/// reader: that is as large all over as it is where it is counted from.
 fn matrix(turn: &Turn) -> String {
     let one = i64::from(px_layout::turn::ONE);
     let [a, b, c, d] = turn.m.map(i64::from);
     let (x, y) = (i64::from(turn.at.0.0), i64::from(turn.at.1.0));
-    let e = (x * one).saturating_sub(a.saturating_mul(x).saturating_add(c.saturating_mul(y)));
-    let f = (y * one).saturating_sub(b.saturating_mul(x).saturating_add(d.saturating_mul(y)));
+    let (to_x, to_y) = turn.there();
+    let (to_x, to_y) = (i64::from(to_x.0), i64::from(to_y.0));
+    let e = (to_x * one).saturating_sub(a.saturating_mul(x).saturating_add(c.saturating_mul(y)));
+    let f = (to_y * one).saturating_sub(b.saturating_mul(x).saturating_add(d.saturating_mul(y)));
     [a, b, c, d, e, f].map(|v| part(v, one)).join(" ")
 }
 

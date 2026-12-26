@@ -285,3 +285,20 @@ fn an_auto_margin_moves_nothing_out() {
     let got = marks(&format!("<div style='{g}'><i style='{css}'></i></div>"));
     assert_eq!(got, [(0, 0, 90, 9)]);
 }
+
+/// css-flexbox-1, section 9.9.3: what cannot shrink asks for what it starts from, and what
+/// cannot grow for no more.
+#[test]
+fn a_row_is_as_wide_as_its_items_start() {
+    let one = |css: &str, wide: u32| {
+        let i = format!("<b style='display: block; width: {wide}px; height: 9px'></b>");
+        let i = format!("<p style='margin: 0; {css}'>{i}</p>");
+        let g = "float: left; display: flex; background: red";
+        marks(&format!("<i style='{g}'>{i}</i>"))[0].2
+    };
+    assert_eq!(one("flex: 1 0 100px", 20), 100);
+    assert_eq!(one("flex: 0 1 50px; min-width: 0", 80), 50);
+    assert_eq!(one("flex: 0 1 50px", 80), 80);
+    assert_eq!(one("flex: 1 1 100px", 20), 20);
+    assert_eq!(one("flex: 0 0 200px; max-width: 70px", 20), 70);
+}

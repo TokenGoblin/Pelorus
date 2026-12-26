@@ -22,7 +22,9 @@ use crate::dom::StyleElement;
 use crate::view::Dom;
 
 /// The presentation attributes that are hints to the cascade ([`crate::hints`]).
-pub(crate) const HINTS: [&str; 36] = [
+pub(crate) const HINTS: [&str; 38] = [
+    "transform-origin",
+    "transform-box",
     "fill",
     "fill-opacity",
     "fill-rule",
@@ -264,7 +266,7 @@ fn shape(own: &ComputedValues, out: &mut Declarations) {
         around.horizontal.to_css_string(),
         around.vertical.to_css_string(),
     );
-    if (x.as_str(), y.as_str()) != ("0px", "0px") && moved.is_some() {
+    if (x.as_str(), y.as_str()) != ("0px", "0px") {
         out.push(("transform-origin", format!("{x} {y}")));
     }
     if let Some(m) = moved {

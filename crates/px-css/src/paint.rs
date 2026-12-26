@@ -206,6 +206,12 @@ pub struct PaintStyle {
     pub has_background_image: bool,
     /// How the box is turned, unless it is not.
     pub turned: Option<Turned>,
+    /// Where it is goes by more than that ([`crate::space`]).
+    pub in_depth: bool,
+    /// What is in it is in one space with it.
+    pub shares_space: bool,
+    /// `backface-visibility: hidden`.
+    pub one_sided: bool,
     /// `backface-visibility: hidden`, and it is turned so that its back is in front:
     /// neither it nor what is in it is there.
     pub turned_away: bool,
@@ -316,14 +322,10 @@ fn outline(style: &ComputedValues) -> Option<PaintOutline> {
 
 /// Linear coefficients of a radius component.
 pub(crate) fn radius_len(lp: &style::values::computed::NonNegativeLengthPercentage) -> RadiusLen {
-    use style::values::computed::Length;
-    let lp = &lp.0;
-    let abs = lp.resolve(Length::new(0.0)).to_i32_au();
-    // Au per 2^20 Au of basis, which is the percentage in 1/2^20.
-    let slope = i64::from(lp.resolve(Length::from(Au(1 << 20))).to_i32_au()) - i64::from(abs);
+    let (abs, slope) = crate::image_style::parts(&lp.0);
     RadiusLen {
-        abs: Au(abs.max(0)),
-        pct: i32::try_from(slope.clamp(0, 1 << 28)).unwrap_or(0),
+        abs: Au(abs),
+        pct: i32::try_from(slope.clamp(-(1 << 28), 1 << 28)).unwrap_or(0),
     }
 }
 
@@ -508,6 +510,7 @@ pub fn contains_fixed(style: &ComputedValues) -> bool {
             style.clone_perspective(),
             style::values::generics::box_::Perspective::None
         )
+        || style.clone_transform_style() == style::computed_values::transform_style::T::Preserve3d
         || !style.clone_filter().0.is_empty()
         || !style.get_effects().backdrop_filter.0.is_empty()
         || style
@@ -550,10 +553,10 @@ pub(crate) fn moves(style: &ComputedValues) -> Option<[f64; 10]> {
     ])
 }
 
-type InSpace = euclid::default::Transform3D<f64>;
+pub(crate) type InSpace = euclid::default::Transform3D<f64>;
 
 /// The same with the depth that it has.
-fn in_space(style: &ComputedValues, w: Au, h: Au) -> Option<InSpace> {
+pub(crate) fn in_space(style: &ComputedValues, w: Au, h: Au) -> Option<InSpace> {
     use style::values::computed::transform::TransformOperation as Op;
     use style::values::generics::transform::{GenericRotate, GenericScale, GenericTranslate};
     let (to, by, times) = (
@@ -590,16 +593,20 @@ fn multiplied(
     let size = euclid::default::Size2D::new(Length::from(w), Length::from(h));
     let size = euclid::default::Rect::new(euclid::default::Point2D::zero(), size);
     let all = style::values::generics::transform::GenericTransform(all.into());
-    let (m, _) = all
+    let (mut m, _) = all
         .to_transform_3d_matrix_f64(Some(&size.cast_unit()))
         .ok()?;
+    // What has no way back is not seen, though it may only have lost its depth
+    // (css-transforms-1, section 13).
+    if m.m33 == 0.0 && m.determinant() == 0.0 {
+        (m.m11, m.m12, m.m21, m.m22) = (0.0, 0.0, 0.0, 0.0);
+    }
     Some(m)
 }
 
 /// Whether the back of an element is in front (css-transforms-2, section 6): by how it is
 /// turned itself, and by how all are turned that it is in one space with.
 fn turned_away(dom: Dom<'_>, node: NodeId, style: &ComputedValues) -> bool {
-    use style::computed_values::transform_style::T as Space;
     let mut whole = in_space(style, Au(0), Au(0)).unwrap_or_else(InSpace::identity);
     let around = dom.arena().ancestors(node);
     for up in around {
@@ -610,7 +617,7 @@ fn turned_away(dom: Dom<'_>, node: NodeId, style: &ComputedValues) -> bool {
             break;
         };
         let style = data.styles.primary();
-        if style.clone_transform_style() != Space::Preserve3d {
+        if !crate::space::is_shared(style) {
             break;
         }
         if let Some(m) = in_space(style, Au(0), Au(0)) {
@@ -959,7 +966,11 @@ pub fn paint_style_of(style: &ComputedValues) -> PaintStyle {
         background_clip: clip,
         borders,
         turned: turned(style),
+        shares_space: crate::space::is_shared(style),
+        one_sided: style.clone_backface_visibility()
+            == style::computed_values::backface_visibility::T::Hidden,
         // For the element to say, which knows what it is in.
+        in_depth: false,
         turned_away: false,
         positioned: context || !matches!(style.clone_position(), Position::Static),
         z_index: match style.clone_z_index() {
@@ -1054,6 +1065,28 @@ pub fn is_rendered(dom: Dom<'_>, node: NodeId) -> bool {
     })
 }
 
+/// What `f` says of the style of an element that has one.
+pub(crate) fn styled<R>(
+    dom: Dom<'_>,
+    node: NodeId,
+    f: impl FnOnce(&ComputedValues) -> R,
+) -> Option<R> {
+    let element = dom.node(node).and_then(crate::dom::StyleElement::new)?;
+    let data = style::dom::TElement::borrow_data(&element)?;
+    let style = data.styles.get_primary()?;
+    Some(f(style))
+}
+
+/// The nearest element around this one that has a box.
+pub(crate) fn above(dom: Dom<'_>, node: NodeId) -> Option<NodeId> {
+    use style::values::specified::box_::Display;
+    let mut up = dom.arena().get(node)?.parent()?;
+    while styled(dom, up, |s| s.clone_display() == Display::Contents)? {
+        up = dom.arena().get(up)?.parent()?;
+    }
+    Some(up)
+}
+
 /// The paint style of `node`, if it is a styled element.
 #[must_use]
 pub fn paint_style(dom: Dom<'_>, node: NodeId) -> Option<PaintStyle> {
@@ -1063,26 +1096,30 @@ pub fn paint_style(dom: Dom<'_>, node: NodeId) -> Option<PaintStyle> {
     let style = data.styles.primary();
     let mut paint = paint_style_of(style);
     paint.resizes = paint.resizes && resizes(dom, node) != (false, false);
-    paint.turned_away = style.clone_backface_visibility()
-        == style::computed_values::backface_visibility::T::Hidden
-        && turned_away(dom, node, style);
+    paint.turned_away = paint.one_sided && turned_away(dom, node, style);
+    paint.in_depth = crate::space::is_in_depth(dom, node, style);
     // css-flexbox-1 section 4.3 and css-grid-1 section 6: a flex or grid item
     // honours `z-index` although it is not positioned, and with one other than
     // `auto` it is a stacking context. Treating it as positioned is how paint
     // orders it, which is all that `positioned` decides.
-    if !paint.positioned
-        && paint.z_index.is_some()
-        && let Some(parent) = dom.arena().get(node).and_then(|n| n.parent())
-        && let Some(parent_view) = dom.node(parent)
-        && let Some(parent_element) = crate::dom::StyleElement::new(parent_view)
-        && let Some(parent_data) = style::dom::TElement::borrow_data(&parent_element)
-    {
+    let placed = !matches!(
+        style.clone_position(),
+        style::computed_values::position::T::Static
+    );
+    if !placed && paint.z_index.is_some() {
         use style::values::specified::box_::{DisplayInside, DisplayOutside};
-        let d = parent_data.styles.primary().clone_display();
-        if d.outside() != DisplayOutside::None
-            && matches!(d.inside(), DisplayInside::Flex | DisplayInside::Grid)
-        {
+        let item = above(dom, node).and_then(|up| {
+            styled(dom, up, |s| {
+                let d = s.clone_display();
+                d.outside() != DisplayOutside::None
+                    && matches!(d.inside(), DisplayInside::Flex | DisplayInside::Grid)
+            })
+        });
+        if item == Some(true) {
             paint.positioned = true;
+        } else if paint.positioned {
+            // It is a stacking context for another reason, at the level of all the others.
+            paint.z_index = Some(0);
         }
     }
     Some(paint)

@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<title>perspective, transform-style, backface-visibility, transform-origin with a depth</title>
+<style>
+body { margin: 8px; font: 14px/1.2 "Noto Sans"; color: #222 }
+.b { float: left; width: 180px; height: 130px; margin: 0 8px 8px 0; background: #eef; perspective: 400px }
+.c { position: relative; width: 100px; height: 90px; margin: 20px 40px; transform-style: preserve-3d }
+.c > * { position: absolute; inset: 0; box-sizing: border-box; border: 3px solid #0006; text-align: center; line-height: 80px }
+.f { background: #fc8 }
+.k { background: #8cf; transform: rotateY(180deg) }
+.o > * { backface-visibility: hidden }
+.q { width: 90px; margin: 20px 45px }
+.q .f { transform: translateZ(45px) }
+.q .r { background: #cf8; transform: rotateY(90deg) translateZ(45px) }
+.q .u { background: #f8c; transform: rotateX(90deg) translateZ(45px) }
+.q .k { transform: rotateY(180deg) translateZ(45px) }
+.s { display: flex; justify-content: center; align-items: center }
+.s i { flex: none; width: 60px; height: 80px; margin: 0 -12px; border-radius: 6px; background: linear-gradient(#d33, #37c) }
+.t { width: 120px; height: 90px; margin: 20px 30px; border-radius: 10px; background: #fff url(img/photo.jpg) center / cover; box-shadow: 0 6px 10px #0005 }
+</style>
+<div class="b"><div class="c o" style="transform: rotateY(40deg)"><div class="f">Front</div><div class="k">Back</div></div></div>
+<div class="b"><div class="c o" style="transform: rotateY(140deg)"><div class="f">Front</div><div class="k">Back</div></div></div>
+<div class="b"><div class="c o" style="transform: rotateY(180deg)"><div class="f">Front</div><div class="k">Back</div></div></div>
+<div class="b"><div class="c q" style="transform: rotateX(-25deg) rotateY(-35deg)"><div class="f">1</div><div class="r">2</div><div class="u">3</div><div class="k">4</div></div></div>
+<div class="b"><div class="c q" style="transform: rotateY(-90deg)"><div class="f">1</div><div class="r">2</div><div class="u">3</div><div class="k">4</div></div></div>
+<div class="b"><div class="c q" style="transform: rotateX(-25deg) rotateY(-35deg); overflow: hidden"><div class="f">1</div><div class="r">2</div></div></div>
+<div class="b s"><i style="transform: rotateY(50deg)"></i><i style="transform: translateZ(60px)"></i><i style="transform: rotateY(-50deg)"></i></div>
+<div class="b" style="perspective: none"><div class="t" style="transform: perspective(500px) rotateX(18deg) rotateY(-14deg)"></div></div>
+<div class="b" style="perspective-origin: 0 0"><div class="t" style="transform: rotateX(45deg)">Letters</div></div>
+<div class="b"><div class="t" style="transform: rotateY(60deg); transform-origin: 0 50%"></div></div>
+<div class="b"><div class="t" style="transform: rotateY(60deg); transform-origin: 50% 50% -60px"></div></div>
+<div class="b"><div class="t" style="transform: rotateX(20deg) translateZ(40px); opacity: .6; filter: grayscale(1)">Letters</div></div>
+<div class="b"><div class="c" style="transform: rotateY(-50deg)"><div class="f" style="transform: translateZ(-30px)">Behind</div><div class="k" style="transform: translateZ(30px); inset: 25px">Before</div></div></div>
+<div class="b"><div class="c" style="transform: rotateY(30deg)"><div class="f" style="transform-style: preserve-3d; transform: rotateX(30deg)"><div class="k" style="width: 40px; height: 40px; line-height: 40px; transform: translateZ(40px)">in</div></div></div></div>
+<div class="b" style="overflow: hidden"><div class="t" style="transform: translateZ(330px)"></div></div>
+<svg width="180" height="130" style="background: #efe"><rect x="40" y="30" width="100" height="70" fill="#d80" transform="rotate(20)" transform-origin="90 65"/><rect x="60" y="45" width="60" height="40" fill="#08d" stroke="#000" stroke-width="6" style="transform-box: stroke-box; transform-origin: right bottom; transform: rotate(20deg)"/></svg>

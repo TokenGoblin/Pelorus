@@ -285,6 +285,16 @@ impl<'a> Renderer<'a> {
         if !style.display {
             return Ok(layer);
         }
+        let ground = match style.ground {
+            Some(Color::Rgba(c)) => Some(c),
+            Some(Color::Current) => Some(style.color),
+            None => None,
+        };
+        if let Some([r, g, b, a]) = ground.filter(|c| c[3] > 0) {
+            let part = |c: u8| ((u32::from(c) * u32::from(a) + 127) / 255) as u8;
+            let own = [part(r), part(g), part(b), a];
+            layer.px.as_chunks_mut::<4>().0.fill(own);
+        }
         let env = Env {
             ctm,
             vp: (view.2, view.3),
@@ -356,7 +366,12 @@ impl<'a> Renderer<'a> {
             use_depth: env.use_depth,
         };
         let of = if style.own.needs_shape() {
-            self.extent(id, el, &inner)?
+            let line = match style.stroke {
+                Paint::None => Q::ZERO,
+                _ => style.stroke_width.resolve(diag(env.vp)),
+            };
+            let of = self.extent(id, el, &inner)?;
+            of.map(|of| style.own.reaches(of, line))
         } else {
             Some((Q::ZERO, Q::ZERO, env.vp.0, env.vp.1))
         };

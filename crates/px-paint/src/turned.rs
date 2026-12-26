@@ -160,6 +160,11 @@ pub(crate) fn resized(
                     place(turn.at.0, from.0, to.0),
                     place(turn.at.1, from.1, to.1),
                 );
+                turn.to = (long(turn.to.0), long(turn.to.1));
+                turn.far = turn.far.map(|v| {
+                    let v = (i64::from(v) << 16) / i64::from(times.max(1));
+                    i32::try_from(v).unwrap_or(if v < 0 { i32::MIN } else { i32::MAX })
+                });
             }
             Item::PopClip
             | Item::PushOpacity { .. }
@@ -242,16 +247,20 @@ pub(crate) fn draw(
         return Ok(());
     }
     if let Some(times) = turn.scale() {
-        let own = resized(list, part, times, turn.at, turn.at);
+        let own = resized(list, part, times, turn.at, turn.there());
         return on.draw(cv, &own, clip.clone());
     }
     if on.depth >= DEEPEST {
         return Ok(());
     }
+    if !turn.is_flat() {
+        return draw_far(cv, clip, list, part, turn, on);
+    }
     // Where the point that stays is in a pixel is where it stays in the picture's.
+    let there = turn.there();
     let times = detail(turn);
     let phase = |v: Au| Au(v.0.rem_euclid(60));
-    let to = (phase(turn.at.0), phase(turn.at.1));
+    let to = (phase(there.0), phase(there.1));
     let mut own = resized(list, part, times, turn.at, to);
     // The part of it that ends up where something can be seen.
     let back = |v: Au, at: Au, to: Au| {
@@ -334,8 +343,8 @@ pub(crate) fn draw(
         .intersect(clip.rect)
     };
     for y in shown.y0..shown.y1 {
-        let dy = to_px(y * 60 + 30 - i64::from(turn.at.1.0));
-        let dx = to_px(shown.x0 * 60 + 30 - i64::from(turn.at.0.0));
+        let dy = to_px(y * 60 + 30 - i64::from(there.1.0));
+        let dx = to_px(shown.x0 * 60 + 30 - i64::from(there.0.0));
         let start = |p: i64, q: i64, from: i64| {
             let v = (i128::from(p) * i128::from(dx) + i128::from(q) * i128::from(dy)) >> 16;
             // The middle of a pixel is where its colour is.
@@ -350,6 +359,115 @@ pub(crate) fn draw(
             }
             u += xx;
             v += yx;
+        }
+    }
+    Ok(())
+}
+
+/// The same for one that goes away from the reader: how much larger or smaller it is differs
+/// from place to place.
+fn draw_far(
+    cv: &mut Canvas,
+    clip: &Clip,
+    list: &DisplayList,
+    part: std::ops::Range<usize>,
+    turn: &Turn,
+    on: &mut Drawing<'_>,
+) -> Result<(), RasterError> {
+    let own = resized(list, part, ONE, turn.at, turn.at);
+    let c = clip.rect;
+    let au = |v: i64| {
+        let v = v.saturating_mul(60);
+        Au(i32::try_from(v).unwrap_or(if v < 0 { i32::MIN } else { i32::MAX }))
+    };
+    let out = |[l, t, r, b]: [Au; 4], more: i64| PxRect {
+        x0: i64::from(l.0).div_euclid(60) - more,
+        y0: i64::from(t.0).div_euclid(60) - more,
+        x1: i64::from(r.0).div_euclid(60) + 1 + more,
+        y1: i64::from(b.0).div_euclid(60) + 1 + more,
+    };
+    // The part of it that ends up where something can be seen.
+    let seen = turn.around_back([au(c.x0), au(c.y0), au(c.x1), au(c.y1)]);
+    let all = extent(&own).intersect(out(seen, 2));
+    let shown = around(turn, all).intersect(c);
+    if all.is_empty() || shown.is_empty() {
+        return Ok(());
+    }
+    // As large as the largest of it is going to be, within what there is room for.
+    let mut times = detail(turn);
+    let corners = [
+        (all.x0, all.y0),
+        (all.x1, all.y0),
+        (all.x0, all.y1),
+        (all.x1, all.y1),
+    ];
+    let nearest = corners.map(|(x, y)| turn.nearer((au(x), au(y))));
+    let nearest = nearest
+        .into_iter()
+        .max()
+        .unwrap_or(ONE)
+        .clamp(ONE / 16, 4 * ONE);
+    times = i32::try_from((i64::from(times) * i64::from(nearest)) >> 16)
+        .unwrap_or(ONE)
+        .clamp(ONE / 16, 8 * ONE);
+    let fits = |times: i32| {
+        let long = |v: i64| (v * i64::from(times)) >> 16;
+        long(all.x1 - all.x0).saturating_mul(long(all.y1 - all.y0)) <= MOST
+    };
+    while times > ONE / 16 && !fits(times) {
+        times /= 2;
+    }
+    let long = |v: i64| (v * i64::from(times) + i64::from(ONE - 1)) >> 16;
+    let (w, h) = (long(all.x1 - all.x0) + 1, long(all.y1 - all.y0) + 1);
+    if w.saturating_mul(h) > MOST {
+        return Ok(());
+    }
+    let (Ok(wide), Ok(high)) = (u32::try_from(w), u32::try_from(h)) else {
+        return Ok(());
+    };
+    let corner = (au(all.x0), au(all.y0));
+    let own = resized(&own, 0..own.items.len(), times, corner, (Au(0), Au(0)));
+    let layer = crate::frame::on_nothing((wide, high), |cv| {
+        let whole = Clip::of(cv);
+        on.depth += 1;
+        let done = on.draw(cv, &own, whole);
+        on.depth -= 1;
+        done
+    })?;
+    // From `at` to the corner of the picture, and its pixels for each Au.
+    let from = (
+        i128::from(turn.at.0.0) - i128::from(corner.0.0),
+        i128::from(turn.at.1.0) - i128::from(corner.1.0),
+    );
+    let times = i128::from(times);
+    // Where a pixel is in the picture, in 1/65536 px, each still to be divided by the third.
+    let place = |x: i64, y: i64| {
+        let middle = |v: i64| Au(i32::try_from(v * 60 + 30).unwrap_or(i32::MAX));
+        // Fewer of their digits, so that the largest there are can be multiplied.
+        let (u, v, w) = turn.back((middle(x), middle(y)));
+        let (u, v, w) = (u >> 12, v >> 12, w >> 12);
+        let to = |v: i128, from: i128| (v + from * w) * times / 60;
+        (to(u, from.0), to(v, from.1), w)
+    };
+    let sign = if turn.determinant() < 0 { -1 } else { 1 };
+    for y in shown.y0..shown.y1 {
+        let first = place(shown.x0, y);
+        let next = place(shown.x0 + 1, y);
+        let step = (next.0 - first.0, next.1 - first.1, next.2 - first.2);
+        let (mut u, mut v, mut w) = first;
+        for x in shown.x0..shown.x1 {
+            if w * sign > 0 {
+                // The middle of a pixel is where its colour is.
+                let to = |of: i128| (of / w).clamp(-(1 << 30), 1 << 30) as i64;
+                let half = i64::from(ONE / 2) - 128;
+                let px = layer.near(to(u) - half, to(v) - half);
+                if px[3] > 0 {
+                    crate::raster::plot_layer(cv, clip, x, y, px);
+                }
+            }
+            u += step.0;
+            v += step.1;
+            w += step.2;
         }
     }
     Ok(())
@@ -389,7 +507,7 @@ mod tests {
     fn turn(m: [i32; 4], x: i32, y: i32) -> Item {
         let at = (px(x), px(y));
         Item::PushTurn {
-            turn: Turn { m, at },
+            turn: Turn::flat(m, at),
         }
     }
 

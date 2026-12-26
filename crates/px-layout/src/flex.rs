@@ -404,6 +404,36 @@ pub(crate) fn intrinsic_mode(style: &ComputedValues) -> (bool, bool, Au) {
     }
 }
 
+/// How wide an item of a row asks its container to be (section 9.9.3), of what it would ask
+/// anything else: one that says where it starts from, and cannot shrink, takes that at least.
+/// One that cannot grow takes no more, but for what is in it.
+pub(crate) fn contribution(style: &ComputedValues, of: Intrinsic) -> Intrinsic {
+    let FlexBasis::Size(basis) = style.clone_flex_basis() else {
+        return of;
+    };
+    let Some(basis) = size_of(&basis, None) else {
+        return of;
+    };
+    let edges = resolve_edges(style, Au(0));
+    let around = edges.border.inline_sum() + edges.padding.inline_sum();
+    let border_box = style.clone_box_sizing() == BoxSizing::BorderBox;
+    let bounds = crate::block::stated_inline_bounds(style);
+    let mut base = bounds.clamp(inner(border_box, basis, around)) + edges.inline_surround();
+    // By itself it is no narrower than what is in it.
+    let open = matches!(style.clone_overflow_x(), Overflow::Visible | Overflow::Clip);
+    if open && matches!(style.clone_min_width(), Size::Auto) {
+        base = base.max(of.min);
+    }
+    let (mut min, mut max) = (of.min, of.max);
+    if factor(style.clone_flex_grow().0) == 0 {
+        (min, max) = (min.min(base), max.min(base));
+    }
+    if factor(style.clone_flex_shrink().0) == 0 {
+        (min, max) = (min.max(base), max.max(base));
+    }
+    Intrinsic { min, max }
+}
+
 fn gap_of(
     gap: &LengthPercentageOrNormal<style::values::computed::NonNegativeLengthPercentage>,
     basis: Option<Au>,

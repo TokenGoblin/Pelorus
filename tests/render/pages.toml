@@ -541,3 +541,7 @@ source = "tests/render/pages/pieces-again.html"
 [[page]]
 id = "behind"
 source = "tests/render/pages/behind.html"
+
+[[page]]
+id = "depth"
+source = "tests/render/pages/depth.html"

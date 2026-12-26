@@ -194,10 +194,7 @@ impl Part {
         let kids = tree.adopt(self.tree, at);
         tree.set_children(holder, &kids);
         tree.set_children(own, &[holder]);
-        let turn = Turn {
-            m: [0, ONE, -ONE, 0],
-            at,
-        };
+        let turn = Turn::flat([0, ONE, -ONE, 0], at);
         tree.set_sideways(
             holder,
             Sideways {

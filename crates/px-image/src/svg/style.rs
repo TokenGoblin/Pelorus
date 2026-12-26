@@ -67,6 +67,8 @@ pub struct Style {
     /// `filter`, as it is written.
     pub filter: Option<Rc<str>>,
     pub flood_color: Color,
+    /// `background-color`, which counts for the root of a picture.
+    pub ground: Option<Color>,
     pub flood_opacity: Q,
     pub stop_color: Color,
     pub stop_opacity: Q,
@@ -117,6 +119,7 @@ impl Style {
             mask: None,
             filter: None,
             flood_color: Color::Rgba([0, 0, 0, 255]),
+            ground: None,
             flood_opacity: Q::ONE,
             stop_color: Color::Rgba([0, 0, 0, 255]),
             stop_opacity: Q::ONE,
@@ -134,6 +137,7 @@ impl Style {
             mask: None,
             filter: None,
             flood_color: Color::Rgba([0, 0, 0, 255]),
+            ground: None,
             flood_opacity: Q::ONE,
             stop_color: Color::Rgba([0, 0, 0, 255]),
             stop_opacity: Q::ONE,
@@ -150,6 +154,8 @@ const MEDIUM: Q = Q(16 << 16);
 
 /// Properties that may be given as presentation attributes.
 const PRESENTATION: &[&str] = &[
+    "transform-origin",
+    "transform-box",
     "fill",
     "fill-opacity",
     "fill-rule",
@@ -428,6 +434,11 @@ pub fn apply(s: &mut Style, name: &str, value: &str) {
         "color-interpolation-filters" => s.linear_filters = v != "sRGB" && v != "srgb",
         "flood-color" => s.flood_color = parse_color(v).unwrap_or(s.flood_color),
         "flood-opacity" => s.flood_opacity = parse_fraction(v).map_or(s.flood_opacity, unit),
+        // A picture behind it is not drawn.
+        "background" | "background-color" => {
+            let word = |v: &str| parse_color(v);
+            s.ground = word(v).or_else(|| v.split_whitespace().find_map(word));
+        }
         "font" => {
             let _ = font(s, v);
         }

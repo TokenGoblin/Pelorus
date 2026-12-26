@@ -5425,6 +5425,8 @@ struct IntrinsicFrame {
     /// add (plus the gap between them) instead of taking the widest.
     sum_min: bool,
     sum_max: bool,
+    /// Whether they are the items of a row.
+    in_line: bool,
     gap: Au,
     count: u32,
     /// Set for a grid container: its items' intrinsic sizes are not folded into
@@ -5640,7 +5642,7 @@ fn intrinsic_walk(
                 // (`table::MAX_NESTING`), so no more than this may be on the stack for it.
                 if let Some(style) = walk.descend(node) {
                     let value = crate::table::intrinsic(dom, arena, node, &style);
-                    walk.contribute(value);
+                    walk.contribute(node, value);
                 }
             }
             IntrinsicStep::Combine(node, whole) => walk.combine(node, whole),
@@ -5651,11 +5653,16 @@ fn intrinsic_walk(
 
 impl IntrinsicWalk<'_, '_> {
     /// Fold a finished box's sizes into its parent, or into the result.
-    fn contribute(&mut self, value: Intrinsic) {
+    fn contribute(&mut self, node: NodeId, mut value: Intrinsic) {
         let Some(frame) = self.frames.last_mut() else {
             self.result = value;
             return;
         };
+        if frame.in_line
+            && let Some(style) = computed_style(self.dom, node)
+        {
+            value = crate::flex::contribution(&style, value);
+        }
         if let Some(grid) = frame.grid.as_mut() {
             grid.results.push(value);
         } else if let Some((node, true)) = frame.waiting.pop_front() {
@@ -5670,11 +5677,11 @@ impl IntrinsicWalk<'_, '_> {
     fn descend(&mut self, node: NodeId) -> Option<style::servo_arc::Arc<ComputedValues>> {
         let (dom, arena) = (self.dom, self.arena);
         let Some(style) = computed_style(dom, node) else {
-            self.contribute(Intrinsic::ZERO);
+            self.contribute(node, Intrinsic::ZERO);
             return None;
         };
         if is_display_none(&style) {
-            self.contribute(Intrinsic::ZERO);
+            self.contribute(node, Intrinsic::ZERO);
             return None;
         }
 
@@ -5688,7 +5695,7 @@ impl IntrinsicWalk<'_, '_> {
             && !(node == self.root && self.ignore_root_width)
             && !crate::table::is_internal(&style);
         if whole && let Some(known) = crate::pass::intrinsic(node, false) {
-            self.contribute(known);
+            self.contribute(node, known);
             return None;
         }
         // A table (or the start of an anonymous one) measures itself.
@@ -5751,7 +5758,7 @@ impl IntrinsicWalk<'_, '_> {
                     min: least + surround,
                     max: most.max(least) + surround,
                 };
-                self.contribute(value);
+                self.contribute(node, value);
                 return None;
             }
         }
@@ -5771,7 +5778,7 @@ impl IntrinsicWalk<'_, '_> {
                 max: total,
             };
             let same = if whole { within(&style, same) } else { same };
-            self.contribute(same.around(surround));
+            self.contribute(node, same.around(surround));
             return None;
         }
 
@@ -5788,7 +5795,7 @@ impl IntrinsicWalk<'_, '_> {
                 min: width,
                 max: width,
             };
-            self.contribute(within(&style, same).around(surround));
+            self.contribute(node, within(&style, same).around(surround));
             return None;
         }
 
@@ -5811,7 +5818,7 @@ impl IntrinsicWalk<'_, '_> {
                     min: width,
                     max: width,
                 };
-                self.contribute(within(&style, same).around(surround));
+                self.contribute(node, within(&style, same).around(surround));
                 return None;
             }
             by_shape = Some(width);
@@ -5851,6 +5858,7 @@ impl IntrinsicWalk<'_, '_> {
                 max: Au(0),
                 sum_min: false,
                 sum_max: false,
+                in_line: false,
                 gap: Au(0),
                 count: 0,
                 grid: Some(GridFrame {
@@ -5877,6 +5885,7 @@ impl IntrinsicWalk<'_, '_> {
             max: Au(0),
             sum_min,
             sum_max,
+            in_line: sum_max,
             gap,
             count: 0,
             grid: None,
@@ -6029,7 +6038,7 @@ impl IntrinsicWalk<'_, '_> {
         if whole {
             crate::pass::keep_intrinsic(node, false, value);
         }
-        self.contribute(value);
+        self.contribute(node, value);
     }
 }
 

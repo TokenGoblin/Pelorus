@@ -209,6 +209,16 @@ impl Scene {
         self.inner = inner.and_then(|t| t.outer);
     }
 
+    /// The turned box that what is added is in.
+    pub(crate) fn turned_in(&self) -> Option<usize> {
+        self.inner
+    }
+
+    /// What is added from here on is in that one.
+    pub(crate) fn turn_to(&mut self, index: Option<usize>) {
+        self.inner = index;
+    }
+
     /// The turned boxes around what is in the `at`th, that one first, where they are at these
     /// offsets.
     fn turned<'a>(

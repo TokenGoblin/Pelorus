@@ -182,6 +182,8 @@ struct Unit {
     /// Something in it is mixed with what it is on (`mix-blend-mode`), which goes no further
     /// than this stacking context.
     apart: bool,
+    /// Nothing of the box itself is seen, but it shares its space with what is in it.
+    bare: bool,
     /// The group alpha when the unit is an `opacity` context.
     opacity: Option<u8>,
     /// The scrollers among this unit's blocks: their bars go over its inline
@@ -196,13 +198,27 @@ enum Job {
     EndGroup,
     /// The end of a turned box: the clips that were open around the one that it is in.
     EndTurn(Vec<FragmentId>),
+    /// A turned box goes on that was left for what is in one space with it.
+    GoOn(Opened),
     /// The end of a box that something is done to: whether it has an effect and a clip of
     /// its own, and the clips as in `EndTurn`.
     EndEffect(bool, bool, Vec<FragmentId>),
 }
 
+/// A turned box that is being drawn.
+#[derive(Clone, Copy)]
+struct Opened {
+    node: Option<NodeId>,
+    turn: Turn,
+    space: px_layout::scroll::SpaceId,
+    /// Its place in the scene.
+    index: Option<usize>,
+}
+
 /// Per-fragment facts gathered once, top-down.
 struct Facts {
+    /// Where those are that are turned out of the plane.
+    deep: std::collections::BTreeMap<FragmentId, px_css::space::Placed>,
     style: Vec<Option<PaintStyle>>,
     /// What the fragment inherits from its parent.
     inherited: Vec<Inherited>,
@@ -231,6 +247,15 @@ fn turn_of(tree: &FragmentTree, facts: &Facts, f: FragmentId) -> Option<Turn> {
     if let Some(s) = tree.sideways(f) {
         return Some(s.turn);
     }
+    if let Some(deep) = facts.deep.get(&f) {
+        let nothing = Turn::flat([0; 4], (Au(0), Au(0)));
+        return Some(deep.turn.map_or(nothing, |t| Turn {
+            m: t.m,
+            at: t.at,
+            to: t.to,
+            far: t.far,
+        }));
+    }
     let t = facts.style.get(f.index())?.as_ref()?.turned?;
     let fragment = tree.get(f)?;
     if !matches!(
@@ -244,7 +269,63 @@ fn turn_of(tree: &FragmentTree, facts: &Facts, f: FragmentId) -> Option<Turn> {
         add(r.x, t.origin.0.resolve(r.width)),
         add(r.y, t.origin.1.resolve(r.height)),
     );
-    Some(Turn { m: t.m, at })
+    Some(Turn::flat(t.m, at))
+}
+
+/// Find where the boxes are that are turned out of the plane, and which of them have their
+/// back in front.
+fn look_deep(dom: px_css::view::Dom<'_>, tree: &FragmentTree, facts: &mut Facts) {
+    let deep = |s: &Option<PaintStyle>| s.is_some_and(|s| s.in_depth);
+    if !facts.style.iter().any(deep) {
+        return;
+    }
+    let mut boxes = std::collections::BTreeMap::new();
+    let mut all = Vec::new();
+    for (_, id) in tree.in_layout_order() {
+        let Some(f) = tree.get(id).filter(|f| f.kind == FragmentKind::Block) else {
+            continue;
+        };
+        let Some(node) = f.node else { continue };
+        let r = frag_rect(f);
+        boxes.entry(node).or_insert([r.x, r.y, r.width, r.height]);
+        if facts.style.get(id.index()).is_some_and(deep) {
+            all.push((id, node));
+        }
+    }
+    for (id, node) in all {
+        let border = |n: NodeId| boxes.get(&n).copied();
+        let Some(placed) = px_css::space::placed(dom, node, &border) else {
+            continue;
+        };
+        if let Some(Some(style)) = facts.style.get_mut(id.index()) {
+            style.turned_away = style.one_sided && placed.away;
+        }
+        facts.deep.insert(id, placed);
+    }
+}
+
+/// The units in a box that shares its space with them, the furthest away first: those that
+/// are behind it, and those that are not.
+fn by_depth(facts: &Facts, units: &[Unit], id: FragmentId, all: Vec<usize>) -> [Vec<usize>; 2] {
+    let own = facts.deep.get(&id);
+    let placed = |u: usize| {
+        let of = units.get(u)?.root_box?;
+        facts.deep.get(&of).filter(|p| !p.shares.is_empty())
+    };
+    // Those that are as it is are before it or behind it, wherever they are on it.
+    let level = all
+        .iter()
+        .all(|u| placed(*u).is_none_or(|p| p.before.is_some()));
+    let still = if level { 0 } else { own.map_or(0, |p| p.near) };
+    let near = |u: usize| match placed(u) {
+        Some(p) if level => p.before.unwrap_or(0),
+        Some(p) => p.near,
+        None => still,
+    };
+    let mut all: Vec<(i64, usize)> = all.into_iter().map(|u| (near(u), u)).collect();
+    all.sort_by_key(|(near, _)| *near);
+    let (behind, rest): (Vec<_>, Vec<_>) = all.into_iter().partition(|(near, _)| *near < still);
+    [behind, rest].map(|all| all.into_iter().map(|(_, u)| u).collect())
 }
 
 /// One top-down pass: styles and inheritance.
@@ -259,6 +340,7 @@ fn gather(
         visible: true,
     };
     let mut facts = Facts {
+        deep: std::collections::BTreeMap::new(),
         style: vec![None; n],
         inherited: vec![initial; n],
         tables: std::collections::BTreeMap::new(),
@@ -325,7 +407,7 @@ fn build_units(
                 continue;
             };
             if fragment.kind != FragmentKind::Line
-                && facts.style[id.index()].is_some_and(|s| s.turned_away)
+                && facts.style[id.index()].is_some_and(|s| s.turned_away && !s.shares_space)
             {
                 continue;
             }
@@ -415,6 +497,7 @@ fn build_units(
                     units.push(Unit {
                         root_box: Some(id),
                         opacity: faded(&s),
+                        bare: s.turned_away,
                         ..Unit::default()
                     });
                     match z {
@@ -561,6 +644,8 @@ fn emit(
     let mut jobs = vec![Job::Unit(0)];
     // The clips that are open around the turned box this is in, if it is in one.
     let mut outer: Vec<FragmentId> = Vec::new();
+    // The turned boxes that this is in, the innermost last.
+    let mut opened: Vec<Opened> = Vec::new();
     while let Some(job) = jobs.pop() {
         match job {
             Job::Ops(ops) => emit_ops(scene, tree, facts, &outer, &ops, propagated, styles),
@@ -578,10 +663,17 @@ fn emit(
             Job::EndTurn(before) => {
                 scene.list.push(Item::PopTurn);
                 scene.turn_back();
+                opened.pop();
                 set_clips(scene, tree, facts, &mut outer, &before);
             }
+            Job::GoOn(of) => {
+                scene.list.push(Item::PushTurn { turn: of.turn });
+                scene.mark(of.space);
+                scene.turn_to(of.index);
+                opened.push(of);
+            }
             Job::Unit(u) => {
-                let Some(unit) = units.get_mut(u).map(std::mem::take) else {
+                let Some(mut unit) = units.get_mut(u).map(std::mem::take) else {
                     continue;
                 };
                 let mut top = unit.top;
@@ -613,19 +705,80 @@ fn emit(
                     let within = tree.sideways(root).map(|s| s.of);
                     let node = within.or_else(|| tree.get(root).and_then(|f| f.node));
                     let within = within.is_some();
+                    // One that shares the space of what it is in is not drawn on that.
+                    let shares = facts.deep.get(&root).map(|p| p.shares.as_slice());
+                    let on = opened.last().copied().filter(|o| {
+                        let on = |n| shares.is_some_and(|s| s.contains(&n));
+                        o.node.is_some_and(on)
+                    });
+                    if let Some(on) = on {
+                        scene.list.push(Item::PopTurn);
+                        scene.turn_back();
+                        opened.pop();
+                        jobs.push(Job::GoOn(on));
+                    }
                     if turn.determinant() == 0 {
                         // It is known where it is not to be seen.
                         scene.turn(turn, space, node, within);
                         scene.turn_back();
-                        continue;
+                        let shares = facts.style[root.index()].is_some_and(|s| s.shares_space);
+                        if !shares {
+                            continue;
+                        }
+                        // Seen from its edge, as the middle of a cube may be.
+                        unit.bare = true;
+                    } else {
+                        // What clips the box clips it where it ends up.
+                        let before = outer.clone();
+                        set_clips(scene, tree, facts, &mut outer, &clips(tree, root, &before));
+                        scene.list.push(Item::PushTurn { turn });
+                        scene.mark(space);
+                        scene.turn(turn, space, node, within);
+                        opened.push(Opened {
+                            node,
+                            turn,
+                            space,
+                            index: scene.turned_in(),
+                        });
+                        jobs.push(Job::EndTurn(before));
                     }
-                    // What clips the box clips it where it ends up.
-                    let before = outer.clone();
-                    set_clips(scene, tree, facts, &mut outer, &clips(tree, root, &before));
-                    scene.list.push(Item::PushTurn { turn });
-                    scene.mark(space);
-                    scene.turn(turn, space, node, within);
-                    jobs.push(Job::EndTurn(before));
+                }
+                let mut deep = [Vec::new(), Vec::new()];
+                if let Some(root) = unit.root_box
+                    && facts.style[root.index()].is_some_and(|s| s.shares_space)
+                    && !facts.deep.is_empty()
+                {
+                    let mut all = std::mem::take(&mut unit.negative);
+                    all.extend(std::mem::take(&mut unit.zero).into_iter().map(|u| (0, u)));
+                    all.append(&mut unit.positive);
+                    all.sort_by_key(|(z, _)| *z);
+                    let mut all: Vec<usize> = all.into_iter().map(|(_, u)| u).collect();
+                    if unit.bare {
+                        // The rest of what is in it is on it.
+                        all.retain(|u| {
+                            let root = units.get(*u).and_then(|u| u.root_box);
+                            root.is_some_and(|r| {
+                                let shares = |s: PaintStyle| s.shares_space;
+                                facts.deep.contains_key(&r)
+                                    || facts.style[r.index()].is_some_and(shares)
+                            })
+                        });
+                        for u in &all {
+                            let of = units.get_mut(*u);
+                            if let Some(of) = of.filter(|u| {
+                                u.root_box.is_some_and(|r| !facts.deep.contains_key(&r))
+                            }) {
+                                of.bare = true;
+                            }
+                        }
+                    }
+                    deep = by_depth(facts, &units, root, all);
+                }
+                if unit.bare {
+                    unit = Unit {
+                        root_box: None,
+                        ..Unit::default()
+                    };
                 }
                 let (mut alpha, apart) = (unit.opacity, unit.apart);
                 let done = unit.root_box.and_then(|r| {
@@ -674,7 +827,8 @@ fn emit(
                 for (_, c) in positive.into_iter().rev() {
                     jobs.push(Job::Unit(c));
                 }
-                for c in unit.zero.into_iter().rev() {
+                let [behind, before] = deep;
+                for c in before.into_iter().chain(unit.zero).rev() {
                     jobs.push(Job::Unit(c));
                 }
                 jobs.push(Job::Bars(unit.scrollers));
@@ -693,6 +847,9 @@ fn emit(
                 }
                 if let Some(r) = unit.root_box {
                     jobs.push(Job::Ops(vec![Op::Boxed(r)]));
+                }
+                for c in behind.into_iter().rev() {
+                    jobs.push(Job::Unit(c));
                 }
             }
         }
@@ -1284,7 +1441,7 @@ fn emit_outline(
 
 fn resolve_radius(r: RadiusLen, basis: Au) -> Au {
     let pct = (i64::from(r.pct) * i64::from(basis.0.max(0)) + (1 << 19)) >> 20;
-    let total = i64::from(r.abs.0).saturating_add(pct);
+    let total = i64::from(r.abs.0).saturating_add(pct).max(0);
     Au(i32::try_from(total).unwrap_or(i32::MAX))
 }
 
@@ -1459,7 +1616,8 @@ pub fn build_scene(
 
         scene.mark(SpaceId::DOCUMENT);
 
-        let facts = gather(tree, root, |n| paint_style(dom, n));
+        let mut facts = gather(tree, root, |n| paint_style(dom, n));
+        look_deep(dom, tree, &mut facts);
         let top: Vec<NodeId> = dom.arena().top_layer().map(|t| t.0).collect();
         let units = build_units(tree, &facts, dom.arena(), root, &top);
         emit(&mut scene, tree, &facts, units, propagated, &styles);

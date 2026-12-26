@@ -42,12 +42,30 @@ impl LenPct {
 }
 
 pub(crate) fn len_pct(lp: &style::values::computed::LengthPercentage) -> LenPct {
-    let abs = lp.resolve(Length::new(0.0)).to_i32_au();
-    let slope = i64::from(lp.resolve(Length::from(Au(1 << 20))).to_i32_au()) - i64::from(abs);
+    let (abs, slope) = parts(lp);
     LenPct {
         abs: Au(abs),
         pct: i32::try_from(slope.clamp(-(1 << 28), 1 << 28)).unwrap_or(0),
     }
+}
+
+/// The length of one, and how many Au more it is for 2^20 Au of what it is a part of. One
+/// that is never less than nothing, as `calc(100% - 30px)` in a size, is that already for a
+/// basis of zero: where it is more is where its parts show.
+pub(crate) fn parts(lp: &style::values::computed::LengthPercentage) -> (i32, i64) {
+    const FAR: i32 = 1 << 20;
+    let at = |basis: i32| i64::from(lp.resolve(Length::from(Au(basis))).to_i32_au());
+    let (none, one, two) = (at(0), at(FAR), at(2 * FAR));
+    if none == 0 && one > 0 && two > one && two - one > one + 1 {
+        let slope = two - one;
+        return (i32::try_from(one - slope).unwrap_or(0), slope);
+    }
+    let slope = if one == 0 && none > 0 {
+        none - at(-FAR)
+    } else {
+        one - none
+    };
+    (i32::try_from(none).unwrap_or(0), slope)
 }
 
 /// One `background-size` component.
