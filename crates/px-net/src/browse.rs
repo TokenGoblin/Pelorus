@@ -649,6 +649,13 @@ impl WebSession {
         }
     }
 
+    /// The reader has done something on the site at `url` ([`State::used`]).
+    pub fn used(&self, url: &str) {
+        if let Some(site) = self.site_of(url) {
+            self.state.used(&site);
+        }
+    }
+
     /// Whether the site at `url` may have everything.
     #[must_use]
     pub fn is_spared(&self, url: &str) -> bool {

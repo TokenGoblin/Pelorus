@@ -1847,8 +1847,8 @@ that sites miss most first:
 - `px_block::stats` and `isolation` are used by nothing. Blocked requests are counted for
   one page and forgotten with it.
 - A link that goes by way of a tracker is followed like any redirect unless it is on our
-  list and says where it leads (ADR 117). The tracker has its cookies only for itself, but
-  it does see the visit.
+  list and says where it leads (ADR 117). The tracker has its cookies only for itself and until
+  the window closes (ADR 128), but it does see the visit.
 
 ## What stylo's Servo half lacks (px-css `lacking`, `container`)
 

@@ -341,9 +341,7 @@ impl Shell {
         if how != Use::Show {
             self.focus_on(doc);
             self.grant(doc, super::pages::Grants::acted);
-            if let Some(d) = self.docs.get_mut(&doc) {
-                d.touched = true;
-            }
+            self.acted_in(doc);
         }
         let how = match how {
             Use::Press => heard::Use::Press,

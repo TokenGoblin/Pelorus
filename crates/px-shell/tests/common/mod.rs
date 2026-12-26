@@ -11,7 +11,7 @@ use px_shell::web::Net;
 use px_shell::{Location, Shell, Target};
 use px_ui::PlatformConfig;
 use px_ui::geom::{Rect, Size};
-use px_ui::input::{CursorShape, WindowAction};
+use px_ui::input::{Button, CursorShape, Event, PointerEvent, PointerKind, WindowAction};
 use px_ui::platform::{PlatformError, PlatformWindow};
 use px_ui::theme::Theme;
 
@@ -55,6 +55,20 @@ pub fn window(net: Net, start: &[Target]) -> (Shell, Local) {
         Box::new(pages.clone()),
     );
     (s, pages)
+}
+
+/// Press the page there, as a reader does.
+pub fn press(s: &mut Shell, x: i32, y: i32) {
+    let v = s.view();
+    let kinds = [
+        PointerKind::Move,
+        PointerKind::Down(Button::Primary),
+        PointerKind::Up(Button::Primary),
+    ];
+    for kind in kinds {
+        let at = PointerEvent::new(v.x + x, v.y + y, kind);
+        s.handle(&mut Nothing, Event::Pointer(at));
+    }
 }
 
 /// Look once at what is new.

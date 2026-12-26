@@ -356,6 +356,14 @@ impl Net {
         }
     }
 
+    /// The reader has done something on the site at `url`, so that what it wants to be kept may
+    /// be, if anything is.
+    pub fn used(&self, url: &str) {
+        for s in self.sessions() {
+            s.used(url);
+        }
+    }
+
     /// Whether the site at `url` may have everything until the window closes.
     pub fn is_spared(&self, url: &str) -> bool {
         self.sessions().any(|s| s.is_spared(url))

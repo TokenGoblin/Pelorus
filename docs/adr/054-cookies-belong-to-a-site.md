@@ -69,6 +69,7 @@ lets one site see another's cookies (build-spec, Appendix A).
 5. **No cookie outlives 400 days** (RFC 6265bis 5.5), whatever it asks for. `Expires`
    is read by that document's one forgiving algorithm; a date it cannot read makes a
    session cookie, which is forgotten sooner than asked and never later.
+   Since ADR 128 also only when the reader has done something on that site.
 6. **One window owns the profile.** A lock on a file in it says so. A second one, a
    profile that cannot be opened and a profile from a newer version all run without
    one: nothing is remembered, and nothing of it is touched.
