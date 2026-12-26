@@ -164,7 +164,7 @@ pub(crate) fn is_control(node: NodeId) -> bool {
 
 /// How wide a character is taken to be when a field says how many it is wide.
 fn column(style: &TextStyle) -> Au {
-    let zero = Prepared::new("0", *style).intrinsic().1;
+    let zero = Prepared::new("0", *style).intrinsic(Default::default()).1;
     if zero > Au(0) { zero } else { style.size / 2 }
 }
 
@@ -209,7 +209,7 @@ fn natural_size(
             ..
         } => {
             let t = text_style(style, *many);
-            let whole = Prepared::new(text, t).intrinsic().1;
+            let whole = Prepared::new(text, t).intrinsic(Default::default()).1;
             // Room for a caret after it.
             let own = wide.unwrap_or_else(|| room(whole + Zoom::of(style).px(1)));
             let high = if *many {
@@ -236,7 +236,7 @@ fn natural_size(
                 .enumerate()
                 .filter(|(i, _)| shows.is_none_or(|s| s == *i))
                 .map(|(_, s)| s)
-                .map(|s| Prepared::new(s, t).intrinsic().1)
+                .map(|s| Prepared::new(s, t).intrinsic(Default::default()).1)
                 .max()
                 .unwrap_or(Au(0));
             let beside = if style.clone_appearance() == Appearance::None {
@@ -355,7 +355,7 @@ impl FieldText {
             let end = text.get(l.start..l.next).map_or(l.content_end, |s| {
                 l.start + s.trim_end_matches(['\n', '\r']).len()
             });
-            l.content_end = end;
+            (l.content_end, l.gone, l.shown) = (end, (end, end), end);
             let LineContent { runs, slots, .. } = prepared.line_runs(&l, Au(0), Au(0));
             let line_width = slots.iter().map(|s| s.x1).max().unwrap_or(Au(0));
             let cells = cells_of(&slots, runs.first().is_some_and(|r| r.rtl));

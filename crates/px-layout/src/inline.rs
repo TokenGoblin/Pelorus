@@ -79,6 +79,7 @@ use style::properties::ComputedValues;
 use crate::block::Edges;
 use crate::fragment::{Fragment, FragmentId, FragmentKind, FragmentTree, RunDeco, TextRun};
 use crate::geom::{LogicalEdges, LogicalSize, px};
+use crate::indent::Indent;
 use crate::prose::{Held, LineText, cells_of};
 use crate::text::{
     self, Align, Atomic, Deco, Edge, OBJECT, Prepared, StyleRange, TextStyle, WhiteSpace,
@@ -176,6 +177,8 @@ pub(crate) struct InlineRunData {
     pub asides: Vec<Aside>,
     /// Where each `<br>` is in the text.
     pub breaks: Vec<(usize, NodeId)>,
+    /// `text-indent` of the block that it is in.
+    pub indent: Option<crate::indent::Said>,
     /// How far what comes next is drawn from its place.
     pub moved: (Au, Au),
 }
@@ -287,7 +290,6 @@ impl InlineRunData {
         let how = How {
             white_space: style.breaking.white_space,
             transform: style.transform,
-            tab: style.tab,
             before: self.last(),
             part,
         };
@@ -343,7 +345,7 @@ impl InlineRunData {
                     }
                 }
             }
-            other => self.text.push_str(&collapse_for(raw, other, style.tab)),
+            other => self.text.push_str(&collapse_for(raw, other)),
         }
         self.extend_range(start, style, node, raise, deco);
     }
@@ -459,10 +461,18 @@ impl InlineRunData {
     /// offset to the shortened text. A box that starts at or past the end is
     /// dropped with its end.
     pub fn finish(&mut self, white_space: WhiteSpace) {
-        if matches!(white_space, WhiteSpace::Normal | WhiteSpace::Nowrap) {
-            while self.text.ends_with(' ') {
-                self.text.pop();
+        // The last of it may be in an element that keeps its spaces.
+        let mut last = self.ranges.iter().rev().peekable();
+        while self.text.ends_with(' ') {
+            while last.next_if(|r| r.start >= self.text.len()).is_some() {}
+            let of = last.peek().map(|r| r.style.breaking.white_space);
+            if !matches!(
+                of.unwrap_or(white_space),
+                WhiteSpace::Normal | WhiteSpace::Nowrap
+            ) {
+                break;
             }
+            self.text.pop();
         }
         let len = self.text.len();
         while self.ranges.last().is_some_and(|r| r.start >= len) {
@@ -658,8 +668,8 @@ pub(crate) struct InlineContext<'a> {
     /// The nodes that the text is of.
     pub whence: &'a [Whence],
     /// `text-indent`: the first line starts this far in from the block's start edge
-    /// (the right edge in a right-to-left block) and has that much less room.
-    pub indent: Au,
+    /// (the right edge in a right-to-left block) and has that much less room, or others do.
+    pub(crate) indent: Indent,
     /// The text that stands for what does not fit on a line (`text-overflow`),
     /// when the container clips and asks for it.
     pub mark: Option<&'a str>,
@@ -745,13 +755,13 @@ const MOST_EVEN: usize = 6;
 fn evenly(prepared: &Prepared<'_>, context: &InlineContext<'_>) -> Option<Au> {
     // How many lines there are in this room, if all fit in it.
     let lines = |room: Au| {
-        let (mut from, mut n, mut indent) = (0, 0, context.indent);
+        let (mut from, mut n, mut indent) = (0, 0, context.indent.after(None));
         while !prepared.is_done(from) {
             let line = prepared.next_line(from, room - indent)?;
             if line.next <= from || line.forced || line.width > room - indent {
                 return None;
             }
-            (from, indent) = (line.next, Au(0));
+            (from, indent) = (line.next, context.indent.after(Some(line.forced)));
             n += 1;
             if n > MOST_EVEN {
                 return None;
@@ -850,7 +860,7 @@ pub(crate) fn layout_lines(
     let strut_below = style.line_height - strut_above;
     let mut from = 0usize;
     // `text-indent` is spent by the first line that has content.
-    let mut indent = context.indent;
+    let mut indent = context.indent.after(None);
     // Inline boxes that reach the current line, outermost first.
     let mut active: Vec<usize> = Vec::new();
     let mut next_box = 0usize;
@@ -889,7 +899,8 @@ pub(crate) fn layout_lines(
 
         let room = end - start;
         let wanted = even.unwrap_or(room) - indent;
-        let Some((line, again)) = clones.next_line(&prepared, from, wanted) else {
+        let origin = start + indent;
+        let Some((line, again)) = clones.next_line(&prepared, from, wanted, origin) else {
             break;
         };
         // §9.5: "If a shortened line box is too small to contain any content,
@@ -915,13 +926,13 @@ pub(crate) fn layout_lines(
         // A line with no content exists only where a preserved newline made it
         // (`white-space: pre`); collapsible space on its own generates none
         // (§9.4.2).
-        if line.content_end <= line.start && !line.forced {
+        if prepared.is_nothing(&line) {
             continue;
         }
 
         // `text-align`. Overflowing lines align to their start edge.
-        // The indent takes room on the start side of the first line only.
-        let line_indent = std::mem::replace(&mut indent, Au(0));
+        // The indent takes room on the start side.
+        let line_indent = std::mem::replace(&mut indent, context.indent.after(Some(line.forced)));
         let indent_left = if style.rtl { Au(0) } else { line_indent };
         // The last line that is shown of more: its mark is part of it.
         let ends = context.clamp == Some(lines.len() + 1) && !prepared.is_done(from);
@@ -936,10 +947,7 @@ pub(crate) fn layout_lines(
             line.width
         };
         let slack = (room - line_indent - line_width).max(Au(0));
-        let spaces = context
-            .text
-            .get(line.start..line.content_end)
-            .map_or(0, |s| s.bytes().filter(|b| *b == b' ').count());
+        let spaces = prepared.gaps(&line);
         let ended = line.last || line.forced;
         let align = style.align_last.filter(|_| ended).unwrap_or(style.align);
         let justify = align == Align::Justify
@@ -959,7 +967,13 @@ pub(crate) fn layout_lines(
             Align::Justify if style.rtl => (slack, Au(0), Au(0)),
             Align::Left | Align::Justify => (Au(0), Au(0), Au(0)),
         };
-        let shift = shift + indent_left;
+        // One that is wider than its room sticks out where one reads to.
+        let over = line_width - (room - line_indent);
+        let shift = if style.rtl && over > Au(0) {
+            Au(0) - over
+        } else {
+            shift + indent_left
+        };
         let width = if justify {
             line_width + slack
         } else {
@@ -986,7 +1000,7 @@ pub(crate) fn layout_lines(
         // those starting before the line's end are exactly a prefix; a box that
         // ended before the line starts is gone for every later line too.
         while let Some(b) = boxes.get(next_box)
-            && b.start < line.content_end.max(line.start + 1)
+            && b.start < line.shown.max(line.start + 1)
         {
             active.push(next_box);
             next_box += 1;
@@ -1110,9 +1124,7 @@ pub(crate) fn layout_lines(
         let trailing = boxes.iter().enumerate().skip(next_box);
         let trailing = trailing
             .take_while(|(_, b)| {
-                b.start == b.end
-                    && b.start <= line.content_end
-                    && (line.last || b.start < line.next)
+                b.start == b.end && b.start <= line.shown && (line.last || b.start < line.next)
             })
             .map(|(i, _)| i);
         let on_line: Vec<usize> = active.iter().copied().chain(trailing).collect();
@@ -1128,7 +1140,7 @@ pub(crate) fn layout_lines(
                 continue;
             };
             let lo = b.start.max(line.start);
-            let hi = b.end.min(line.content_end);
+            let hi = b.end.min(line.shown);
             let first = by_cluster.partition_point(|s| s.cluster < lo);
             let last = by_cluster.partition_point(|s| s.cluster < hi);
             let mut x0: Option<Au> = None;
@@ -1183,7 +1195,7 @@ pub(crate) fn layout_lines(
             kids.push(tree.push(f));
         }
         let breaks = run.map_or(&[][..], |r| &r.breaks);
-        let br = breaks.partition_point(|b| b.0 < line.content_end);
+        let br = breaks.partition_point(|b| b.0 < line.shown);
         if line.forced
             && let Some((at, node)) = breaks.get(br).filter(|b| b.0 < line.next).copied()
         {
@@ -1321,7 +1333,8 @@ pub(crate) fn run_intrinsic(
             },
         })
         .collect();
-    Prepared::paragraph(&run.text, style, &ranges, &edges, &atomics).intrinsic()
+    Prepared::paragraph(&run.text, style, &ranges, &edges, &atomics)
+        .intrinsic(Indent::new(run.indent.as_ref(), Au(0)))
 }
 
 /// The text content of `node`'s subtree, in document order.
@@ -1366,10 +1379,9 @@ pub fn collect_text(arena: &Arena, node: NodeId) -> String {
 ///   leading and trailing space is removed (see [`collapse_whitespace`]).
 /// - `pre-line`: spaces and tabs collapse and are removed around newlines;
 ///   newlines stay and force breaks.
-/// - `pre`, `pre-wrap`, `break-spaces`: everything is kept. A tab becomes the
-///   spaces up to the next place that `tab` spaces are between, and CR LF becomes LF.
+/// - `pre`, `pre-wrap`, `break-spaces`: everything is kept, and CR LF becomes LF.
 #[must_use]
-pub fn collapse_for(text: &str, white_space: WhiteSpace, tab: u8) -> String {
+pub fn collapse_for(text: &str, white_space: WhiteSpace) -> String {
     match white_space {
         WhiteSpace::Normal | WhiteSpace::Nowrap => collapse_whitespace(text),
         WhiteSpace::PreLine => {
@@ -1401,22 +1413,8 @@ pub fn collapse_for(text: &str, white_space: WhiteSpace, tab: u8) -> String {
         WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces => {
             let mut out = String::with_capacity(text.len());
             let mut chars = text.chars().peekable();
-            // How far it is from the start of the line.
-            let mut column = 0_usize;
-            let tab = usize::from(tab);
             while let Some(ch) = chars.next() {
-                column = if matches!(ch, '\n' | '\r') {
-                    0
-                } else {
-                    column + 1
-                };
                 match ch {
-                    '\t' if tab == 0 => {}
-                    '\t' => {
-                        let to = (column - 1) / tab * tab + tab;
-                        out.extend(std::iter::repeat_n(' ', to + 1 - column));
-                        column = to;
-                    }
                     '\r' => {
                         if chars.peek() != Some(&'\n') {
                             out.push('\n');
@@ -1496,7 +1494,7 @@ mod tests {
             block_origin: Au(0),
             content: None,
             whence: &[],
-            indent: Au(0),
+            indent: Indent::default(),
             mark: None,
             clamp: None,
         }

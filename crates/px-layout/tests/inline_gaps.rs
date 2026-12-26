@@ -491,3 +491,78 @@ fn there_is_no_letter_spacing_within_a_letter() {
     );
     assert_eq!(l.line_rects()[0].2, 45);
 }
+
+/// CSS Text 3, section 7.1.
+#[test]
+fn an_indent_is_of_the_first_line_and_makes_it_wider() {
+    let at = |css: &str, text: &str| {
+        let l = lay(&format!("<div style='width: 60px; {css}'>{text}</div>"), "");
+        let rects = l.line_rects();
+        rects.iter().map(|r| r.0).collect::<Vec<_>>()
+    };
+    let text = "ab cd ef<br>gh";
+    assert_eq!(at("text-indent: 20px", text), [20, 0, 0]);
+    // It has its part in how wide the text is.
+    let wide = "width: max-content; text-align: right; text-indent: 25px";
+    assert_eq!(at(wide, "ab<br>abcdef"), [40, 0]);
+}
+
+/// CSS Text 3, section 4.1.3.
+#[test]
+fn spaces_at_the_end_of_a_line_go_or_hang_over_it() {
+    let line = |css: &str, text: &str| {
+        let l = lay(&format!("<div style='width: 50px; {css}'>{text}</div>"), "");
+        let (x, _, w, _) = l.line_rects()[0];
+        (x, w, l.pens(l.lines()[0]).len())
+    };
+    let right = "text-align: right";
+    // One that is in a box whose side comes after it.
+    assert_eq!(
+        line(right, "ab<i style='padding-right: 10px'> </i>cde"),
+        (20, 30, 2)
+    );
+    // Those that stay do not count, but where the text ends they need not hang.
+    let kept = "text-align: right; white-space: pre-wrap";
+    assert_eq!(line(kept, "ab   cde"), (30, 20, 5));
+    assert_eq!(line(kept, "ab  \ncde"), (10, 40, 4));
+    assert_eq!(line(kept, "abcd   \ncde"), (0, 50, 7));
+    assert_eq!(line(right, "ab&#x3000;cde"), (30, 20, 3));
+}
+
+/// CSS Text 3, section 4.2: a tab goes to a place that is counted from the side of the block.
+#[test]
+fn a_tab_goes_to_the_next_stop() {
+    let pens = |css: &str, text: &str| {
+        let l = lay(
+            &format!("<div style='white-space: pre; {css}'>{text}</div>"),
+            "",
+        );
+        l.pens(l.lines()[0])
+    };
+    assert_eq!(pens("", "a\tb"), [0, 10, 80]);
+    assert_eq!(pens("tab-size: 2", "a\tb"), [0, 10, 20]);
+    assert_eq!(pens("tab-size: 25px", "ab\tb"), [0, 10, 20, 25]);
+    // It is never less than half of a digit.
+    assert_eq!(pens("tab-size: 23px", "ab\tb"), [0, 10, 20, 46]);
+    // What is before it on the line counts, whatever it is.
+    let box_ = "<b style='display: inline-block; width: 15px'></b>";
+    assert_eq!(pens("tab-size: 2", &format!("{box_}\tb"))[1], 20);
+    assert_eq!(pens("tab-size: 0", "a\tb"), [0, 10, 10]);
+}
+
+/// CSS Text 3, section 5.1: beside a picture a line may end, but not next to what glues.
+#[test]
+fn what_glues_holds_a_box_on_its_line() {
+    let lines = |text: &str| {
+        let b = "<b style='display: inline-block; width: 30px'></b>";
+        let l = lay(
+            &format!("<div style='width: 30px'>{}</div>", text.replace('@', b)),
+            "",
+        );
+        l.lines().len()
+    };
+    assert_eq!(lines("@a@"), 3);
+    assert_eq!(lines("@&nbsp;@"), 3);
+    assert_eq!(lines("@&#x2060;@"), 1);
+    assert_eq!(lines("@&#x200d;a"), 1);
+}

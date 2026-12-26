@@ -4,7 +4,7 @@
 //! way round. Which style decides goes by the place: a space belongs to the element it is in,
 //! and between two other characters it is the innermost element that both are in.
 
-use px_text::linebreak::{self, Kind, Opportunity, Options, WhiteSpace};
+use px_text::linebreak::{self, Kind, Opportunity, Options, WhiteSpace, glues};
 
 use super::{Asked, OBJECT};
 
@@ -70,6 +70,13 @@ fn of_text(asked: &Asked<'_>) -> Vec<Opportunity> {
     }
 }
 
+/// Whether the character at a place is not of the page: it stands in an empty box.
+fn holds_box(asked: &Asked<'_>, at: usize, c: char) -> bool {
+    let first = asked.edges.partition_point(|e| e.offset < at);
+    let mut here = asked.edges.iter().skip(first);
+    c == crate::inline::HOLDS && here.any(|e| e.open && e.offset == at)
+}
+
 /// Those that there would be if all of it had this style.
 fn in_one(asked: &Asked<'_>, style: &Options) -> Vec<Opportunity> {
     let text = asked.text;
@@ -86,10 +93,19 @@ fn in_one(asked: &Asked<'_>, style: &Options) -> Vec<Opportunity> {
     if asked.atomics.is_empty() && held.is_empty() || !wraps(style.white_space) {
         return all;
     }
-    // CSS Inline 3: an atomic inline is a wrap opportunity on both sides, whatever UAX #14
-    // says of U+FFFC.
-    let atomics = asked.atomics.iter();
-    let atomics = atomics.flat_map(|a| [a.offset, a.offset + OBJECT.len_utf8()]);
+    // CSS Text 3, section 5.1: a line may end on both sides of an atomic inline, whatever
+    // UAX #14 says of U+FFFC, but not next to what glues.
+    let glued =
+        |at: usize, c: Option<char>| c.is_some_and(|c| glues(c) && !holds_box(asked, at, c));
+    let atomics = asked.atomics.iter().flat_map(|a| {
+        let (at, end) = (a.offset, a.offset + OBJECT.len_utf8());
+        let before = text.get(..at).and_then(|t| t.chars().next_back());
+        let after = text.get(end..).and_then(|t| t.chars().next());
+        let from = at - before.map_or(0, char::len_utf8);
+        let before = (!glued(from, before)).then_some(at);
+        [before, (!glued(end, after)).then_some(end)]
+    });
+    let atomics = atomics.flatten();
     for offset in atomics.chain(held) {
         if offset > 0 && offset < text.len() {
             all.push(Opportunity {

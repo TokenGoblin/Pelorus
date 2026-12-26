@@ -95,6 +95,7 @@ use crate::features::Features;
 use crate::fontset::{self, Cand, ChainId, FaceStyle, Want};
 use crate::fragment::GlyphPos;
 use crate::geom::{au, px};
+use crate::indent::Indent;
 
 pub use px_text::linebreak::WhiteSpace;
 
@@ -460,8 +461,8 @@ pub struct TextStyle {
     pub align: Align,
     /// `text-align-last`, where it says another thing.
     pub align_last: Option<Align>,
-    /// `tab-size`, in spaces.
-    pub tab: u8,
+    /// `tab-size`.
+    pub tab: Tab,
     /// What is asked of the features of the font.
     pub features: Features,
     /// `letter-spacing`, added after every glyph; zero for `normal`.
@@ -697,7 +698,7 @@ impl TextStyle {
             plaintext: false,
             align: Align::Left,
             align_last: None,
-            tab: 8,
+            tab: Tab::Spaces(8000),
             features: Features::NONE,
             letter_spacing: Au(0),
             word_spacing: Au(0),
@@ -740,7 +741,7 @@ impl TextStyle {
             plaintext,
             align: align_of(style, rtl),
             align_last: align_last_of(style, rtl),
-            tab: tab_of(style, size),
+            tab: tab_of(style),
             features: Features::of(style, letter_spacing != Au(0)),
             letter_spacing,
             word_spacing: style.clone_word_spacing().to_used_value(size),
@@ -793,6 +794,23 @@ impl TextStyle {
             line_gap: conv(font.line_gap()),
         }
     }
+}
+
+/// Whether a character is one that words are apart by (CSS Text 3, section 8.1).
+fn parts_words(c: char) -> bool {
+    matches!(
+        c,
+        ' ' | '\u{a0}' | '\u{1361}' | '\u{10100}' | '\u{10101}' | '\u{1039f}' | '\u{1091f}'
+    )
+}
+
+/// Whether a character is a space of another width than the usual one, which does not
+/// collapse with those next to it.
+fn is_wide_space(c: char) -> bool {
+    matches!(
+        c,
+        '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}'
+    )
 }
 
 /// Whether a character says something of those around it and is not to be seen itself.
@@ -897,14 +915,65 @@ fn align_last_of(style: &ComputedValues, rtl: bool) -> Option<Align> {
     })
 }
 
-/// How many spaces `tab-size` is. A length counts as those that are about as wide.
-fn tab_of(style: &ComputedValues, size: Au) -> u8 {
+/// `tab-size`: how far it is from one place that a tab goes to, to the next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Tab {
+    /// As wide as so many thousandths of a space.
+    Spaces(i32),
+    Long(Au),
+}
+
+fn tab_of(style: &ComputedValues) -> Tab {
     use style::values::generics::length::LengthOrNumber as T;
-    let spaces = match style.clone_tab_size() {
-        T::Number(n) => n.0.round() as i32,
-        T::Length(l) => Au::from(l.0).to_nearest_px() * 5 / (size.to_nearest_px() * 3).max(1),
-    };
-    u8::try_from(spaces.clamp(0, 100)).unwrap_or(8)
+    match style.clone_tab_size() {
+        T::Number(n) => Tab::Spaces((n.0.clamp(0.0, 1000.0) * 1000.0).round() as i32),
+        T::Length(l) => Tab::Long(l.0.into()),
+    }
+}
+
+/// Where tabs go to in a paragraph (CSS Text 3, section 4.2).
+#[derive(Clone, Copy, Debug, Default)]
+struct Stops {
+    /// How far they are from each other, counted from the side of the block.
+    every: Au,
+    /// A tab is at least so wide.
+    least: Au,
+}
+
+impl Stops {
+    /// Those of an element that says `tab`, in a block of this style.
+    fn of(style: &TextStyle, tab: Tab) -> Self {
+        let wide = |c: char| {
+            let font = font_of(style.font)?;
+            let advance = i32::from(font.advance(font.glyph_index(c)?)?);
+            let units = font_units_to_au(advance, font.units_per_em(), style.size.0);
+            Some(au(units))
+        };
+        let every = match tab {
+            Tab::Long(every) => every,
+            Tab::Spaces(n) => {
+                let space = wide(' ').unwrap_or(style.size / 2);
+                let Au(one) = space + style.letter_spacing + style.word_spacing;
+                au(i32::try_from(i64::from(one) * i64::from(n) / 1000).unwrap_or(i32::MAX))
+            }
+        };
+        let least = wide('0').unwrap_or(style.size / 2) / 2;
+        Self { every, least }
+    }
+
+    /// How wide a tab is that begins `at` from the side of the block.
+    fn wide(self, at: Au) -> Au {
+        let (Au(at), Au(every), Au(least)) = (at, self.every, self.least);
+        if every <= 0 {
+            return Au(0);
+        }
+        let wide = every - at.rem_euclid(every);
+        au(if wide < least {
+            wide.saturating_add(every)
+        } else {
+            wide
+        })
+    }
 }
 
 /// A font's vertical metrics at a size, in app units.
@@ -1056,6 +1125,8 @@ struct Measured {
     close_prefix: Vec<Au>,
     opps: Vec<Opportunity>,
     hyphen: Option<(u32, Au)>,
+    /// Where there is a tab, in order, and where it goes to.
+    tabs: Vec<(usize, Stops)>,
 }
 
 mod breaks;
@@ -1245,7 +1316,7 @@ fn shape_piece(
             continue;
         };
         let upem = sfont.units_per_em();
-        // Only the text of a field still has any tab here.
+        // A tab is not to be seen, and how wide it is goes by where it is on its line.
         let spaced = if seg_text.contains('\t') {
             std::borrow::Cow::Owned(seg_text.replace('\t', " "))
         } else {
@@ -1271,8 +1342,11 @@ fn shape_piece(
                 .iter()
                 .enumerate()
                 .map(|(i, g)| {
+                    let before = i.checked_sub(1).and_then(|i| out.glyphs.get(i));
+                    let first = before.is_none_or(|b| b.cluster != g.cluster);
                     let cluster = base + usize::try_from(g.cluster).unwrap_or(0);
                     let atomic = atomics.binary_search_by_key(&cluster, |a| a.offset).ok();
+                    let atomic = atomic.filter(|_| first);
                     // `letter-spacing` follows every glyph and `word-spacing` every
                     // word separator; an atomic inline is neither.
                     let from = seg_text
@@ -1284,9 +1358,10 @@ fn shape_piece(
                         .glyphs
                         .get(i + 1)
                         .is_some_and(|n| n.cluster == g.cluster);
-                    let spacing = if atomic.is_some() || more || from.is_some_and(is_unseen) {
+                    let from = from.filter(|c| *c != OBJECT);
+                    let spacing = if from.is_none_or(is_unseen) || more {
                         Au(0)
-                    } else if matches!(from, Some(' ' | '\u{a0}')) {
+                    } else if from.is_some_and(parts_words) {
                         style.letter_spacing + style.word_spacing
                     } else {
                         style.letter_spacing
@@ -1299,11 +1374,10 @@ fn shape_piece(
                         advance: match atomic.and_then(|i| atomics.get(i)) {
                             Some(a) => a.width,
                             None => {
-                                let own = au(font_units_to_au(g.x_advance, upem, size)) + spacing;
                                 if from == Some('\t') {
-                                    own * i32::from(style.tab)
+                                    Au(0)
                                 } else {
-                                    own
+                                    au(font_units_to_au(g.x_advance, upem, size)) + spacing
                                 }
                             }
                         },
@@ -1430,6 +1504,18 @@ impl Asked<'_> {
         });
 
         let opps = breaks::of(self);
+        let mut tabs: Vec<(usize, Stops)> = Vec::new();
+        let mut last = None;
+        for (at, _) in text.match_indices('\t') {
+            let of = ranges.get(ranges.partition_point(|r| r.end <= at));
+            let tab = of.map_or(style.tab, |r| r.style.tab);
+            let stops = match last {
+                Some((t, stops)) if t == tab => stops,
+                _ => Stops::of(style, tab),
+            };
+            last = Some((tab, stops));
+            tabs.push((at, stops));
+        }
 
         Measured {
             runs,
@@ -1437,6 +1523,7 @@ impl Asked<'_> {
             close_prefix,
             opps,
             hyphen,
+            tabs,
         }
     }
 }
@@ -1523,78 +1610,153 @@ impl<'a> Prepared<'a> {
         }
     }
 
-    /// The measure of the byte range `a..b` (on cluster boundaries): glyph
-    /// advances, the start edges of boxes opening in `a..b` and the end edges of
-    /// boxes closing in `a+1..=b`.
-    fn width(&self, a: usize, b: usize) -> Au {
-        let (Some(lo), Some(hi)) = (self.measured.prefix.get(a), self.measured.prefix.get(b))
-        else {
-            return Au(0);
+    /// How wide the byte range `a..b` is (on cluster boundaries), of a line whose start is
+    /// `origin` from the side of the block: glyph advances, the start edges of boxes opening
+    /// in `a..b` and the end edges of boxes closing in `a+1..=b`.
+    fn width(&self, a: usize, b: usize, origin: Au) -> Au {
+        let sum = |of: &[Au], a: usize, b: usize| match (of.get(a), of.get(b)) {
+            (Some(lo), Some(hi)) => *hi - *lo,
+            _ => Au(0),
         };
-        let (Some(clo), Some(chi)) = (
-            self.measured.close_prefix.get(a),
-            self.measured.close_prefix.get(b),
-        ) else {
-            return Au(0);
+        let plain = |a: usize, b: usize| {
+            sum(&self.measured.prefix, a, b) + sum(&self.measured.close_prefix, a, b)
         };
-        (*hi - *lo) + (*chi - *clo)
+        if self.measured.tabs.is_empty() {
+            return plain(a, b);
+        }
+        let mut wide = Au(0);
+        let mut from = a;
+        let first = self.measured.tabs.partition_point(|t| t.0 < a);
+        for &(tab, stops) in self.measured.tabs.get(first..).unwrap_or(&[]) {
+            if tab >= b {
+                break;
+            }
+            // Boxes that open there do so before the tab, and those that close after it.
+            wide += plain(from, tab) + sum(&self.measured.prefix, tab, tab + 1);
+            wide += stops.wide(origin + wide);
+            wide += sum(&self.measured.close_prefix, tab, tab + 1);
+            from = tab + 1;
+        }
+        wide + plain(from, b)
+    }
+
+    /// The same of `x..y` in a line that begins at `from`, without the edges of any box.
+    fn bare(&self, from: usize, x: usize, y: usize, origin: Au) -> Au {
+        if x >= y {
+            return Au(0);
+        }
+        let all = self.width(from, y, origin) - self.width(from, x, origin);
+        let lo = self.edges.partition_point(|e| e.offset < x);
+        let edges = self.edges.iter().skip(lo).take_while(|e| e.offset <= y);
+        let within = edges.filter(|e| if e.open { e.offset < y } else { e.offset > x });
+        within.fold(all, |w, e| w - e.width)
+    }
+
+    /// Whether the paragraph goes from right to left.
+    fn is_rtl(&self) -> bool {
+        self.style.rtl
     }
 
     fn hyphen_advance(&self) -> Au {
         self.measured.hyphen.map_or(Au(0), |(_, w)| w)
     }
 
-    /// Whether spaces at the end of a line are removed, or hang, rather than
-    /// measured (CSS Text 3, section 4.1.3): `pre` and `break-spaces` keep them.
-    fn trims_trailing_spaces(&self) -> bool {
-        !matches!(
-            self.style.breaking.white_space,
-            WhiteSpace::Pre | WhiteSpace::BreakSpaces
-        )
+    /// What `white-space` says of the character at `at`.
+    fn space_at(&self, at: usize) -> WhiteSpace {
+        let range = self.ranges.partition_point(|r| r.end <= at);
+        self.ranges
+            .get(range)
+            .map_or(self.style, |r| r.style)
+            .breaking
+            .white_space
     }
 
-    /// Whether spaces at the start of a line are removed: where they collapse. What
-    /// `pre` and `pre-wrap` indent with stays.
-    fn trims_leading_spaces(&self) -> bool {
+    /// Whether spaces at `at` collapse. What `pre` and `pre-wrap` indent with stays.
+    fn collapses_at(&self, at: usize) -> bool {
         matches!(
-            self.style.breaking.white_space,
+            self.space_at(at),
             WhiteSpace::Normal | WhiteSpace::Nowrap | WhiteSpace::PreLine
         )
     }
 
-    /// The end of the content of a line that runs `from..to`: forced-break
-    /// characters and, where they are removed, trailing spaces taken off.
-    fn content_end(&self, from: usize, to: usize) -> usize {
+    /// How a line that runs `from..to` ends (CSS Text 3, section 4.1.3).
+    fn tail(&self, from: usize, to: usize) -> Tail {
         let Some(slice) = self.text.get(from..to) else {
-            return to;
+            return Tail {
+                counts: to,
+                gone: (to, to),
+                shown: to,
+                stays: false,
+            };
         };
-        let mut s = slice.trim_end_matches([
-            '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
-        ]);
-        if self.trims_trailing_spaces() {
-            s = s.trim_end_matches(' ');
+        let shown = slice.trim_end_matches(crate::inline::is_forced_break);
+        let goes = |c| matches!(c, ' ' | '\u{1680}');
+        // An empty box, or a sign that turns text, may come after the space.
+        let holds = |c| c == crate::inline::HOLDS;
+        let text = shown.trim_end_matches(|c| holds(c) || crate::inline::turns(c));
+        let after = text.len();
+        let mut end = after;
+        for (i, _) in text.char_indices().rev().take_while(|(_, c)| goes(*c)) {
+            if !self.collapses_at(from + i) {
+                break;
+            }
+            end = i;
         }
-        from + s.len()
+        let gone = (from + end, from + after);
+        let mut counts = end;
+        let mut stays = false;
+        if !shown.get(after..).is_some_and(|s| s.contains(holds)) {
+            for (i, c) in text.get(..end).unwrap_or_default().char_indices().rev() {
+                if !(matches!(c, ' ' | '\t') || is_wide_space(c)) {
+                    break;
+                }
+                match self.space_at(from + i) {
+                    WhiteSpace::Pre | WhiteSpace::BreakSpaces => break,
+                    WhiteSpace::PreWrap => stays = true,
+                    _ => {}
+                }
+                counts = i;
+            }
+        }
+        Tail {
+            counts: from + counts,
+            gone,
+            shown: from + shown.len(),
+            stays,
+        }
     }
 
-    /// The width of `from..to` as a line would measure it: content only, plus the
-    /// hyphen when the break is at a soft hyphen.
-    fn line_width(&self, from: usize, to: usize, hyphen: bool) -> Au {
-        let end = self.content_end(from, to);
-        let w = self.width(from, end);
-        if hyphen { w + self.hyphen_advance() } else { w }
+    /// How wide `from..to` is as a line: without the spaces that hang over its end, and with
+    /// the hyphen when the break is at a soft hyphen.
+    fn line_width(&self, from: usize, to: usize, hyphen: bool, origin: Au) -> (Au, Tail) {
+        let tail = self.tail(from, to);
+        let all = self.width(from, tail.shown, origin);
+        let w = all - self.bare(from, tail.counts, tail.gone.1, origin);
+        let w = if hyphen { w + self.hyphen_advance() } else { w };
+        (w, tail)
     }
 
     /// The preferred minimum and maximum widths of the text (CSS 2.1 section
     /// 10.3.5): the widest unbreakable run, and the whole text on one line per
     /// forced break.
     #[must_use]
-    pub fn intrinsic(&self) -> (Au, Au) {
+    pub(crate) fn intrinsic(&self, indent: Indent) -> (Au, Au) {
         let mut min = Au(0);
         let mut max = Au(0);
         let mut seg_start = 0usize; // since the last break of either kind
         let mut line_start = 0usize; // since the last forced break
         let emergency = self.style.breaking.emergency_breaks_in_min_content();
+        // What need not hang where there is room has it.
+        let whole = |from: usize, to: usize| {
+            let from_in = indent.after((from > 0).then_some(true));
+            let (w, tail) = self.line_width(from, to, false, Au(0));
+            let hangs = self.bare(from, tail.counts, tail.gone.0, Au(0));
+            from_in + if tail.stays { w + hangs } else { w }
+        };
+        let part = |from: usize, to: usize, hyphen: bool, broke: bool| {
+            let from_in = indent.after((from > 0).then_some(broke));
+            from_in + self.line_width(from, to, hyphen, Au(0)).0
+        };
         for o in &self.measured.opps {
             let counts = match o.kind {
                 Kind::Hard | Kind::Soft => true,
@@ -1603,18 +1765,23 @@ impl<'a> Prepared<'a> {
             if !counts {
                 continue;
             }
-            min = min.max(self.line_width(seg_start, o.offset, o.hyphen));
+            min = min.max(part(seg_start, o.offset, o.hyphen, line_start == seg_start));
             seg_start = o.offset;
             if o.kind == Kind::Hard {
-                max = max.max(self.line_width(line_start, o.offset, false));
+                max = max.max(whole(line_start, o.offset));
                 line_start = o.offset;
             }
         }
         if seg_start < self.text.len() {
-            min = min.max(self.line_width(seg_start, self.text.len(), false));
+            min = min.max(part(
+                seg_start,
+                self.text.len(),
+                false,
+                line_start == seg_start,
+            ));
         }
         if line_start < self.text.len() {
-            max = max.max(self.line_width(line_start, self.text.len(), false));
+            max = max.max(whole(line_start, self.text.len()));
         }
         (min, max)
     }
@@ -1633,12 +1800,17 @@ impl<'a> Prepared<'a> {
     /// `overflow-wrap` allows it and nothing better fits).
     #[must_use]
     pub fn next_line(&self, from: usize, available: Au) -> Option<LineBreak> {
+        self.next_line_at(from, available, Au(0))
+    }
+
+    /// The same of a line whose start is `origin` from the side of the block, which is what
+    /// tabs are counted from.
+    #[must_use]
+    pub fn next_line_at(&self, from: usize, available: Au, origin: Au) -> Option<LineBreak> {
         let mut from = from;
-        if self.trims_leading_spaces() {
-            // Collapsible spaces at the start of a line are removed.
-            while self.text.get(from..).is_some_and(|s| s.starts_with(' ')) {
-                from += 1;
-            }
+        // Collapsible spaces at the start of a line are removed.
+        while self.text.as_bytes().get(from) == Some(&b' ') && self.collapses_at(from) {
+            from += 1;
         }
         if from >= self.text.len() {
             return None;
@@ -1648,7 +1820,7 @@ impl<'a> Prepared<'a> {
         let mut emergency: Option<&Opportunity> = None;
         let mut chosen: Option<&Opportunity> = None;
         for o in self.measured.opps.get(start..).unwrap_or(&[]) {
-            let fits = self.line_width(from, o.offset, o.hyphen) <= available;
+            let fits = self.line_width(from, o.offset, o.hyphen, origin).0 <= available;
             match o.kind {
                 Kind::Hard => {
                     chosen = Some(if fits {
@@ -1677,22 +1849,57 @@ impl<'a> Prepared<'a> {
             }
         }
         let end = chosen.or(soft).or(emergency)?;
-        let content_end = self.content_end(from, end.offset);
         let forced = matches!(end.kind, Kind::Hard)
             && self.text.get(from..end.offset).is_some_and(|s| {
                 s.ends_with([
                     '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
                 ])
             });
+        let last = end.offset >= self.text.len();
+        let (mut width, mut tail) = self.line_width(from, end.offset, end.hyphen, origin);
+        if tail.stays && (forced || last) {
+            // Before the end of a paragraph such spaces hang only where there is no room.
+            let all = width + self.bare(from, tail.counts, tail.gone.0, origin);
+            if all <= available {
+                (width, tail.counts) = (all, tail.gone.0);
+            } else {
+                width = width.max(available);
+            }
+        }
         Some(LineBreak {
             start: from,
-            content_end,
+            content_end: tail.counts,
+            gone: tail.gone,
+            shown: tail.shown,
             next: end.offset,
-            width: self.line_width(from, end.offset, end.hyphen),
+            origin,
+            width,
             hyphen: end.hyphen,
             forced,
-            last: end.offset >= self.text.len(),
+            last,
         })
+    }
+
+    /// Whether there is nothing on a line but what goes from its end.
+    pub(crate) fn is_nothing(&self, line: &LineBreak) -> bool {
+        let of = |a: usize, b: usize| self.text.get(a..b).unwrap_or_default();
+        let all = of(line.start, line.gone.0).chars();
+        let mut all = all.chain(of(line.gone.1, line.shown).chars());
+        !line.forced && all.all(crate::inline::turns)
+    }
+
+    /// How many places of a line are made wider to justify it: those behind its last tab.
+    pub(crate) fn gaps(&self, line: &LineBreak) -> usize {
+        let from = self.wider_from(line);
+        let text = self.text.get(from..line.content_end).unwrap_or_default();
+        text.chars().filter(|c| parts_words(*c)).count()
+    }
+
+    fn wider_from(&self, line: &LineBreak) -> usize {
+        let tabs = &self.measured.tabs;
+        let n = tabs.partition_point(|t| t.0 < line.content_end);
+        let last = n.checked_sub(1).and_then(|n| tabs.get(n));
+        last.map_or(line.start, |t| line.start.max(t.0 + 1))
     }
 
     /// The content of one line, in visual order, left to right, positioned from
@@ -1702,7 +1909,8 @@ impl<'a> Prepared<'a> {
     #[must_use]
     pub fn line_runs(&self, line: &LineBreak, extra_space: Au, remainder: Au) -> LineContent {
         let mut remainder = remainder;
-        let (a, e) = (line.start, line.content_end);
+        let (a, e) = (line.start, line.shown);
+        let wider = self.wider_from(line)..line.content_end;
         let visual: Vec<bidi::Run> = match &self.bidi {
             Some(analysis) => analysis.reorder_line(a..e).unwrap_or_else(|| {
                 vec![bidi::Run {
@@ -1716,7 +1924,12 @@ impl<'a> Prepared<'a> {
             }],
         };
         let mut content = LineContent::default();
-        let mut pen = Au(0);
+        // What hangs is over the end of the line, which is its left where it goes there.
+        let mut pen = if self.is_rtl() {
+            Au(0) - self.bare(a, line.content_end, line.gone.0, line.origin)
+        } else {
+            Au(0)
+        };
         for vr in visual {
             let rtl = vr.is_rtl();
             // The shaped runs that this visual run overlaps, in the order they
@@ -1795,7 +2008,14 @@ impl<'a> Prepared<'a> {
                             }
                             Item::Glyph => {
                                 let ch = self.text.get(g.cluster..).and_then(|s| s.chars().next());
+                                if (line.gone.0..line.gone.1).contains(&g.cluster) {
+                                    continue;
+                                }
                                 let mut advance = g.advance;
+                                if ch == Some('\t') {
+                                    let at = g.cluster;
+                                    advance = self.bare(a, at, at + 1, line.origin);
+                                }
                                 if ch == Some(SOFT_HYPHEN) {
                                     // Only the soft hyphen that ends the line is
                                     // drawn.
@@ -1818,7 +2038,7 @@ impl<'a> Prepared<'a> {
                                     }
                                     continue;
                                 }
-                                if ch == Some(' ') {
+                                if ch.is_some_and(parts_words) && wider.contains(&g.cluster) {
                                     advance += extra_space;
                                     // What did not divide evenly goes to the first space.
                                     advance += std::mem::replace(&mut remainder, Au(0));
@@ -1895,14 +2115,32 @@ impl<'a> Prepared<'a> {
     }
 }
 
+/// How a line ends.
+struct Tail {
+    /// One past what counts for how wide the line is. What comes then hangs over its end.
+    counts: usize,
+    /// The spaces that are removed.
+    gone: (usize, usize),
+    /// One past the last that is not a line break.
+    shown: usize,
+    /// What hangs would rather not where the paragraph ends.
+    stays: bool,
+}
+
 /// One line, as the breaker found it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LineBreak {
     /// First byte of the line (collapsible leading spaces removed).
     pub start: usize,
-    /// One past the last byte of its content (trailing spaces and the forced
-    /// break character removed).
+    /// One past the last byte that counts for how wide it is (trailing spaces and the
+    /// forced break character do not).
     pub content_end: usize,
+    /// The spaces before its end that are removed.
+    pub gone: (usize, usize),
+    /// One past the last byte that is on it, over its end or not.
+    pub shown: usize,
+    /// How far its start is from the side of the block.
+    pub origin: Au,
     /// Where the next line starts.
     pub next: usize,
     /// The line's measure, hyphen included.
@@ -1984,7 +2222,7 @@ enum Item {
 /// The preferred minimum and maximum inline sizes of `text` under `style`.
 #[must_use]
 pub fn intrinsic_widths(text: &str, style: TextStyle) -> (Au, Au) {
-    Prepared::new(text, style).intrinsic()
+    Prepared::new(text, style).intrinsic(Indent::default())
 }
 
 /// The font the style resolved to, for fragments that record it.
@@ -2021,8 +2259,8 @@ mod tests {
     #[test]
     fn text_ahem_glyphs_are_one_em_wide() {
         let p = Prepared::new("abc", ahem(10));
-        assert_eq!(p.width(0, 3), px(30));
-        assert_eq!(p.intrinsic(), (px(30), px(30)));
+        assert_eq!(p.width(0, 3, Au(0)), px(30));
+        assert_eq!(p.intrinsic(Indent::default()), (px(30), px(30)));
     }
 
     #[test]

@@ -251,6 +251,16 @@ fn segment(s: LineBreakStrictness, w: LineBreakWordOption, text: &str) -> Vec<us
     })
 }
 
+/// Whether a line does not end next to a character, whatever is on its other side: UAX #14
+/// GL, WJ and ZWJ, but for U+00A0, next to which it may beside a picture (CSS Text 3, section
+/// 5.1).
+#[must_use]
+pub fn glues(c: char) -> bool {
+    use icu_properties::props::LineBreak as Class;
+    let class = icu_properties::CodePointMapData::<Class>::new().get(c);
+    c != '\u{a0}' && matches!(class, Class::Glue | Class::WordJoiner | Class::ZWJ)
+}
+
 /// Characters that force a break after them in every `white-space` mode
 /// (UAX #14 BK and NL; CR and LF are handled separately).
 fn is_always_hard(c: char) -> bool {
@@ -326,7 +336,12 @@ pub fn opportunities(text: &str, options: &Options) -> Vec<Opportunity> {
 
     if wraps && ws == WhiteSpace::BreakSpaces {
         for (i, c) in seen.char_indices() {
-            if c == ' ' || c == '\t' {
+            if matches!(
+                c,
+                ' ' | '\t' | '\u{1680}' | '\u{2000}'
+                    ..='\u{2006}' | '\u{2008}'
+                    ..='\u{200a}' | '\u{205f}' | '\u{3000}'
+            ) {
                 let end = i + c.len_utf8();
                 if end < len {
                     put(end, Kind::Soft, false);

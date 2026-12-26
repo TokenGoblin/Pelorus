@@ -14,6 +14,7 @@ pub mod fontset;
 pub mod fragment;
 pub mod geom;
 pub mod grid;
+mod indent;
 pub mod inline;
 mod lean;
 mod multicol;

@@ -44,6 +44,7 @@ use crate::float::{FloatContext, PlacedFloat};
 use crate::fragment::{Fragment, FragmentId, FragmentKind, FragmentTree};
 use crate::geom::{LogicalEdges, LogicalSize, au};
 use crate::grid;
+use crate::indent::Indent;
 use crate::lean::Lean;
 use crate::multicol::{Columns, Part, Sort};
 use crate::quick::Map;
@@ -705,10 +706,6 @@ struct PendingRun {
     style: crate::text::TextStyle,
     /// The element whose computed colour paints the run.
     node: Option<NodeId>,
-    /// `text-indent`, resolved against the container's content width: how far the
-    /// run's first line is pushed in from its start edge. Zero for a run that is
-    /// not the first thing in its container (CSS Text 3, section 7.1).
-    indent: Au,
     /// What `text-overflow` puts in place of text that does not fit.
     mark: Option<String>,
     /// After how many lines the text ends (`-webkit-line-clamp`).
@@ -2099,27 +2096,6 @@ fn lay_out(
                         tables.pending[fragment.index()].push(None);
                     }
 
-                    // `text-indent` belongs to the first formatted line of the
-                    // container: runs after an in-flow block child get none.
-                    let first_block = items
-                        .iter()
-                        .position(|i| matches!(i, Content::Block(_)))
-                        .unwrap_or(usize::MAX);
-                    // In a flex box or a grid each run is a box of its own, that has it too.
-                    let boxes = style.as_ref().is_some_and(|s| {
-                        crate::flex::is_flex_container(s) || grid::is_grid_container(s)
-                    });
-                    let indent_of = |slot: usize| {
-                        let hanging_or_none =
-                            style.as_ref().is_none_or(|s| s.clone_text_indent().hanging);
-                        match style.as_ref() {
-                            Some(s) if (boxes || slot < first_block) && !hanging_or_none => {
-                                s.clone_text_indent().length.to_used_value(available)
-                            }
-                            _ => Au(0),
-                        }
-                    };
-
                     let clamp = style.as_ref().filter(|_| !has_block);
                     let clamp = clamp.and_then(|s| clamp_of(dom, arena, node, s));
                     for (slot, item) in items.into_iter().enumerate() {
@@ -2163,7 +2139,6 @@ fn lay_out(
                                     run,
                                     style: text_style,
                                     node: Some(node),
-                                    indent: indent_of(slot),
                                     mark: style.as_deref().and_then(overflow_mark),
                                     clamp,
                                     slot,
@@ -2188,7 +2163,6 @@ fn lay_out(
                                         run,
                                         style: text_style,
                                         node: Some(node),
-                                        indent: indent_of(slot),
                                         mark: style.as_deref().and_then(overflow_mark),
                                         clamp: None,
                                         slot,
@@ -2674,7 +2648,8 @@ fn lay_out(
                                 let own = tree.get(fragment).and_then(|f| f.node);
                                 if let Some((own, of)) = own.and_then(style).zip(of) {
                                     let on_line = was_inline(&of);
-                                    let (more, rest) = unplaced(&own, on_line, available);
+                                    let (more, rest) =
+                                        unplaced(&own, on_line, available, first_in_flow);
                                     if let Some(f) = tree.get_mut(kid) {
                                         f.inline_offset += more;
                                     }
@@ -3956,7 +3931,7 @@ fn place_run(
         block_origin,
         content,
         whence: &run.run.whence,
-        indent: run.indent,
+        indent: Indent::new(run.run.indent.as_ref(), available),
         mark: run.mark.as_deref(),
         clamp: run.clamp,
     };
@@ -3979,11 +3954,15 @@ fn place_run(
 
 /// Where a box that is out of the flow would be in a container of this style with no text
 /// before it, from the start of its content box: a block begins where the container does, and
-/// what would be on a line where an empty one stands.
-fn unplaced(container: &ComputedValues, on_line: bool, room: Au) -> (Au, Rest) {
+/// what would be on a line where an empty one stands, which may be its `first`.
+fn unplaced(container: &ComputedValues, on_line: bool, room: Au, first: bool) -> (Au, Rest) {
     let text = crate::text::TextStyle::of(container);
     let at = match text.align {
         _ if !on_line => Au(0),
+        crate::text::Align::Left if !text.rtl && first => {
+            let said = crate::indent::Said::of(container);
+            Indent::new(said.as_ref(), room).after(None)
+        }
         crate::text::Align::Center => room / 2,
         crate::text::Align::Right if !text.rtl => room,
         crate::text::Align::Left if text.rtl => Au(0) - room,
@@ -4973,6 +4952,21 @@ pub(crate) fn partition_nodes(
     if out.is_empty() && !drop_blank && px_dom::is_editing_host(arena, node) {
         builder.line_break(node);
         builder.flush(&mut out, drop_blank);
+    }
+    // Text after a block does not begin with the first line. In a flex box or a grid each run
+    // is a box of its own.
+    let indent = computed_style(dom, node).and_then(|s| crate::indent::Said::of(&s));
+    if let Some(indent) = indent {
+        let mut first = true;
+        for content in &mut out {
+            match content {
+                Content::InlineRun(run) => {
+                    run.indent = Some(indent.begins(first));
+                }
+                Content::Block(_) => first = drop_blank,
+                _ => {}
+            }
+        }
     }
     out
 }

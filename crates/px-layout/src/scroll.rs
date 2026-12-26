@@ -809,7 +809,12 @@ impl Facts {
             }
             let mut empty = fragment.size == LogicalSize::ZERO;
             for run in tree.text_runs(*f) {
-                let end = fragment.inline_offset + run.inline_offset + run.width;
+                let mut end = run.inline_offset + run.width;
+                if fragment.kind == FragmentKind::Line {
+                    // Spaces that hang over the end of a line are not there to be read.
+                    end = end.min(fragment.size.inline);
+                }
+                let end = fragment.inline_offset + end;
                 reach.0 = reach.0.max(end);
                 flow.0 = flow.0.max(end);
                 empty = false;

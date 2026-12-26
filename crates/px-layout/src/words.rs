@@ -77,6 +77,9 @@ pub fn set(text: &str, style: TextStyle) -> Line {
     let line = LineBreak {
         start: 0,
         content_end: text.len(),
+        gone: (text.len(), text.len()),
+        shown: text.len(),
+        origin: Au(0),
         next: text.len(),
         width: Au(0),
         hyphen: false,

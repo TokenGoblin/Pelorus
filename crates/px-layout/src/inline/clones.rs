@@ -63,11 +63,11 @@ impl Clones {
     }
 
     fn on(&self, line: &LineBreak) -> Again<'_> {
-        let there = |c: &&Clone| c.start < line.content_end && c.end > line.start;
+        let there = |c: &&Clone| c.start < line.shown && c.end > line.start;
         let on = || self.all.iter().filter(there);
         Again {
             opens: on().filter(|c| c.start < line.start).collect(),
-            closes: on().filter(|c| c.end > line.content_end).collect(),
+            closes: on().filter(|c| c.end > line.shown).collect(),
         }
     }
 
@@ -77,8 +77,9 @@ impl Clones {
         prepared: &Prepared<'_>,
         from: usize,
         room: Au,
+        origin: Au,
     ) -> Option<(LineBreak, Again<'a>)> {
-        let mut line = prepared.next_line(from, room)?;
+        let mut line = prepared.next_line_at(from, room, origin)?;
         let mut again = self.on(&line);
         // With less room it ends sooner, where others may be open.
         for _ in 0..3 {
@@ -86,7 +87,7 @@ impl Clones {
             if width == Au(0) || line.width + width <= room {
                 break;
             }
-            let shorter = prepared.next_line(from, (room - width).max(Au(0)))?;
+            let shorter = prepared.next_line_at(from, (room - width).max(Au(0)), origin)?;
             let done = shorter == line;
             line = shorter;
             again = self.on(&line);

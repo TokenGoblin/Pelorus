@@ -25,7 +25,6 @@ pub(crate) struct Whence {
 pub(crate) struct How {
     pub white_space: WhiteSpace,
     pub transform: Transform,
-    pub tab: u8,
     /// The character before it in the paragraph.
     pub before: Option<char>,
     /// Which bytes of the text it is.
@@ -99,26 +98,12 @@ impl How {
                 }
             }
             WhiteSpace::Pre | WhiteSpace::PreWrap | WhiteSpace::BreakSpaces => {
-                let tab = usize::from(self.tab);
-                let mut column = 0;
                 let mut all = cased.into_iter().peekable();
                 while let Some((c, from, to)) = all.next() {
                     match c {
-                        '\t' if tab == 0 => column += 1,
-                        '\t' => {
-                            let next = (column / tab + 1) * tab;
-                            out.extend(std::iter::repeat_n((' ', from, to), next - column));
-                            column = next;
-                        }
-                        '\r' if all.peek().is_some_and(|n| n.0 == '\n') => column = 0,
-                        '\n' | '\r' => {
-                            out.push(('\n', from, to));
-                            column = 0;
-                        }
-                        c => {
-                            out.push((c, from, to));
-                            column += 1;
-                        }
+                        '\r' if all.peek().is_some_and(|n| n.0 == '\n') => {}
+                        '\n' | '\r' => out.push(('\n', from, to)),
+                        c => out.push((c, from, to)),
                     }
                 }
             }
@@ -185,11 +170,10 @@ mod tests {
                 Transform::Lowercase,
                 Transform::Capitalize,
             ] {
-                for tab in [0, 4, 8] {
+                {
                     for before in ["", "a", "b ", "c'"] {
                         for raw in raw {
                             let mut style = TextStyle::initial();
-                            style.tab = tab;
                             style.transform = transform;
                             let node = Some(px_dom::Arena::new().document());
                             let mut run = InlineRunData::plain(before.to_owned());
@@ -204,7 +188,6 @@ mod tests {
                             let how = How {
                                 white_space,
                                 transform,
-                                tab,
                                 before: before.chars().next_back(),
                                 part: (0, usize::MAX),
                             };
