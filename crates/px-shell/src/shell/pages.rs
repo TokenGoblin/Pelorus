@@ -457,6 +457,10 @@ impl Shell {
         let opened = self.still_opened(tab, page.from.as_deref());
         let near = opened.as_ref().and_then(|_| self.near_in(tab, &page));
         let near = page.near.or(near);
+        if near.is_none() {
+            self.tell_left(tab);
+        }
+        let opened = opened.filter(|_| !self.is_told_nothing(tab));
         let id = self.new_doc_id();
         let Some(t) = self.tabs.get_mut(tab) else {
             return;
@@ -978,6 +982,7 @@ impl Shell {
                 d.next.over(frame, y, pixels.into_vec(), most);
             }
             FromPage::Unscrolled { by, .. } => self.unscrolled(id, by),
+            FromPage::Apart { number, .. } => self.is_apart(id, number),
             FromPage::Post {
                 whom,
                 meant_for,

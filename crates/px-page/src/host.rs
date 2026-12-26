@@ -171,6 +171,10 @@ impl Host {
             let near = near.map(|(by, _, number)| (by, number));
             let made = made.or_else(|| {
                 let (by, number) = near?;
+                // What is there only until this one comes stays until this one has scripts.
+                if crate::kin::is_early(&self.kin, by, number) {
+                    return None;
+                }
                 crate::kin::taken_window(&self.kin, by, number)
             });
             if let Some(of) = of {
@@ -228,6 +232,9 @@ impl Host {
                 opens,
                 number,
             } => self.near = Some((page, opens, number)),
+            ToPage::Left { page, number } => {
+                drop(crate::kin::taken_window(&self.kin, page, number));
+            }
             ToPage::Beside { page, around, all } => on(page, &mut |v| {
                 v.are_beside(around, all.as_slice());
             }),

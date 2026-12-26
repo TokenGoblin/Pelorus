@@ -27,6 +27,8 @@ pub(super) struct Opened {
     number: u32,
     /// The name that it has (`window.name`).
     name: ShortText,
+    /// No page in it is told that somebody did.
+    apart: bool,
 }
 
 impl Shell {
@@ -59,7 +61,12 @@ impl Shell {
         let Some(tab) = tab else {
             return self.tell_window_closed(by, Whom::Opened(number));
         };
-        tab.opened = Some(Opened { by, number, name });
+        tab.opened = Some(Opened {
+            by,
+            number,
+            name,
+            apart: false,
+        });
         tab.by_page = true;
         if let Some(d) = self.docs.get_mut(&by) {
             d.opened.extend(to.map(|id| (number, id)));
@@ -95,6 +102,35 @@ impl Shell {
             number: opened.number,
             group: d.group,
         })
+    }
+
+    /// A page of another process is about to come into a tab. Whoever opened that has what it
+    /// made for it no longer.
+    pub(super) fn tell_left(&mut self, tab: usize) {
+        let opened = self.tabs.get(tab).and_then(|t| t.opened.as_ref());
+        if let Some(o) = opened.filter(|o| self.docs.contains_key(&o.by)) {
+            let (page, number) = (o.by.page(), o.number);
+            self.pages.tell(ToPage::Left { page, number });
+        }
+    }
+
+    /// The window that `by` opened, or its own, does not know of that from its next page on.
+    pub(super) fn is_apart(&mut self, by: DocId, number: Option<u32>) {
+        let id = number.map(|n| self.docs.get(&by)?.opened.get(&n).copied());
+        let is = |t: &super::TabState| match id {
+            Some(id) => Some(t.id) == id,
+            None => t.doc == Some(by) || t.loading.as_ref().and_then(|l| l.doc) == Some(by),
+        };
+        if let Some(t) = self.tabs.iter_mut().find(|t| is(t))
+            && let Some(o) = &mut t.opened
+        {
+            o.apart = true;
+        }
+    }
+
+    pub(super) fn is_told_nothing(&self, tab: usize) -> bool {
+        let opened = self.tabs.get(tab).and_then(|t| t.opened.as_ref());
+        opened.is_some_and(|o| o.apart)
     }
 
     /// The pages that wait for each other: what one says the other is to hear at once.

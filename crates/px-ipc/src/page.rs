@@ -1037,6 +1037,13 @@ pub enum ToPage {
         around: u8,
         all: Bounded<Beside, MAX_FRAMES>,
     },
+    /// Something has come into the window that this page opened by this number, and it is none of
+    /// this process: the empty page that this one has made for it is not in it any more.
+    Left {
+        /// The page.
+        page: PageId,
+        number: u32,
+    },
 }
 
 /// A page beside another in the same tab, of its origin and in its process.
@@ -1847,6 +1854,13 @@ pub enum FromPage {
         /// Which.
         need: NeedId,
     },
+    /// What comes into a window from now on is not to know who opened it (`opener = null`): the
+    /// one that this page opened by this number, or the page's own.
+    Apart {
+        /// The page.
+        page: PageId,
+        number: Option<u32>,
+    },
 }
 
 /// How a page would have a lock ([`FromPage::Lock`]).
@@ -1952,6 +1966,7 @@ impl FromPage {
             | Self::MenuAt { page, .. }
             | Self::Leads { page, .. }
             | Self::Waits { page, .. }
+            | Self::Apart { page, .. }
             | Self::Holds { page, .. }
             | Self::Stays { page, .. }
             | Self::Takes { page, .. }
@@ -2026,6 +2041,7 @@ impl ToPage {
             | Self::Posted { page, .. }
             | Self::Closed { page, .. }
             | Self::Near { page, .. }
+            | Self::Left { page, .. }
             | Self::Beside { page, .. }
             | Self::Stop { page }
             | Self::Show { page, .. }

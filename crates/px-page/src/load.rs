@@ -889,7 +889,7 @@ impl Load {
             let whole = self.stage == Stage::Whole;
             cx.script(|h| {
                 if whole {
-                    h.is_blank();
+                    h.is_blank(false);
                 }
             });
         }

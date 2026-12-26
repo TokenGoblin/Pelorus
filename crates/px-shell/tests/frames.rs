@@ -1296,6 +1296,60 @@ fn a_page_of_the_same_site_in_an_opened_window_is_reached_and_reaches_back() {
     assert_eq!(asked, 2);
 }
 
+/// A shop opens the receipt in a window of its own, hands it what it needs in the next line, and
+/// prints it when it is there. One of another site has nothing of that, and one that is not to
+/// know who opened it is not told.
+#[test]
+fn what_a_page_puts_on_the_window_that_it_opens_is_there_for_the_page_that_comes() {
+    let shop = page(
+        "<title>shop</title><a id=same>in</a><a id=other style='position:absolute;top:100px'>in</a>\
+         <a id=apart style='position:absolute;top:150px'>in</a><script>'use strict';\
+         const said = []; const note = x => { said.push(x); document.title = said.join(' ') };\
+         const open = at => { const w = window.open(at); w.order = { number: 12 };\
+           note([w.closed, w.document.body.childNodes.length, w.location.href].join());\
+           w.addEventListener('load', e => note('heard ' + (e.target === w.document)));\
+           w.onload = () => note('on ' + w.document.title); return w };\
+         same.onclick = () => open('/receipt');\
+         other.onclick = () => { const w = open('//b.test/'); const t = setInterval(() => {\
+           try { w.document.title } catch (e) { note(e.name); clearInterval(t) } }, 5) };\
+         let n = 0;\
+         apart.onclick = () => { const w = open(n++ ? '/receipt' : '//b.test/');\
+           w.opener = null; note(String(w.opener)) };\
+         </script>",
+    );
+    let there = "<title>x</title><script>document.title =\
+        [typeof order == 'object' && order.number, typeof onload, !!opener].join()</script>";
+    let (addr, _log) = serve(&[
+        ("a.test/", "", &shop),
+        ("a.test/receipt", "", there),
+        ("b.test/", "", there),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    let first = |r: &mut Reader| {
+        let first = r.shell.tab_ids()[0];
+        r.shell.apply(px_ui::input::AppRequest::ActivateTab(first));
+        r.settle();
+    };
+    let empty = "false,0,about:blank";
+    r.click(5, 5);
+    let same = format!("{empty} heard true on 12,function,true");
+    r.settle_to(&[&same, "12,function,true"]);
+    first(&mut r);
+    r.click(5, 105);
+    let other = format!("{same} {empty} SecurityError");
+    r.settle_to(&[&other, "false,object,true", "12,function,true"]);
+    first(&mut r);
+    r.click(5, 155);
+    let all = format!("{other} {empty} null");
+    let more = ["false,object,true", "12,function,true"];
+    r.settle_to(&[&all, "false,object,false", more[0], more[1]]);
+    first(&mut r);
+    r.click(5, 155);
+    let all = format!("{all} {empty} null heard true on 12,function,false");
+    let there = ["12,function,false", "false,object,false"];
+    r.settle_to(&[&all, there[0], there[1], more[0], more[1]]);
+}
+
 /// The fields for a card are each a frame of whoever takes the payment. They find each other in
 /// the shop's page, which is not theirs. A stranger there sees none of them.
 #[test]

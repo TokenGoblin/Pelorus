@@ -564,34 +564,19 @@ impl Host {
             std::mem::replace(&mut p.address, address.to_owned())
         };
         let path = |a: &str| a.split('#').next().unwrap_or_default().to_owned();
-        if old != address && path(&old) == path(address) {
+        let within = old != address && path(&old) == path(address);
+        // What is after the `#` makes a place in the history too, whoever went there: some that
+        // show one page after another by what is there hear of nothing else.
+        if within || came_back {
+            self.task((), super::window::popped);
+        }
+        if within {
             self.hash_changed(&old, address);
-        } else if came_back {
-            self.popped();
         }
     }
 
-    /// Tell the page that it is at another place in the history.
-    fn popped(&mut self) {
-        self.task((), |ctx, page| {
-            let made = {
-                let mut p = page.borrow_mut();
-                let members = vec![("state", p.history_state.clone())];
-                let kind = "popstate".to_owned();
-                let mut e = events::Event::new("PopStateEvent", kind, members, (p.now_ms)());
-                e.trusted = true;
-                p.things.add(Thing::Event(Box::new(e)))
-            };
-            let at = key::<EventTarget>(Kind::Window.only());
-            events::dispatch(ctx, page, at, made, false).map(|_| ())
-        });
-    }
-
-    /// Tell the page that what is after the `#` of its address is another. That is another
-    /// place in the history too, whoever went there: some that show one page after another by
-    /// what is there hear of nothing else.
+    /// Tell the page that what is after the `#` of its address is another.
     pub fn hash_changed(&mut self, old: &str, new: &str) {
-        self.popped();
         let event = Fired {
             interface: "HashChangeEvent",
             ..Fired::plain("hashchange")

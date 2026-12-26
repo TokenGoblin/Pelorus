@@ -705,6 +705,17 @@ pub(crate) fn dispatch(
                 .is_some_and(|r| p.is_under_shadow(Page::target_of(r)))
     });
     let bubbles = page.borrow_mut().event(handle).is_ok_and(|e| e.bubbles);
+    // HTML's "legacy target override flag": the window is told, and it is about the document.
+    let of_document = {
+        let mut p = page.borrow_mut();
+        let document = Page::target_of(p.document_node());
+        let at_window = at == key::<EventTarget>(Kind::Window.only());
+        let is = |e: &mut Event| {
+            let kinds = ["load", "pageshow", "pagehide", "unload"];
+            e.trusted && kinds.contains(&&*e.kind)
+        };
+        (at_window && p.event(handle).is_ok_and(is)).then_some(document)
+    };
     let way_down = path.iter().rev().map(|s| (*s, true));
     let way_up = path.iter().filter(|s| bubbles || s.is_target());
     for (step, capture) in way_down.chain(way_up.map(|s| (*s, false))) {
@@ -712,7 +723,7 @@ pub(crate) fn dispatch(
             if e.stop {
                 break;
             }
-            e.target = Some(step.target);
+            e.target = Some(of_document.unwrap_or(step.target));
             e.set_related(step.related);
         }
         let mut tell = || {

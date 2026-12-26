@@ -482,6 +482,7 @@ impl View {
             Ask::Quiet => {
                 self.refers(Some(px_websec::referrer::ReferrerPolicy::NoReferrer));
             }
+            Ask::Apart(number) => self.out.push(FromPage::Apart { page, number }),
             Ask::Reload => self.out.push(FromPage::Reload { page }),
             Ask::Travel(by) => self.out.push(FromPage::Travel { page, by }),
             Ask::Moved {

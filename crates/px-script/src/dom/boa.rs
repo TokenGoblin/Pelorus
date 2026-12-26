@@ -8010,7 +8010,17 @@ fn framedwindow_get_opener<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx:
     if let Some(realm) = elsewhere_on::<H>(ctx, this, "framedwindow")? { return there(ctx, realm, framedwindow_get_opener::<H>, this, args); }
     let this = this_handle::<H, FramedWindow>(ctx, this, FramedWindow::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as FramedWindowHost>::opener(h, this))?;
-    let r = match r { None => JsValue::null(), Some(x0) => match x0 { WindowOrFramedWindow::Window(x1) => wrap::<H, _>(ctx, Window::NAME, x1)?, WindowOrFramedWindow::FramedWindow(x1) => wrap::<H, _>(ctx, FramedWindow::NAME, x1)?, } };
+    let r = platform_value::<H>(ctx, r)?;
+    Ok(r)
+}
+fn framedwindow_set_opener<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    if let Some(realm) = elsewhere_on::<H>(ctx, this, "framedwindow")? { return there(ctx, realm, framedwindow_set_opener::<H>, this, args); }
+    let this = this_handle::<H, FramedWindow>(ctx, this, FramedWindow::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_any(ctx, v)? };
+    let r = with_host::<H, _>(ctx, |h| <H as FramedWindowHost>::set_opener(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
     Ok(r)
 }
 fn framedwindow_get_closed<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -27474,7 +27484,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_framedwindow, "frames", Some(native(framedwindow_get_frames::<H>)), None)?;
     def_accessor(ctx, &o_framedwindow, "top", Some(native(framedwindow_get_top::<H>)), None)?;
     def_accessor(ctx, &o_framedwindow, "parent", Some(native(framedwindow_get_parent::<H>)), None)?;
-    def_accessor(ctx, &o_framedwindow, "opener", Some(native(framedwindow_get_opener::<H>)), None)?;
+    def_accessor(ctx, &o_framedwindow, "opener", Some(native(framedwindow_get_opener::<H>)), Some(native(framedwindow_set_opener::<H>)))?;
     def_accessor(ctx, &o_framedwindow, "closed", Some(native(framedwindow_get_closed::<H>)), None)?;
     def_accessor(ctx, &o_framedwindow, "length", Some(native(framedwindow_get_length::<H>)), None)?;
     def_accessor(ctx, &o_framedwindow, "location", Some(native(framedwindow_get_location::<H>)), None)?;

@@ -166,6 +166,11 @@ impl Scripts {
             {
                 host.is_opened_by(by, Some(window));
             }
+            // Whatever was there until now is not needed any more.
+            let made = place
+                .near
+                .and_then(|(by, window)| kin::taken_window(&means.kin, by, window));
+            drop(made);
             if let Some(page) = live.page {
                 kin::has_scripts(&means.kin, page, host.around());
             }
@@ -1201,7 +1206,7 @@ impl Outside for Around {
         kin::scripts_of(&self.1.kin, PageId(page))
     }
 
-    fn blank_window(&mut self, number: u32, name: &str, by: u32) -> Option<u32> {
+    fn blank_window(&mut self, number: u32, name: &str, by: (u32, bool)) -> Option<u32> {
         let of = (number, name);
         self.page(None, |p| kin::blank_window(p, &self.2, &self.1, of, by))
     }

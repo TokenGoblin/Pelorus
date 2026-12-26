@@ -592,7 +592,7 @@ pub trait Outside: Easel {
     /// Put an empty page of the page's own origin into the window that its script has just
     /// opened by this number, with this name. `by` is the number of that script's page, and
     /// what comes back is that of the new one's.
-    fn blank_window(&mut self, number: u32, name: &str, by: u32) -> Option<u32> {
+    fn blank_window(&mut self, number: u32, name: &str, by: (u32, bool)) -> Option<u32> {
         let _ = (number, name, by);
         None
     }
@@ -791,6 +791,9 @@ pub enum Ask {
         /// What [`crate::Host::posted`] takes.
         data: Vec<u8>,
     },
+    /// The window that the page opened by this number, or its own, is to know no more of who
+    /// opened it.
+    Apart(Option<u32>),
     Reload,
     /// Go this far in the history.
     Travel(i32),
@@ -931,6 +934,8 @@ enum Due {
     Empty(NodeId),
     /// Tell of what the page has timed.
     Timings,
+    /// Tell that the page is at another place in the history.
+    Popped,
 }
 
 /// One page, as its scripts know it.
@@ -1573,6 +1578,7 @@ impl ScriptHost for Page {
                     Due::Names => names::give(ctx, page)?,
                     Due::Written => kin::read_on(ctx, page)?,
                     Due::Empty(frame) => kin::is_loaded(ctx, page, frame)?,
+                    Due::Popped => window::popped(ctx, page)?,
                     Due::Timings => crate::runtime::as_a_task(ctx, page, timing::tell),
                 }
             }

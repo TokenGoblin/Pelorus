@@ -128,6 +128,13 @@ pub(crate) fn taken(kin: &Kin, (page, frame): (PageId, FrameNo)) -> Option<Scrip
     Some(made).filter(|m| !m.early).map(|m| m.scripts)
 }
 
+/// Whether the page that was made for this window is only there until another comes.
+pub(crate) fn is_early(kin: &Kin, page: PageId, number: u32) -> bool {
+    let kin = kin.borrow();
+    let is = |m: &&Made| m.of == page && m.at == At::Window(number);
+    kin.made.iter().find(is).is_some_and(|m| m.early)
+}
+
 /// The scripts of the page that was made for this window, which is there now or never will be.
 pub(crate) fn taken_window(kin: &Kin, page: PageId, number: u32) -> Option<Scripts> {
     let mut kin = kin.borrow_mut();
@@ -187,7 +194,7 @@ pub(crate) fn blank_window(
     own: &Whose,
     means: &Means,
     (number, name): (u32, &str),
-    by: u32,
+    (by, early): (u32, bool),
 ) -> Option<u32> {
     let origin = own.origin.clone()?;
     let of = live.page?;
@@ -204,13 +211,13 @@ pub(crate) fn blank_window(
     };
     let mut scripts = Scripts::new(&mut inner, &place, "UTF-8", means)?;
     let made = scripts.host().number();
-    scripts.host_mut().is_blank();
+    scripts.host_mut().is_blank(early);
     scripts.host_mut().is_opened_by(by, None);
     scripts.lend(&mut inner);
     means.kin.borrow_mut().made.push(Made {
         of,
         at: At::Window(number),
-        early: false,
+        early,
         scripts,
     });
     Some(made)
@@ -258,7 +265,7 @@ pub(crate) fn blank(
     };
     let mut scripts = Scripts::new(&mut inner, &place, "UTF-8", means)?;
     let number = scripts.host().number();
-    scripts.host_mut().is_blank();
+    scripts.host_mut().is_blank(early);
     scripts.host_mut().is_within(around, None);
     scripts.lend(&mut inner);
     // Of what is to come it hears when it comes.

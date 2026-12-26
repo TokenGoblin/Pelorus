@@ -12,6 +12,20 @@ use super::host::{self, Location, Navigator, Window, WindowOrFramedWindow, rt};
 use super::things::Thing;
 use super::{Ask, H, Kind, Pace, Page, R, Wants, boa, dom, from_key, key, on};
 
+/// Tell a page that it is at another place in the history than before.
+pub(super) fn popped(ctx: &mut Context, page: &Rc<RefCell<Page>>) -> JsResult<()> {
+    let made = {
+        let mut p = page.borrow_mut();
+        let members = vec![("state", p.history_state.clone())];
+        let kind = "popstate".to_owned();
+        let mut e = super::events::Event::new("PopStateEvent", kind, members, (p.now_ms)());
+        e.trusted = true;
+        p.things.add(Thing::Event(Box::new(e)))
+    };
+    let at = key::<host::EventTarget>(Kind::Window.only());
+    super::events::dispatch(ctx, page, at, made, false).map(|_| ())
+}
+
 impl Page {
     /// Go to an address (HTML, "location-object navigate").
     pub fn go_to(&mut self, to: url::Url, replace: bool) {
@@ -31,6 +45,8 @@ impl Page {
                 }
                 self.history_state = rt::ScriptValue::Null;
                 let mark = self.mark_place();
+                // That it is another place it hears at once, and what is another later.
+                self.later(super::Due::Popped);
                 self.ask(Ask::Moved {
                     address,
                     replace,
@@ -236,6 +252,9 @@ impl host::WindowHost for Page {
     }
 
     fn set_opener(&mut self, _: H<Window>, value: rt::ScriptValue) -> R<()> {
+        if matches!(value, rt::ScriptValue::Null) {
+            self.is_told_apart();
+        }
         self.opener = Some(value);
         Ok(())
     }

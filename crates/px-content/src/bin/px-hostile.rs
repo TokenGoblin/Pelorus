@@ -115,6 +115,9 @@ fn act<R: std::io::Read, W: std::io::Write>(
                 page,
                 need: NeedId(u32::MAX),
             })?;
+            for number in [None, Some(0), Some(u32::MAX)] {
+                c.send(&FromPage::Apart { page, number })?;
+            }
             c.send(&FromPage::Adrift { page })?;
             c.send(&FromPage::Choose {
                 page,

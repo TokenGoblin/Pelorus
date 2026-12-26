@@ -219,7 +219,7 @@ impl Outside for Around {
             }),
         );
         page.host.is_within(around, None);
-        page.host.is_blank();
+        page.host.is_blank(false);
         let number = page.host.number();
         self.inner.borrow_mut().push(page);
         Some(px_script::Blank {

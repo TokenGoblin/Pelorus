@@ -43,6 +43,8 @@ pub(crate) struct Windows {
     /// Those that are not there any more.
     closed: HashSet<u32>,
     has_opener: bool,
+    /// Those that are not to know that this page opened them.
+    apart: HashSet<u32>,
 }
 
 /// The most windows that a page has to do with at a time, whatever it opens.
@@ -232,9 +234,7 @@ impl Page {
                 address,
                 name: name.to_owned(),
             });
-            if is_empty {
-                self.fill_window(number, name);
-            }
+            self.fill_window(number, name, !is_empty);
             return Ok(Some(self.window_for(Whom::Opened(number))));
         }
         if !address.is_empty() || to == Whom::Beside {
@@ -324,10 +324,22 @@ impl host::FramedWindowHost for Page {
         }))
     }
 
-    fn opener(&mut self, this: H<FramedWindow>) -> R<Option<WindowOrFramedWindow>> {
+    fn opener(&mut self, this: H<FramedWindow>) -> R<rt::ScriptValue> {
         // Of others it is not known.
-        let is_ours = matches!(whom(this)?, Whom::Opened(_));
-        Ok(is_ours.then(|| WindowOrFramedWindow::Window(self.own_window())))
+        Ok(match whom(this)? {
+            Whom::Opened(n) if !self.windows.apart.contains(&n) => self.sender(Whom::Own),
+            _ => rt::ScriptValue::Null,
+        })
+    }
+
+    /// Whoever opens a window for a stranger takes this away. Nothing else can be put there.
+    fn set_opener(&mut self, this: H<FramedWindow>, value: rt::ScriptValue) -> R<()> {
+        if let (Whom::Opened(n), rt::ScriptValue::Null) = (whom(this)?, value) {
+            self.windows.apart.insert(n);
+            self.ask(Ask::Apart(Some(n)));
+            self.has_none_there(n);
+        }
+        Ok(())
     }
 
     fn closed(&mut self, this: H<FramedWindow>) -> R<bool> {

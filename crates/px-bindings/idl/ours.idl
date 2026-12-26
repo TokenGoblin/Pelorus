@@ -494,7 +494,7 @@ interface FramedWindow {
   readonly attribute FramedWindow frames;
   readonly attribute (Window or FramedWindow)? top;
   readonly attribute (Window or FramedWindow)? parent;
-  readonly attribute (Window or FramedWindow)? opener;
+  attribute any opener;
   readonly attribute boolean closed;
   readonly attribute unsigned long length;
   [PutForwards=href] readonly attribute FramedLocation location;

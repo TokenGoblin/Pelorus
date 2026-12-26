@@ -8673,7 +8673,9 @@ pub trait FramedWindowHost {
     /// Getter for `parent`.
     fn parent(&mut self, this: rt::Handle<FramedWindow>) -> rt::HostResult<::std::option::Option<WindowOrFramedWindow>>;
     /// Getter for `opener`.
-    fn opener(&mut self, this: rt::Handle<FramedWindow>) -> rt::HostResult<::std::option::Option<WindowOrFramedWindow>>;
+    fn opener(&mut self, this: rt::Handle<FramedWindow>) -> rt::HostResult<rt::ScriptValue>;
+    /// Setter for `opener`.
+    fn set_opener(&mut self, this: rt::Handle<FramedWindow>, value: rt::ScriptValue) -> rt::HostResult<()>;
     /// Getter for `closed`.
     fn closed(&mut self, this: rt::Handle<FramedWindow>) -> rt::HostResult<bool>;
     /// Getter for `length`.

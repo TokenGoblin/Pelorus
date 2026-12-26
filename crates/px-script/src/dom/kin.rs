@@ -77,6 +77,8 @@ pub(crate) struct Kin {
     writer: Option<Reader>,
     /// Scripts of its own have run.
     has_scripts: bool,
+    /// It is empty, and there only until another comes.
+    is_early: bool,
     /// No more is written.
     closes: bool,
     /// The observers that stand for some of this page's in others: which it is, where that
@@ -250,9 +252,10 @@ impl Page {
 
     /// A script has opened a window with nothing in it: there is a page in it at once, as in
     /// an empty frame, for whoever writes "please wait" there.
-    pub(super) fn fill_window(&mut self, number: u32, name: &str) {
+    /// `early` when something is on its way there.
+    pub(super) fn fill_window(&mut self, number: u32, name: &str, early: bool) {
         let own = self.kin.number;
-        let Some(made) = self.outside.blank_window(number, name, own) else {
+        let Some(made) = self.outside.blank_window(number, name, (own, early)) else {
             return;
         };
         self.kin.opened.insert(number, made);
@@ -260,6 +263,33 @@ impl Page {
             inner.borrow_mut().stores.clone_from(&self.stores);
         }
         boa::let_reach();
+    }
+
+    /// The page that is in the window by this number, if this one reaches that, has no opener.
+    pub(super) fn has_none_there(&self, number: u32) {
+        let there = self.kin.opened.get(&number).copied();
+        if let Some(there) = there.and_then(boa::host_numbered::<Page>)
+            && let Ok(mut there) = there.try_borrow_mut()
+        {
+            there.opener = Some(rt::ScriptValue::Null);
+        }
+    }
+
+    /// What comes into the window of this page is to know no more of who opened it.
+    pub(super) fn is_told_apart(&mut self) {
+        // One that is empty may have no number of its own yet.
+        if let Some(by) = self.kin.opener.and_then(boa::host_numbered::<Page>)
+            && let Ok(mut by) = by.try_borrow_mut()
+        {
+            let own = self.kin.number;
+            let mut opened = by.kin.opened.iter();
+            if let Some(number) = opened.find(|(_, n)| **n == own).map(|(n, _)| *n) {
+                return by.ask(Ask::Apart(Some(number)));
+            }
+        }
+        if self.windows.has_opener() {
+            self.ask(Ask::Apart(None));
+        }
     }
 
     /// Whether what is written into the page is read here and now, and not as a new page: a
@@ -446,6 +476,41 @@ fn tell_around(ctx: &mut Context, page: &This) -> JsResult<()> {
         }
         Ok(())
     })
+}
+
+/// See [`crate::Host::goes_on_from`].
+fn goes_on(ctx: &mut Context, page: &This, was: u32) -> JsResult<()> {
+    let (Some(old), Some(there)) = (boa::host_numbered::<Page>(was), boa::global_of(was)) else {
+        return Ok(());
+    };
+    let window = key::<Window>(Kind::Window.only());
+    let heard = {
+        let mut old = old.borrow_mut();
+        if !old.kin.is_early {
+            return Ok(());
+        }
+        let mut page = page.borrow_mut();
+        if page.window_name.is_empty() {
+            page.window_name = std::mem::take(&mut old.window_name);
+        }
+        if matches!(old.opener, Some(rt::ScriptValue::Null)) {
+            page.opener = old.opener.take();
+        }
+        old.events.take(window)
+    };
+    page.borrow_mut().events.have(window, heard, |id| {
+        let function = boa::over_there(ctx, was, |ctx| boa::kept_value(ctx, id))?;
+        boa::keep(ctx, &function)
+    })?;
+    let here = ctx.global_object();
+    for name in there.own_property_keys(ctx)? {
+        if here.has_own_property(name.clone(), ctx)? {
+            continue;
+        }
+        let value = there.get(name.clone(), ctx)?;
+        here.create_data_property(name, value, ctx)?;
+    }
+    Ok(())
 }
 
 /// A frame has loaded.
@@ -731,9 +796,11 @@ impl crate::Host {
     }
 
     /// This page has nothing in it and is all there: no script of its own could be told.
-    pub fn is_blank(&mut self) {
+    /// `early` when another is on its way to where it is.
+    pub fn is_blank(&mut self, early: bool) {
         if let Some(p) = self.page() {
             let mut p = p.borrow_mut();
+            p.kin.is_early = early;
             p.reading = false;
             p.ready = host::DocumentReadyState::Complete;
         }
@@ -745,10 +812,12 @@ impl crate::Host {
         let Some(p) = self.page() else { return };
         let own = p.borrow().kin.number;
         p.borrow_mut().kin.opener = Some(by);
-        if let (Some(window), Some(by)) = (window, boa::host_numbered::<Page>(by)) {
-            by.borrow_mut().kin.opened.insert(window, own);
-        }
+        let was = match (window, boa::host_numbered::<Page>(by)) {
+            (Some(window), Some(by)) => by.borrow_mut().kin.opened.insert(window, own),
+            _ => None,
+        };
         boa::let_reach();
+        self.goes_on_from(was);
     }
 
     /// These are in the frames of the pages around this one, by how far around those are.
@@ -771,13 +840,24 @@ impl crate::Host {
         if around.iter().any(Option::is_some) {
             boa::let_reach();
         }
+        let mut was = None;
         if let (Some(frame), Some(around)) = (frame, first.and_then(boa::host_numbered::<Page>)) {
             let kin = &mut around.borrow_mut().kin;
-            kin.frames.insert(frame, number);
-            kin.early.remove(&frame);
+            was = kin.frames.insert(frame, number);
+            was = was.filter(|_| kin.early.remove(&frame));
             kin.empty.remove(&frame);
         }
         p.borrow_mut().kin.around = around;
+        self.goes_on_from(was);
+    }
+
+    /// The first page in a window has the window of the empty one that was there until it came,
+    /// with all that the page which opened that has put on it (HTML, "create and initialize a
+    /// Document object").
+    fn goes_on_from(&mut self, was: Option<u32>) {
+        if let Some(was) = was.filter(|n| boa::global_of(*n).is_some()) {
+            self.task((), |ctx, page| goes_on(ctx, page, was));
+        }
     }
 
     /// The pages around this one, itself first, as one in it has them.
