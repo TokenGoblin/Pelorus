@@ -928,45 +928,24 @@ defect that belongs to a closed phase has nobody whose phase it is, and
 - **Not done in Phase 6 because** it is Phase 2's test and phase discipline puts
   out-of-phase defects here. Worth doing before anybody trusts that job again.
 
-## Sending no User-Agent is a privacy position that real sites refuse
+## What a page can still tell of the reader
 
-- **Found in:** phase 6, the first time anything here was pointed at a live site
-- **Belongs to:** phase 19 (privacy) to decide, phase 23 (daily driver) to pay for
-- **What:** `px-net`'s `build_request` sends no `User-Agent`, no `Accept-Language`
-  and no `Accept-Encoding`, deliberately and with the reason written down: *"Every
-  header sent is a bit of entropy, and invariant 4's 'no identifiers' is easier to
-  keep by not adding them in the first place."*
-- **What that costs, measured twice.** First against three sites, then against
-  sixteen major ones in Phase 6:
-
-  | | |
-  |---|---|
-  | Sites fetched | 16 (NASA, NOAA, NIH, weather.gov, usa.gov, Apple, Microsoft, IBM, Intel, Mozilla, GitHub, Stack Overflow, Reuters, AP, BBC, Ars Technica) |
-  | Returned 200 | 7 |
-  | Returned 403 | 8 |
-  | **Of those 403s, served 200 to the same request with a `User-Agent`** | **7 of 8** |
-
-  The eighth is Reuters, which returns 401 either way and is gated on something
-  else. `curl -H "User-Agent:"` against noaa.gov, weather.gov, nih.gov,
-  microsoft.com, stackoverflow.com, apnews.com and arstechnica.com returns 403;
-  the identical request carrying a Chrome UA string returns 200 from every one.
-
-  So it is not Wikipedia and it is not a slice. **Roughly half of the major web
-  refuses this client outright, and one header is the entire difference.**
-
-- **Why it matters:** Phase 23's gate is "compat suite green on all forty sites;
-  thirty consecutive days of self-hosted use with no fallback". A browser that
-  403s on Wikipedia cannot pass that, so the privacy position and the daily-driver
-  gate are in direct tension and one of them has to move.
-- **What to do:** this is a decision, not a defect, and it wants an ADR. The
-  options are a fixed generic User-Agent shared by every install (entropy of zero
-  across the user base, which is the anti-fingerprinting answer rather than a
-  concession), sending nothing and accepting the failures, or a per-site
-  exception list, which is the worst of the three because it is a fingerprint that
-  varies by browsing history.
-- **Not decided here because** it is a product-level privacy decision, Phase 19
-  owns it, and Phase 6 has no standing to settle it — but it should be settled
-  well before Phase 23 discovers it.
+- **Found in:** phase 19, writing `crates/px-shell/tests/privacy.rs`, which holds the rest
+- **Belongs to:** phase 19
+- **What:**
+  - **How large the page is shown**, to the pixel. The build spec asks for letterboxing:
+    sizes in steps, with an empty edge around the page. Every page looks different then, so
+    it waits for the owner's word.
+  - **Which fonts stand for `serif`, `sans-serif` and `monospace`**, and for scripts that the
+    bundled ones do not have: their widths can be measured. On Windows that says little more
+    than "Windows"; on Linux it can say which distribution. No other installed font can be
+    asked for by name (ADR 050), and characters for private use never reach one.
+  - **How fast the machine is**, by how much a script gets done in a while.
+- **Not told, and why:** that the window is dark (`prefers-color-scheme` is always light).
+  Sites with a dark design show their light one, which the owner may want otherwise.
+- **Also still to do in that phase:** trackers that hide behind a name of the site's own
+  (`px-block/src/cname.rs` can tell them, and nothing gives it the names a lookup went by),
+  and the ADR on encrypting the profile on the disk.
 
 ## ~~Self-collapsing boxes~~ — done, later in Phase 6
 
@@ -2020,7 +1999,8 @@ ones that sites miss most first:
 - The window looks for what a page has to say ten times a second while anything goes on in
   it, and more often while it changes. Waking the window from outside would cost nothing
   while nothing is said; `px-display` has no way to.
-- Windows tells of a key that is let go; neither side tells of modifier keys alone.
+- AltGr is told to a page as Control and Alt on Windows, and not at all on Linux: no page hears
+  of `AltGraph`, nor of Caps Lock.
 - Streams (`px_script::dom::streams`): an answer whose length is not said is handed over as it
   comes, but not one that is kept for the next time. Nothing is sent piece by piece. There is no reading into the caller's own buffer
   (`getReader({mode: 'byob'})`), and a stream cannot be given to another window.

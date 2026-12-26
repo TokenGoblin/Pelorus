@@ -10,6 +10,7 @@
 //! is refused, and so is everything past [`MAX_DEPTH`] and [`MAX_IMPORTS`].
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 
 use style::context::QuirksMode;
 use style::media_queries::MediaList;
@@ -118,6 +119,111 @@ impl StylesheetLoader for Loader<'_> {
     }
 }
 
+/// The sheets that were parsed last. A page asks for its rules again with every sheet that
+/// comes, for its pictures before it is laid out, and for each of its shadow trees; the text of
+/// a sheet is mostly the same then.
+struct Known {
+    lock: SharedRwLock,
+    sheets: Vec<Entry>,
+    /// Of all of their text.
+    bytes: usize,
+}
+
+struct Entry {
+    css: Box<str>,
+    url: Box<str>,
+    media: Box<str>,
+    origin: Origin,
+    sheet: Arc<Stylesheet>,
+}
+
+/// So many of them, and so much text, are kept.
+const MOST_SHEETS: usize = 256;
+const MOST_BYTES: usize = 8 << 20;
+
+thread_local! {
+    static KNOWN: RefCell<Known> = RefCell::new(Known {
+        lock: SharedRwLock::new(),
+        sheets: Vec::new(),
+        bytes: 0,
+    });
+}
+
+/// The lock of all sheets that [`sheet`] gives here.
+pub(crate) fn lock() -> SharedRwLock {
+    KNOWN.with_borrow(|k| k.lock.clone())
+}
+
+impl Known {
+    /// The sheet, which was then used last.
+    fn take(&mut self, css: &str, url: &str, media: &str, origin: Origin) -> Option<Entry> {
+        let is = |e: &Entry| {
+            e.origin == origin && *e.url == *url && *e.media == *media && *e.css == *css
+        };
+        let at = self.sheets.iter().rposition(is)?;
+        let e = self.sheets.remove(at);
+        self.bytes -= e.css.len();
+        Some(e)
+    }
+
+    fn put(&mut self, e: Entry) {
+        self.bytes += e.css.len();
+        self.sheets.push(e);
+        let mut over = 0;
+        while self.sheets.len() - over > MOST_SHEETS || self.bytes > MOST_BYTES {
+            let Some(first) = self.sheets.get(over) else {
+                break;
+            };
+            self.bytes -= first.css.len();
+            over += 1;
+        }
+        self.sheets.drain(..over);
+    }
+}
+
+/// A sheet for an engine, as [`parse`] has it. One that imports others is parsed each time,
+/// since those may have come meanwhile. `there` are those that the engine has already, by where
+/// they are: a page may have the same twice, and stylo then takes them for one.
+pub(crate) fn sheet(
+    css: &str,
+    url: &str,
+    media: &str,
+    origin: Origin,
+    lookup: &Lookup<'_>,
+    there: &mut HashSet<usize>,
+) -> Arc<Stylesheet> {
+    let lock = lock();
+    let anew = || Arc::new(parse(css, url, media, origin, &lock, lookup));
+    if imports(css) || css.len() > MOST_BYTES / 2 {
+        return anew();
+    }
+    let had = KNOWN.with_borrow_mut(|k| k.take(css, url, media, origin));
+    let e = had.unwrap_or_else(|| Entry {
+        css: css.into(),
+        url: url.into(),
+        media: media.into(),
+        origin,
+        sheet: anew(),
+    });
+    let sheet = e.sheet.clone();
+    KNOWN.with_borrow_mut(|k| k.put(e));
+    if there.insert(std::ptr::from_ref::<Stylesheet>(&sheet).addr()) {
+        sheet
+    } else {
+        anew()
+    }
+}
+
+/// Whether there may be an `@import` in a sheet. It can be written with escapes.
+fn imports(css: &str) -> bool {
+    css.split('@').skip(1).any(|rule| {
+        let is_name = |b: &u8| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'\\');
+        let mut name = rule.bytes().take_while(is_name).take(48);
+        let head = rule.as_bytes().get(..6);
+        head.is_some_and(|h| h.eq_ignore_ascii_case(b"import")) || name.any(|b| b == b'\\')
+    })
+}
+
 /// Parse one top-level sheet and everything it imports.
 ///
 /// `media` is the owner element's `media` attribute, empty for none. It is a media
@@ -168,6 +274,9 @@ pub(crate) fn parse(
 /// match is, because the window can change until it does.
 #[must_use]
 pub fn import_urls(css: &str, url: &str) -> Vec<String> {
+    if !imports(css) {
+        return Vec::new();
+    }
     // `supports()` has to answer as it will when the sheet is used.
     crate::engine::enable_the_css_this_engine_claims_to_support();
     let found = RefCell::new(Vec::new());
@@ -200,6 +309,45 @@ mod tests {
                 "https://a.test/c.css"
             ]
         );
+    }
+
+    #[test]
+    fn a_sheet_is_parsed_once_unless_it_imports_others() {
+        let get = |css: &str, media: &str| {
+            let had = Some("i { color: red }".to_owned());
+            let (url, mut there) = ("https://a.test/a.css", HashSet::new());
+            let lookup = |_: &str| had.clone();
+            let a = sheet(css, url, media, Origin::Author, &lookup, &mut there);
+            let again = sheet(css, url, media, Origin::Author, &lookup, &mut there);
+            assert!(!Arc::ptr_eq(&a, &again));
+            a
+        };
+        let (a, again) = (get("p { color: red }", ""), get("p { color: red }", ""));
+        assert!(Arc::ptr_eq(&a, &again));
+        assert!(!Arc::ptr_eq(&a, &get("p { color: red }", "print")));
+        assert!(!Arc::ptr_eq(&a, &get("p { color: blue }", "")));
+        for css in [
+            "@import 'b.css';",
+            "@IMPORT 'b.css';",
+            "@\\69mport 'b.css';",
+        ] {
+            assert!(!Arc::ptr_eq(&get(css, ""), &get(css, "")), "{css}");
+            assert_eq!(import_urls(css, "https://a.test/a.css").len(), 1, "{css}");
+        }
+        assert!(!imports("a@b { } @media print { } @"));
+        // The oldest go first, and what they take is known.
+        for n in 0..MOST_SHEETS + 9 {
+            get(&format!("p {{ width: {n}px }}"), "");
+        }
+        assert!(!Arc::ptr_eq(&a, &get("p { color: red }", "")));
+        KNOWN.with_borrow(|k| {
+            assert_eq!(k.sheets.len(), MOST_SHEETS);
+            assert_eq!(k.bytes, k.sheets.iter().map(|e| e.css.len()).sum::<usize>());
+        });
+        get(&"x".repeat(MOST_BYTES / 2), "");
+        get(&"y".repeat(MOST_BYTES / 2), "");
+        get(&"z".repeat(MOST_BYTES / 2), "");
+        KNOWN.with_borrow(|k| assert!(k.sheets.len() == 2 && k.bytes == MOST_BYTES));
     }
 
     #[test]

@@ -41,6 +41,10 @@ pub struct StyleEngine {
     /// references in an inline style resolve against it, so it is the document's
     /// URL rather than a stylesheet's.
     url_data: style::stylesheets::UrlExtraData,
+    /// More sheets are to come, and nothing is asked of the engine before they are there.
+    more: bool,
+    /// Where its sheets are.
+    there: std::collections::HashSet<usize>,
     /// Rules of the page ask what is in an element (`:has()`).
     asks_within: bool,
     /// Or how large a box came out (`@container`).
@@ -89,10 +93,12 @@ impl StyleEngine {
 
         let mut engine = Self {
             stylist: Stylist::new(device(), quirks_mode),
-            shared_lock: style::shared_lock::SharedRwLock::new(),
+            shared_lock: crate::import::lock(),
             url_data: style::stylesheets::UrlExtraData(style::servo_arc::Arc::new(
                 url::Url::parse("about:blank").expect("a valid literal"),
             )),
+            more: false,
+            there: Default::default(),
             asks_within: false,
             asks_sizes: false,
             painters: NoPainters,
@@ -113,6 +119,26 @@ impl StyleEngine {
     #[must_use]
     pub fn shared_lock(&self) -> &style::shared_lock::SharedRwLock {
         &self.shared_lock
+    }
+
+    /// Add some sheets. The rules are put in order once, after the last of them: a shop has
+    /// forty, and doing it after each is the work for eight hundred.
+    pub fn with_sheets(&mut self, add: impl FnOnce(&mut Self)) {
+        let more = std::mem::replace(&mut self.more, true);
+        add(self);
+        self.more = more;
+        self.order();
+    }
+
+    fn order(&mut self) {
+        if self.more {
+            return;
+        }
+        let guard = self.shared_lock.read();
+        // `flush` takes only the guards in 0.21: the element and snapshot-map
+        // arguments Servo's older call sites pass are gone.
+        self.stylist
+            .flush(&style::shared_lock::StylesheetGuards::same(&guard));
     }
 
     /// Parse `css` as an author stylesheet and add it to the cascade.
@@ -180,20 +206,15 @@ impl StyleEngine {
             sizes.set(sizes.get() || crate::restyle::asks_sizes(&css));
             Some(css)
         };
-        let lock = &self.shared_lock;
-        let sheet = crate::import::parse(css, url, media, origin, lock, &imported);
+        let sheet = crate::import::sheet(css, url, media, origin, &imported, &mut self.there);
         self.asks_within |= within.get();
         self.asks_sizes |= sizes.get();
         let guard = self.shared_lock.read();
-        self.stylist.append_stylesheet(
-            style::stylesheets::DocumentStyleSheet(style::servo_arc::Arc::new(sheet)),
-            &guard,
-        );
+        let sheet = style::stylesheets::DocumentStyleSheet(sheet);
+        self.stylist.append_stylesheet(sheet, &guard);
         self.stylist.force_stylesheet_origins_dirty(origin.into());
-        // `flush` takes only the guards in 0.21: the element and snapshot-map
-        // arguments Servo's older call sites pass are gone.
-        self.stylist
-            .flush(&style::shared_lock::StylesheetGuards::same(&guard));
+        drop(guard);
+        self.order();
     }
 
     /// The rules for the inside of each shadow tree, from its own sheets: those are the only
@@ -224,17 +245,17 @@ impl StyleEngine {
         sheets: &[crate::shadow::Sheet],
         lookup: &crate::import::Lookup<'_>,
     ) -> style::servo_arc::Arc<style::stylist::CascadeData> {
+        let mut there = std::collections::HashSet::new();
         let mut all = style::author_styles::AuthorStyles::new();
         let guard = self.shared_lock.read();
         for s in sheets {
             let origin = style::stylesheets::Origin::Author;
-            let sheet =
-                crate::import::parse(&s.css, &s.url, &s.media, origin, &self.shared_lock, lookup);
+            let sheet = crate::import::sheet(&s.css, &s.url, &s.media, origin, lookup, &mut there);
             let media = style::stylesheets::CustomMediaMap::default();
             all.stylesheets.append_stylesheet(
                 Some(self.stylist.device()),
                 &media,
-                style::stylesheets::DocumentStyleSheet(style::servo_arc::Arc::new(sheet)),
+                style::stylesheets::DocumentStyleSheet(sheet),
                 &guard,
             );
         }

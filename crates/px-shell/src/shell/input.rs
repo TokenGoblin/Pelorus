@@ -46,6 +46,10 @@ fn key_of(k: Key) -> WireKey {
         Key::PageUp => WireKey::PageUp,
         Key::PageDown => WireKey::PageDown,
         Key::F(n) => WireKey::F(n),
+        Key::Shift => WireKey::Shift,
+        Key::Control => WireKey::Control,
+        Key::Alt => WireKey::Alt,
+        Key::Meta => WireKey::Meta,
     }
 }
 
@@ -102,12 +106,15 @@ impl Shell {
                 _ => {}
             }
         }
-        let idle = matches!(ev, Event::Pointer(p)
-            if matches!(p.kind, PointerKind::Move | PointerKind::Leave));
+        let idle = match ev {
+            Event::Pointer(p) => matches!(p.kind, PointerKind::Move | PointerKind::Leave),
+            Event::Key(k) => k.key.is_modifier(),
+            _ => false,
+        };
         if matches!(ev, Event::Key(_) | Event::Pointer(_)) && !idle && self.words.take().is_some() {
             self.errands.push(Errand::Redraw);
         }
-        if matches!(ev, Event::Key(_)) {
+        if matches!(ev, Event::Key(_)) && !idle {
             self.seed_find();
         }
         let (requests, is_page) = pump(window, &mut self.chrome, &self.font, ev.clone());
@@ -145,7 +152,10 @@ impl Shell {
         let page = doc.page();
         let acts = !matches!(
             input,
-            Input::KeyUp(..)
+            Input::Key(
+                WireKey::Shift | WireKey::Control | WireKey::Alt | WireKey::Meta,
+                ..
+            ) | Input::KeyUp(..)
                 | Input::Pointer(Pointer::Move | Pointer::Up | Pointer::Leave, ..)
                 | Input::Wheel(..)
                 | Input::Notch(..)
@@ -189,6 +199,7 @@ impl Shell {
     fn page_input(&mut self, top: DocId, doc: DocId, ev: &Event) {
         // What Tab may still do ends with whatever the reader does next.
         match ev {
+            Event::Key(k) if k.key.is_modifier() => {}
             Event::Key(k) if k.key == Key::Tab => self.tabs_on = 2 * self.tree_of(top).len(),
             Event::KeyUp(_) => {}
             Event::Pointer(p) if matches!(p.kind, PointerKind::Move) => {}
@@ -197,7 +208,9 @@ impl Shell {
         match ev {
             Event::Key(k) => {
                 let k = *k;
-                self.allow_key(doc, k);
+                if !k.key.is_modifier() {
+                    self.allow_key(doc, k);
+                }
                 self.tell_input(
                     doc,
                     Input::Key(key_of(k.key), mods_of(k.mods), stroke_of(k.stroke)),

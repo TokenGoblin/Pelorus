@@ -273,7 +273,17 @@ pub struct Resources {
     /// Those that were just taken back, for what was asked for before that and is not done
     /// yet: a script has a link pressed and then takes the address back.
     pub gone: HashMap<String, (String, Arc<[u8]>)>,
+    /// What addresses of the page came to, for this base: every step of a page that loads asks
+    /// for all of them again.
+    pub known: Known,
 }
+
+/// See [`Resources::known`].
+#[derive(Clone, Debug, Default)]
+pub struct Known(RefCell<(String, HashMap<String, Option<String>>)>);
+
+/// So many of them are kept.
+const MOST_KNOWN: usize = 4096;
 
 /// Where an address in a `<use>` leads.
 enum Icons {
@@ -329,7 +339,7 @@ impl Resources {
             return Some(raw.trim().to_string());
         }
         if let Some(base) = &self.base {
-            let abs = px_websec::reference::resolve(base, raw)?;
+            let abs = self.resolved(base, raw)?;
             return Some(abs.split('#').next().unwrap_or("").to_string());
         }
         let page = self.file.as_deref()?;
@@ -360,9 +370,22 @@ impl Resources {
     #[must_use]
     pub fn sheet_key(&self, href: &str) -> Option<String> {
         match &self.base {
-            Some(base) if !is_inside(href) => px_websec::reference::resolve(base, href),
+            Some(base) if !is_inside(href) => self.resolved(base, href),
             _ => self.key(href),
         }
+    }
+
+    fn resolved(&self, base: &str, raw: &str) -> Option<String> {
+        let mut known = self.known.0.borrow_mut();
+        if known.0 != base || known.1.len() >= MOST_KNOWN {
+            *known = (base.to_owned(), HashMap::new());
+        }
+        if let Some(url) = known.1.get(raw) {
+            return url.clone();
+        }
+        let url = px_websec::reference::resolve(base, raw);
+        known.1.insert(raw.to_owned(), url.clone());
+        url
     }
 
     /// The text of the stylesheet that goes by `key`, and what its own references are
@@ -632,15 +655,18 @@ impl Engine {
         let mut style = StyleEngine::new_on(on, media(width), media(height), doc.quirks);
         style.motion = motion;
         style.set_base(&res.sheet_base());
-        add_ua_sheets(&mut style, doc.scripting);
-        if zoom != 100 {
-            // A drawing is made larger as a whole.
-            let back = 10_000.0 / zoom as f32;
-            let sheet = format!(":root {{ zoom: {zoom}% }} svg:not(svg *) > * {{ zoom: {back}% }}");
-            style.add_user_agent_stylesheet(&sheet, "about:zoom");
-        }
         let all = doc.sheets.all(res, arena, arena.document());
-        add_sheets(&mut style, res, &all);
+        style.with_sheets(|style| {
+            add_ua_sheets(style, doc.scripting);
+            if zoom != 100 {
+                // A drawing is made larger as a whole.
+                let back = 10_000.0 / zoom as f32;
+                let sheet =
+                    format!(":root {{ zoom: {zoom}% }} svg:not(svg *) > * {{ zoom: {back}% }}");
+                style.add_user_agent_stylesheet(&sheet, "about:zoom");
+            }
+            add_sheets(style, res, &all);
+        });
         let reacts = reacts(res, &all);
         Engine {
             of,

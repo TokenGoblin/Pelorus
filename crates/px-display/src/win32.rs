@@ -296,6 +296,10 @@ fn map_key(vk: u32) -> Option<Key> {
         VK_DOWN => Key::Down,
         VK_PRIOR => Key::PageUp,
         VK_NEXT => Key::PageDown,
+        VK_SHIFT => Key::Shift,
+        VK_CONTROL => Key::Control,
+        VK_MENU => Key::Alt,
+        VK_LWIN | VK_RWIN => Key::Meta,
         f @ VK_F1..=VK_F12 => Key::F((f - VK_F1 + 1) as u8),
         0x30..=0x39 | 0x41..=0x5a => {
             let c = char::from_u32(vk)?;
@@ -339,6 +343,7 @@ fn stroke_of(vk: u32, lp: LPARAM) -> Stroke {
         (true, 0x4b) => 105,
         (true, 0x4d) => 106,
         (true, 0x4f..=0x53) => scan - 0x4f + 107,
+        (true, 0x5b..=0x5c) => scan - 0x5b + 125,
         (true, _) => 0,
     };
     Stroke {

@@ -18,6 +18,8 @@
 //!
 //! Input is bounded by [`MAX_URL_BYTES`], and so is each component once encoded.
 
+use std::borrow::Cow;
+
 /// Longest URL accepted. Longer input is refused, not truncated.
 pub const MAX_URL_BYTES: usize = 8192;
 
@@ -116,34 +118,45 @@ pub fn is_special_scheme(scheme: &str) -> bool {
     matches!(scheme, "http" | "https" | "ws" | "wss" | "ftp" | "file")
 }
 
-/// The WHATWG percent-encode sets this type needs, beyond the C0 control set
-/// (controls, DEL and everything outside ASCII), which every one of them contains.
-const FRAGMENT_SET: &str = " \"<>`";
-const QUERY_SET: &str = " \"#<>";
-const SPECIAL_QUERY_SET: &str = " \"#<>'";
-const PATH_SET: &str = " \"#<>?^`{}";
-/// An opaque path (`data:`, `about:`): the C0 control set alone.
-const OPAQUE_PATH_SET: &str = "";
+/// The WHATWG percent-encode sets this type needs, with a bit for each ASCII character that is
+/// encoded. What is not ASCII is in every one of them.
+type Set = u128;
+
+/// The C0 control set: controls and DEL. It alone is for an opaque path (`data:`, `about:`).
+const OPAQUE_PATH_SET: Set = 0xffff_ffff | bit(0x7f);
+const QUERY_SET: Set = OPAQUE_PATH_SET | bit(b' ') | bit(b'"') | bit(b'#') | bit(b'<') | bit(b'>');
+const SPECIAL_QUERY_SET: Set = QUERY_SET | bit(b'\'');
+const FRAGMENT_SET: Set =
+    OPAQUE_PATH_SET | bit(b' ') | bit(b'"') | bit(b'<') | bit(b'>') | bit(b'`');
+const PATH_SET: Set = QUERY_SET | bit(b'?') | bit(b'^') | bit(b'`') | bit(b'{') | bit(b'}');
+
+const fn bit(c: u8) -> Set {
+    1 << c
+}
 
 /// "UTF-8 percent-encode" `s` with `set`. An existing `%XX` is left alone, as the
 /// Standard does, so encoding twice changes nothing. `None` when the result
 /// would be longer than any URL accepted here.
-fn percent_encode(s: &str, set: &str) -> Option<String> {
+fn percent_encode(s: &str, set: Set) -> Option<String> {
     const HEX: [char; 16] = [
         '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 'C', 'D', 'E', 'F',
     ];
     let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        if c.is_ascii() && !c.is_ascii_control() && !set.contains(c) {
-            out.push(c);
-            continue;
-        }
-        let mut buf = [0u8; 4];
-        for b in c.encode_utf8(&mut buf).bytes() {
+    let mut rest = s;
+    while !rest.is_empty() {
+        // Mostly nothing is in the way. What is not ASCII is encoded byte by byte, so both
+        // ends of a stretch are where a character begins.
+        let stays = |b: &u8| b.is_ascii() && set >> *b & 1 == 0;
+        let n = rest.bytes().take_while(stays).count();
+        out.push_str(rest.get(..n)?);
+        let after = rest.get(n..)?;
+        let m = after.bytes().take_while(|b| !stays(b)).count();
+        for b in after.bytes().take(m) {
             out.push('%');
             out.push(HEX.get(usize::from(b >> 4)).copied()?);
             out.push(HEX.get(usize::from(b & 0x0f)).copied()?);
         }
+        rest = after.get(m..)?;
     }
     (out.len() <= MAX_URL_BYTES).then_some(out)
 }
@@ -155,10 +168,12 @@ impl Url {
             return None;
         }
         let trimmed = input.trim_matches(|c: char| c <= ' ');
-        let cleaned: String = trimmed
-            .chars()
-            .filter(|c| !matches!(c, '\t' | '\n' | '\r'))
-            .collect();
+        let odd = |c: char| matches!(c, '\t' | '\n' | '\r');
+        let cleaned = if trimmed.contains(odd) {
+            Cow::Owned(trimmed.replace(odd, ""))
+        } else {
+            Cow::Borrowed(trimmed)
+        };
         let (scheme, rest) = split_scheme(&cleaned)?;
         let (rest, fragment) = match rest.split_once('#') {
             Some((a, f)) => (a, Some(percent_encode(f, FRAGMENT_SET)?)),

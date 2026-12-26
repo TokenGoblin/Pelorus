@@ -214,13 +214,15 @@ fn store() -> &'static RwLock<Store> {
     S.get_or_init(|| RwLock::new(Store::default()))
 }
 
+/// FNV-1a over words of eight bytes, since the fonts of some scripts are many megabytes. What
+/// has the same number is compared as well.
 fn fnv(data: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in data {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    h
+    let step = |h: u64, w: u64| (h ^ w).wrapping_mul(0x0000_0100_0000_01b3).rotate_left(29);
+    let (words, rest) = data.as_chunks::<8>();
+    let h = words.iter().fold(0xcbf2_9ce4_8422_2325, |h, w| {
+        step(h, u64::from_le_bytes(*w))
+    });
+    rest.iter().fold(h, |h, b| step(h, u64::from(*b)))
 }
 
 /// Unwrap (WOFF, WOFF2), validate and register a font file (TrueType or CFF

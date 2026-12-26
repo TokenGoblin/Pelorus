@@ -208,6 +208,8 @@ pub struct Arena {
     /// the attribute list per element -- which is why this is opt-in rather
     /// than always-on.
     recording_snapshots: bool,
+    /// See [`Arena::may_have_base`].
+    had_base: bool,
     /// See [`crate::shadow`].
     pub(crate) shadows: crate::shadow::Shadows,
     /// See [`crate::top`].
@@ -241,6 +243,7 @@ impl Arena {
             snapshots: Vec::new(),
             snapshot_at: std::collections::HashMap::new(),
             recording_snapshots: false,
+            had_base: false,
             shadows: crate::shadow::Shadows::default(),
             top: Vec::new(),
             own: std::collections::BTreeMap::new(),
@@ -345,9 +348,17 @@ impl Arena {
     // Allocation
     // -----------------------------------------------------------------------
 
+    /// Whether there was ever a `<base>` among its nodes. Nearly no page has one, and each address
+    /// that a script asks for would be looked for from it.
+    #[must_use]
+    pub fn may_have_base(&self) -> bool {
+        self.had_base
+    }
+
     /// Allocate a node.
     pub fn create(&mut self, data: NodeData) -> Result<NodeId, TreeError> {
         let node = Node::new(data);
+        self.had_base |= node.is_html("base");
 
         if let Some(index) = self.free.pop() {
             let slot = self

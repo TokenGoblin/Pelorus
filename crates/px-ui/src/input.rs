@@ -32,6 +32,18 @@ pub enum Key {
     PageDown,
     /// `F(5)` is F5.
     F(u8),
+    /// One that is held with others, by itself.
+    Shift,
+    Control,
+    Alt,
+    Meta,
+}
+
+impl Key {
+    /// Whether it is one of those that are held with others.
+    pub fn is_modifier(self) -> bool {
+        matches!(self, Key::Shift | Key::Control | Key::Alt | Key::Meta)
+    }
 }
 
 /// Held modifiers, as physical keys. Which one is the "primary" shortcut

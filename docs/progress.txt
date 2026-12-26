@@ -8,21 +8,21 @@
 2|90|Sandbox skeleton
 3|85|Network core
 4|90|DOM
-5|80|Style
-6|78|Block/inline layout
-7|50|Flex & grid
-8|80|Paint & compositing
-9|58|Text & input
-10|60|Script host (Boa)
-11|50|Bindings
+5|85|Style
+6|90|Block/inline layout
+7|85|Flex & grid
+8|88|Paint & compositing
+9|85|Text & input
+10|80|Script host (Boa)
+11|80|Bindings
 12|80|Web security
-13|45|Navigation & storage
-14|80|Out-of-process iframes
-15|40|Media
-16|40|Accessibility
-17|60|Sandbox hardening
-18|60|Chrome
-19|15|Privacy
+13|85|Navigation & storage
+14|85|Out-of-process iframes
+15|75|Media
+16|75|Accessibility
+17|85|Sandbox hardening
+18|90|Chrome
+19|60|Privacy
 20|15|Release engineering
 21|80|MCP
 22|5|Extensions
