@@ -229,6 +229,8 @@ struct Loading {
     doc: Option<DocId>,
     /// A page went here by itself.
     alone: bool,
+    /// The places that the page has made after its own before it could be shown.
+    more: Vec<Entry>,
 }
 
 /// What to do with the page when it can be shown.
@@ -804,6 +806,7 @@ impl Shell {
             }
             let (doc, fragment) = (entry.doc, entry.at.fragment.clone());
             t.put(entry, replace);
+            self.tell_places(tab, doc);
             self.place(doc, None, fragment);
         } else {
             // A second press while a form is on its way does not send it twice.
@@ -865,6 +868,7 @@ impl Shell {
                 goal,
                 doc: None,
                 alone: false,
+                more: Vec::new(),
             });
         }
         if let Some(page) = own {
@@ -910,7 +914,14 @@ impl Shell {
         if elsewhere && self.let_leave(tab, Leave::Show(to)).is_none() {
             return;
         }
-        self.give_up(tab);
+        let finishes = |t: &TabState| {
+            let goal = t.loading.as_ref().map(|l| &l.goal);
+            matches!(goal, Some(Goal::Finish))
+        };
+        // Another place in a page that is still on its way takes nothing from it.
+        if elsewhere || !self.tabs.get(tab).is_some_and(finishes) {
+            self.give_up(tab);
+        }
         let Some(t) = self.tabs.get_mut(tab) else {
             return;
         };
@@ -931,6 +942,8 @@ impl Shell {
             self.frames_go_back(tab);
         } else if to != here && kept {
             t.pos = to;
+            // Before it wakes, and says so to itself.
+            self.tell_places(tab, doc);
             self.swap_doc(tab, doc);
             self.travel(tab);
             self.place(doc, Some(scroll), None);

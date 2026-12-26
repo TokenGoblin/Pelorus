@@ -575,6 +575,14 @@ impl Host {
         }
     }
 
+    /// So many places in the history are before the one that the page is at, of so many.
+    pub fn is_at(&mut self, (at, all): (u32, u32)) {
+        if let Some(page) = self.page() {
+            let mut p = page.borrow_mut();
+            (p.history_at, p.history_length) = (at, all);
+        }
+    }
+
     /// Tell the page that what is after the `#` of its address is another.
     pub fn hash_changed(&mut self, old: &str, new: &str) {
         let event = Fired {

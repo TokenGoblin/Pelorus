@@ -760,6 +760,9 @@ impl Shell {
         doc.ended = None;
         self.docs.insert(id, doc);
         self.pages.open(id.page(), &home, opening);
+        if let Some(at) = self.tab_of(self.root_of(id)) {
+            self.tell_places(at, id);
+        }
         self.tell_beside(page);
         self.tell_looks();
         self.place(id, None, fragment);

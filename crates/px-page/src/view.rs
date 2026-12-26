@@ -324,6 +324,12 @@ impl View {
         self.with_scripts(|h| h.are_beside(all));
     }
 
+    /// Where it is in the history, and how many places that has.
+    pub(crate) fn is_at(&mut self, places: (u32, u32)) {
+        self.live.places = Some(places);
+        self.with_scripts(|h| h.is_at(places));
+    }
+
     /// It is in the window that a page of its origin opened by this number.
     pub(crate) fn is_near(&mut self, to: Option<(PageId, u32)>) {
         self.load.near = to;

@@ -41,7 +41,7 @@ impl Page {
             if address != self.address {
                 let old = std::mem::replace(&mut self.address, address.clone());
                 if !replace {
-                    self.history_length = self.history_length.saturating_add(1);
+                    self.goes_on();
                 }
                 self.history_state = rt::ScriptValue::Null;
                 let mark = self.mark_place();
@@ -104,7 +104,8 @@ impl Page {
         address: Option<String>,
         replace: bool,
     ) -> R<()> {
-        let new = match address {
+        // An empty one is that of the page, whatever its base is.
+        let new = match address.filter(|a| !a.is_empty()) {
             Some(a) => match self.resolve_url(&a) {
                 Some(u) => u,
                 None => return dom("SecurityError", "that is not an address"),
@@ -129,7 +130,7 @@ impl Page {
         }
         self.history_state = data;
         if !replace {
-            self.history_length = self.history_length.saturating_add(1);
+            self.goes_on();
         }
         self.address = new.into();
         let mark = self.mark_place();
@@ -140,6 +141,12 @@ impl Page {
             mark,
         });
         Ok(())
+    }
+
+    /// The next place in the history is after this one, and whatever was there is gone.
+    fn goes_on(&mut self) {
+        self.history_at = self.history_at.saturating_add(1);
+        self.history_length = self.history_at.saturating_add(1);
     }
 
     /// Remember the state of the place in the history that the page is at now.

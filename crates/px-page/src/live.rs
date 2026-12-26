@@ -87,6 +87,8 @@ pub(crate) struct Live {
     pub told_focus: Option<NodeId>,
     /// The page is being asked about what a form sends, and sends none meanwhile.
     pub gathering: bool,
+    /// Where it is in the history of its tab, and of how many places, once that is known.
+    pub places: Option<(u32, u32)>,
     /// The pages of its origin in the frames of those around it.
     pub beside: std::collections::BTreeMap<u8, Vec<px_script::Beside>>,
     pub selectors: Selectors,

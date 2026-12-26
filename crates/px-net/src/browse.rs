@@ -261,6 +261,8 @@ pub struct Source {
     within: Vec<Arc<Source>>,
     /// What a `<meta name=referrer>` in it says.
     said: Mutex<Option<ReferrerPolicy>>,
+    /// Where on its own site it says it is by now (`history.pushState`).
+    now: Mutex<Option<WUrl>>,
 }
 
 impl Source {
@@ -273,6 +275,16 @@ impl Source {
     /// It says itself how much of its address goes along with what it asks for.
     pub fn refer(&self, policy: ReferrerPolicy) {
         *self.said.lock().unwrap_or_else(PoisonError::into_inner) = Some(policy);
+    }
+
+    /// It is at another address of its own site now, and says so to whoever may hear where it is.
+    pub fn is_at(&self, url: &str) {
+        let own = |u: &WUrl| {
+            self.node()
+                .is_some_and(|n| n.origin == WOrigin::from_url(u))
+        };
+        let now = WUrl::parse(url).filter(own);
+        *self.now.lock().unwrap_or_else(PoisonError::into_inner) = now;
     }
 
     fn referrer_policy(&self) -> Option<ReferrerPolicy> {
@@ -358,6 +370,7 @@ impl Source {
             facts: self.facts.clone(),
             within: self.within.clone(),
             said: Mutex::default(),
+            now: Mutex::default(),
         })
     }
 
@@ -381,6 +394,9 @@ impl Source {
         let nodes: Option<Vec<ContextNode>> = self.within.iter().map(|s| s.node()).collect();
         ctx = ctx.inside(nodes?);
         ctx.document.document = self.node()?;
+        let now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
+        ctx.referrer.clone_from(&now);
+        drop(now);
         if let Some(f) = &self.facts {
             ctx.initiator = f.origin.clone();
             ctx.csp = f.csp.clone();
@@ -440,6 +456,7 @@ impl Frame {
             facts,
             within: self.within(),
             said: Mutex::default(),
+            now: Mutex::default(),
         })
     }
 }
@@ -879,6 +896,7 @@ fn document(
             facts,
             within,
             said: Mutex::default(),
+            now: Mutex::default(),
         }),
         url,
     }

@@ -519,6 +519,7 @@ impl Shell {
             });
         }
         self.pages.open(id.page(), &home, opening);
+        self.tell_places(tab, id);
         // Its scripts ask how large the window is as soon as they run.
         self.tell_looks();
         self.tell_size(id);
@@ -553,6 +554,7 @@ impl Shell {
         let Some(loading) = &mut t.loading else {
             return;
         };
+        let more = std::mem::take(&mut loading.more);
         match std::mem::replace(&mut loading.goal, Goal::Finish) {
             Goal::Go { entry, replace, .. } => {
                 let entry = super::Entry { doc, ..*entry };
@@ -584,6 +586,14 @@ impl Shell {
             && !t.apart
         {
             self.shared.library().visit(&self.net, url, &d.title);
+        }
+        for mut entry in more {
+            // It was the page that went on from there, and not the reader.
+            let alone = std::mem::take(&mut entry.passed);
+            if let Some(here) = t.history.get_mut(t.pos) {
+                here.passed |= alone;
+            }
+            t.put(entry, false);
         }
         self.swap_doc(tab, doc);
     }

@@ -153,6 +153,9 @@ impl Scripts {
             is_worker: place.is_worker,
         });
         opened.ok()?;
+        if let Some(places) = live.places {
+            host.is_at(places);
+        }
         if !place.is_worker {
             let of = place.within.and_then(|w| w.of);
             if let Some((around, frame)) = of.and_then(|of| kin::around(&means.kin, of)) {

@@ -661,6 +661,31 @@ fn a_page_makes_places_in_the_history_and_is_told_of_them() {
     assert_eq!(w.asked(), ["/", "/other"], "nothing was loaded twice");
 }
 
+/// A shop's page writes the filters that it has chosen into its address while it is still read,
+/// and takes the last one back.
+#[test]
+fn what_a_page_makes_before_it_is_shown_is_in_the_history_as_well() {
+    const PAGE: &str = "<title>x</title><script>const said = [];\
+        onpopstate = e => { said.push(e.state + location.search); document.title = said.join(' ') };\
+        history.pushState(1, '', '?a'); history.pushState(2, '', '?b');\
+        history.replaceState(3, '', '?c'); history.pushState(4, '', '?d'); history.back();\
+        setTimeout(() => fetch('/more').then(r => r.text()).then(t => { said.push(t);\
+          document.title = said.join(' ') }), 20)</script>";
+    let mut w = open(
+        &[
+            ("/start", "", "<title>start</title>"),
+            ("/list", "", PAGE),
+            ("/more", "", "more"),
+        ],
+        "/start",
+    );
+    w.go("/list");
+    assert_eq!((w.title().as_str(), w.s.history_len()), ("3?c more", 6));
+    assert_eq!(w.at(), "site.test/list?c");
+    w.turn(AppRequest::Back);
+    assert_eq!(w.title(), "start", "the reader made none of them");
+}
+
 #[test]
 fn a_page_cannot_keep_the_reader_from_going_back() {
     let mut w = open(

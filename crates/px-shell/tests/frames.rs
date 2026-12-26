@@ -1350,6 +1350,44 @@ fn what_a_page_puts_on_the_window_that_it_opens_is_there_for_the_page_that_comes
     r.settle_to(&[&all, there[0], there[1], more[0], more[1]]);
 }
 
+/// "Continue shopping" goes back where there is something to go back to. How far the reader has
+/// come, or how much they looked at elsewhere, no page is told.
+#[test]
+fn a_page_knows_whether_there_is_a_way_back_and_not_how_long_it_is() {
+    let go = |to: &str| {
+        page(&format!(
+            "<a href='//{to}'>on</a><a id=push style='position:absolute;top:100px'>push</a><script>\
+             const say = () => document.title = history.length; say(); onpageshow = say;\
+             push.onclick = () => {{ history.pushState(1, ''); say() }}</script>"
+        ))
+    };
+    let pages: Vec<String> = ["a.test/2", "b.test/1", "b.test/2", "a.test/3", "a.test/4"]
+        .map(go)
+        .into();
+    let (addr, _log) = serve(&[
+        ("a.test/1", "", &pages[0]),
+        ("a.test/2", "", &pages[1]),
+        ("b.test/1", "", &pages[2]),
+        ("b.test/2", "", &pages[3]),
+        ("a.test/3", "", &pages[4]),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/1");
+    let mut seen = vec![r.tabs().0.remove(0)];
+    for _ in 0..4 {
+        r.click(5, 5);
+        seen.push(r.tabs().0.remove(0));
+    }
+    // The second of the first site, then two of another one, and the first again.
+    assert_eq!(seen, ["1", "2", "2", "3", "4"]);
+    r.shell.apply(px_ui::input::AppRequest::Back);
+    r.settle();
+    assert_eq!(r.tabs().0[0], "4", "one is before the two, and one after");
+    r.click(5, 105);
+    assert_eq!(r.tabs().0[0], "4", "the one after them is gone");
+    r.click(5, 105);
+    assert_eq!(r.tabs().0[0], "5");
+}
+
 /// The fields for a card are each a frame of whoever takes the payment. They find each other in
 /// the shop's page, which is not theirs. A stranger there sees none of them.
 #[test]
@@ -1898,6 +1936,12 @@ fn a_page_can_keep_to_itself_where_a_request_comes_from() {
     let sites = [
         ("a.test/", "", links.as_str()),
         ("a.test/quiet", "", quiet.as_str()),
+        (
+            "a.test/list",
+            "",
+            "<script>history.pushState(1, '', '?size=9'); setTimeout(() => { fetch('/more');\
+             new Image().src = '//b.test/i.png' }, 30)</script>",
+        ),
     ];
     let (addr, log) = serve_and_note(&sites, note);
     let heard = |log: &Log| {
@@ -1925,6 +1969,12 @@ fn a_page_can_keep_to_itself_where_a_request_comes_from() {
     }
     let _ = Reader::at(addr, "http://a.test/quiet");
     assert_eq!(heard(&log), "a.test/quiet -\nb.test/f -\nb.test/i.png -");
+    // A shop that shows another list without loading a page is where it says it is.
+    let _ = Reader::at(addr, "http://a.test/list");
+    assert_eq!(
+        heard(&log),
+        "a.test/list -\na.test/more http://a.test/list?size=9\nb.test/i.png http://a.test/"
+    );
     for (row, said) in [(0, "b.test/3 -"), (1, "a.test/2 -")] {
         let mut r = Reader::at(addr, "http://a.test/quiet");
         heard(&log);

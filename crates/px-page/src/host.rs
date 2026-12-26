@@ -232,6 +232,7 @@ impl Host {
                 opens,
                 number,
             } => self.near = Some((page, opens, number)),
+            ToPage::Places { page, at, all } => on(page, &mut |v| v.is_at((at, all))),
             ToPage::Left { page, number } => {
                 drop(crate::kin::taken_window(&self.kin, page, number));
             }

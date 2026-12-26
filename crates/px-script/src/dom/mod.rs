@@ -1003,6 +1003,8 @@ pub(crate) struct Page {
     pub window_name: String,
     pub history_state: rt::ScriptValue,
     pub history_length: u32,
+    /// How many of them are before this one.
+    pub history_at: u32,
     /// The states of the places in the history that are this page, by their marks.
     pub states: Vec<rt::ScriptValue>,
     /// Documents that are not the page's own.
@@ -1183,6 +1185,7 @@ impl Page {
             window_name,
             history_state: rt::ScriptValue::Null,
             history_length: 1,
+            history_at: 0,
             states: Vec::new(),
             others: HashMap::new(),
             made_for: HashMap::new(),

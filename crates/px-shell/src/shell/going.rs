@@ -9,14 +9,14 @@
 //!   the reader forward again each time they go back;
 //! - it is only ever at an address of its own origin.
 
-use px_ipc::page::{ToPage, UrlText, Whom};
+use px_ipc::page::{Scrolled, ToPage, UrlText, Whom};
 use px_ui::tabs::TabId;
 use px_websec::origin::{Origin, Url};
 use px_websec::reference::file_url;
 use px_websec::referrer::ReferrerPolicy;
 
 use super::pages::DocId;
-use super::{Entry, Goal, Shell, Trip};
+use super::{Entry, Goal, LONGEST, Loading, Shell, TabState, Trip};
 use crate::nav::{Location, Target};
 
 /// Whether a page at `old` may say that it is at `new` (HTML, "can have its URL
@@ -60,6 +60,7 @@ impl Shell {
         let tab = self.tab_of(page)?;
         let t = self.tabs.get_mut(tab)?;
         match t.loading.as_mut().filter(|l| l.doc == Some(page)) {
+            Some(l) if !l.more.is_empty() => l.more.last_mut(),
             Some(l) => match &mut l.goal {
                 Goal::Go { entry, .. } => Some(entry),
                 Goal::Return { to } => t.history.get_mut(*to),
@@ -81,6 +82,11 @@ impl Shell {
             });
         }
         let ended = d.ended.clone();
+        let is = |t: &&TabState| t.loading.as_ref().is_some_and(|l| l.doc == Some(page));
+        let loading = self.tabs.iter().find(is).and_then(|t| t.loading.as_ref());
+        if let Some(e) = loading.and_then(|l| l.more.last()) {
+            return Some(e.at.clone());
+        }
         match ended {
             Some((url, _)) => Some(Target::web(&url)),
             None => self.entry_of(page).map(|e| e.at.clone()),
@@ -318,6 +324,14 @@ impl Shell {
             return;
         };
         let address = address_of(&e.at).and_then(|a| UrlText::new(a).ok());
+        self.tell_places(tab, e.doc);
+        let Some(e) = self.tabs.get(tab).and_then(|t| t.history.get(t.pos)) else {
+            return;
+        };
+        let from = self.docs.get(&e.doc).and_then(|d| d.from.as_ref());
+        if let (Some(from), Location::Web(url)) = (from, &e.at.loc) {
+            from.is_at(url);
+        }
         if let Some(address) = address {
             self.pages.tell(ToPage::Travel {
                 page: e.doc.page(),
@@ -325,6 +339,55 @@ impl Shell {
                 mark: e.mark,
             });
         }
+    }
+
+    /// Tell a page where it is in the history. How many places it has made itself it is told, and
+    /// of the others only whether there are any: that is what a page goes by that has a way back
+    /// of its own, and how far the reader has come from is nobody's business.
+    pub(super) fn tell_places(&mut self, tab: usize, doc: DocId) {
+        let Some(d) = self.docs.get(&doc) else { return };
+        let own = d.from.as_ref().and_then(|f| f.origin());
+        let Some(t) = self.tabs.get(tab) else { return };
+        // Of one that is on its way there is no place yet.
+        let top = self.root_of(doc);
+        let loading = t.loading.as_ref().filter(|l| l.doc == Some(top));
+        let (at, comes) = match loading.map(|l| &l.goal) {
+            Some(Goal::Go { replace, .. }) => (t.pos + usize::from(!replace), true),
+            Some(Goal::Return { to }) => (*to, false),
+            _ => (t.pos, false),
+        };
+        // `None` is of nobody, and `Some` says whether it is the page's own.
+        let whose = |e: &Entry| match &e.at.loc {
+            Location::About(_) => None,
+            Location::File(_) => Some(own.is_none()),
+            Location::Web(url) => {
+                let of = Url::parse(url).map(|u| Origin::from_url(&u).serialize());
+                Some(own.is_some() && of == own)
+            }
+        };
+        let (mut before, mut all, mut last) = (0u32, 0u32, None);
+        let places = t.history.len().max(at + 1);
+        for (i, e) in (0..places).map(|i| (i, t.history.get(i))) {
+            let is = if i == at {
+                Some(true)
+            } else {
+                e.and_then(whose)
+            };
+            if i == at {
+                before = all;
+            }
+            // What was after the place that a page goes on from is gone when that has come.
+            if is.is_some() && (is == Some(true) || last != is) && !(comes && i > at) {
+                all += 1;
+            }
+            last = is.or(last);
+        }
+        let page = doc.page();
+        self.pages.tell(ToPage::Places {
+            page,
+            at: before,
+            all,
+        });
     }
 
     /// A page says that it is at another address of its site.
@@ -345,6 +408,13 @@ impl Shell {
             },
             Location::About(_) => return,
         };
+        if let Some((from, Location::Web(url))) = self
+            .docs
+            .get(&page)
+            .and_then(|d| Some((d.from.as_ref()?, &at.loc)))
+        {
+            from.is_at(url);
+        }
         if let Some(d) = self.docs.get_mut(&page).filter(|d| d.inside.is_some()) {
             // One that is written in another stays without an address.
             d.at = d.at.take().map(|_| at.clone());
@@ -359,10 +429,28 @@ impl Shell {
         };
         let apart = t.apart;
         let shown = t.doc == Some(page) && t.history.get(t.pos).is_some_and(|e| e.doc == page);
-        let going = t.loading.as_ref().filter(|l| l.doc != Some(page));
-        if replace || !shown || going.is_some() {
+        let going = t.loading.as_ref().is_some_and(|l| l.doc != Some(page));
+        let comes = |l: &&mut Loading| {
+            l.doc == Some(page) && matches!(l.goal, Goal::Go { .. } | Goal::Return { .. })
+        };
+        let more = t.loading.as_mut().filter(comes).map(|l| &mut l.more);
+        if let Some(more) = more.filter(|m| !replace && m.len() < LONGEST) {
+            // It takes its place when the page does.
+            more.push(Entry {
+                at,
+                scroll: Scrolled::default(),
+                doc: page,
+                post: None,
+                warned: false,
+                seen: true,
+                mark: Some(mark),
+                passed: alone,
+                frames: super::within::Frames::default(),
+            });
+        } else if replace || !shown || going {
             if let Some(d) = self.docs.get_mut(&page) {
-                d.ended = None;
+                let is_first = t.loading.as_ref().is_none_or(|l| l.more.is_empty());
+                d.ended.take_if(|_| is_first);
             }
             if let Some(e) = self.entry_of(page) {
                 e.at = at;

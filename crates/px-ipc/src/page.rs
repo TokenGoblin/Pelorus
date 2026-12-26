@@ -1044,6 +1044,15 @@ pub enum ToPage {
         page: PageId,
         number: u32,
     },
+    /// Where in the history of its tab the page is, as far as it may know: how many places are
+    /// before this one, and how many there are. However many of others there are one after
+    /// another, they are one.
+    Places {
+        /// The page.
+        page: PageId,
+        at: u32,
+        all: u32,
+    },
 }
 
 /// A page beside another in the same tab, of its origin and in its process.
@@ -2042,6 +2051,7 @@ impl ToPage {
             | Self::Closed { page, .. }
             | Self::Near { page, .. }
             | Self::Left { page, .. }
+            | Self::Places { page, .. }
             | Self::Beside { page, .. }
             | Self::Stop { page }
             | Self::Show { page, .. }
