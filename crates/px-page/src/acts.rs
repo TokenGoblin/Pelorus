@@ -854,7 +854,17 @@ impl View {
         if self.fill(|f, at| f.covers(point, at)) == Some(true) {
             return None;
         }
-        self.live.element_at(self.live.node_at(point)?)
+        let on = self.live.element_at(self.live.node_at(point)?)?;
+        let laid = self.live.laid.as_ref()?;
+        let name = laid.kept.arena.get(on).and_then(|n| n.element_name());
+        if !name.is_some_and(|n| &*n.ns == px_dom::SVG) {
+            return Some(on);
+        }
+        let zoom = f64::from(self.live.sight().zoom.max(1)) / 100.0;
+        // The middle of the dot.
+        let at = [point.0, point.1].map(|n| (f64::from(n) + 0.5) / zoom);
+        let shape = self.with_scripts(|h| h.shape_at(on, (at[0], at[1])));
+        Some(shape.flatten().unwrap_or(on))
     }
 
     /// A point of the window as the page counts.

@@ -82,6 +82,16 @@ pub(crate) fn caret_in(cells: &[Cell], at: usize) -> Option<Au> {
     }
 }
 
+/// The part of an inline element that is on one line, whether anything of it is painted or
+/// not, measured from the corner of the line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Held {
+    pub node: NodeId,
+    /// Its left edge and its right one: with its borders and its padding.
+    pub x: (Au, Au),
+    pub y: (Au, Au),
+}
+
 /// What a line fragment keeps of the text it shows.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LineText {
@@ -91,6 +101,8 @@ pub(crate) struct LineText {
     pub start: usize,
     pub next: usize,
     pub cells: Vec<Cell>,
+    /// The inline elements on it, a `<br>` too, outermost first.
+    pub held: Vec<Held>,
     /// The inline-blocks on it: where each is in the text, and its box.
     pub atomics: Vec<(usize, FragmentId)>,
 }

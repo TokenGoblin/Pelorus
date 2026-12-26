@@ -859,6 +859,14 @@ pub(crate) struct Edges {
 }
 
 impl Edges {
+    /// How much of a box is above what is in it, and below.
+    pub(crate) fn block_start_and_end(&self) -> (Au, Au) {
+        (
+            self.border.block_start + self.padding.block_start,
+            self.border.block_end + self.padding.block_end,
+        )
+    }
+
     /// No margin, border or padding — what an anonymous block box has (§9.2.1.1).
     pub(crate) const ZERO: Self = Self {
         margin: LogicalEdges::ZERO,
@@ -4900,6 +4908,8 @@ impl RunBuilder {
         self.run.begin_thing(br);
         self.run
             .push_char(crate::inline::LINE_BREAK, style, Some(node), raise, deco);
+        let at = self.run.text.len() - crate::inline::LINE_BREAK.len_utf8();
+        self.run.breaks.push((at, br));
     }
 
     fn atomic(&mut self, node: NodeId) {

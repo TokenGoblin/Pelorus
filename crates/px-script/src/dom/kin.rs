@@ -34,7 +34,11 @@ thread_local! {
 
 /// Run a script of a page's own, which may be while one of another runs.
 pub(super) fn as_its_own<A>(page: &This, f: impl FnOnce() -> A) -> A {
-    let number = page.borrow().kin.number;
+    let number = {
+        let mut p = page.borrow_mut();
+        p.kin.has_scripts = true;
+        p.kin.number
+    };
     RUNS.with_borrow_mut(|r| r.push(number));
     let out = f();
     RUNS.with_borrow_mut(Vec::pop);
@@ -61,6 +65,8 @@ pub(crate) struct Kin {
     frames: HashMap<NodeId, u32>,
     /// Those of them with a page that is there only until another comes.
     early: HashSet<NodeId>,
+    /// Those with nothing in them but a page made here ([`Page::reach`]).
+    empty: HashSet<NodeId>,
     /// The pages in the windows that this one opened, by the numbers of those.
     opened: HashMap<u32, u32>,
     /// The page that opened the window of this one.
@@ -69,6 +75,8 @@ pub(crate) struct Kin {
     beside: BTreeMap<u8, Vec<Beside>>,
     /// Reads what scripts write into the page once that is there.
     writer: Option<Reader>,
+    /// Scripts of its own have run.
+    has_scripts: bool,
     /// No more is written.
     closes: bool,
     /// The observers that stand for some of this page's in others: which it is, where that
@@ -78,7 +86,7 @@ pub(crate) struct Kin {
 
 impl Kin {
     pub fn named(&self, say: &mut dyn FnMut(NodeId)) {
-        self.frames.keys().chain(&self.early).for_each(|n| say(*n));
+        self.frames.keys().chain(&self.empty).for_each(|n| say(*n));
     }
 
     pub fn held(&self, held: &mut dyn FnMut(u64)) {
@@ -110,9 +118,10 @@ impl Page {
             }
             Kind::InnerWindow => {
                 let node = super::node_id(index, NonZeroU32::new(generation)?)?;
-                // Whoever keeps the window of one that is still to come means that.
+                // Whoever keeps the window of one that is still to come means that, and pages
+                // take it from an empty frame before they say what is to come into it.
                 let known = self.kin.frames.get(&node).copied();
-                known.filter(|_| !self.kin.early.contains(&node))
+                known.filter(|_| !self.kin.empty.contains(&node))
             }
             _ => None,
         }
@@ -136,6 +145,36 @@ impl Page {
             }
             _ => self.stands_in(index, generation),
         }
+    }
+
+    /// A page that looks for its own window among the frames of the one around it finds that,
+    /// also where the others have one that stands for whatever comes into the frame.
+    pub(super) fn is_own_window(&self, by: u32, index: u32, generation: u32) -> Option<u32> {
+        if Kind::of(index)? != Kind::InnerWindow || self.kin.empty.is_empty() {
+            return None;
+        }
+        let by = RUNS.with_borrow(|r| r.last().copied()).unwrap_or(by);
+        let node = super::node_id(index, NonZeroU32::new(generation)?)?;
+        let there = self.kin.frames.get(&node).copied();
+        there.filter(|n| *n == by && self.kin.empty.contains(&node))
+    }
+
+    /// The page around this one and what it has for the window of this one, while nothing is
+    /// in this one that did not come from there. No script of its own could tell them apart.
+    pub(super) fn is_seen_from(&self) -> Option<(u32, u32, NonZeroU32)> {
+        let around = self.kin.around.first().copied().flatten()?;
+        if self.kin.has_scripts {
+            return None;
+        }
+        let around_it = boa::host_numbered::<Page>(around)?;
+        let around_it = around_it.try_borrow().ok()?;
+        let kin = &around_it.kin;
+        let (node, _) = kin.frames.iter().find(|(_, n)| **n == self.kin.number)?;
+        if !kin.empty.contains(node) {
+            return None;
+        }
+        let window = around_it.window_in(*node)?;
+        Some((around, window.index(), window.generation()))
     }
 
     /// How many frames this page knows of in the one so many around it.
@@ -193,6 +232,7 @@ impl Page {
             self.later(Due::Empty(frame));
         }
         self.kin.frames.insert(frame, made.number);
+        self.kin.empty.insert(frame);
         if let Some(inner) = boa::host_numbered::<Page>(made.number) {
             // One site has one of each.
             inner.borrow_mut().stores.clone_from(&self.stores);
@@ -721,6 +761,7 @@ impl crate::Host {
             let kin = &mut around.borrow_mut().kin;
             kin.frames.insert(frame, number);
             kin.early.remove(&frame);
+            kin.empty.remove(&frame);
         }
         p.borrow_mut().kin.around = around;
     }

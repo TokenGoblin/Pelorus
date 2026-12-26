@@ -350,6 +350,12 @@ impl Host {
         self.terminated().map_or(done, Outcome::Terminated)
     }
 
+    /// The shape of an `<svg>` that takes the pointer at a point of the window.
+    pub fn shape_at(&mut self, svg: NodeId, (x, y): (f64, f64)) -> Option<NodeId> {
+        let page = self.page()?;
+        page.borrow_mut().shape_at(svg, x, y)
+    }
+
     /// Send an event. Returns whether the page left it to the browser to do what it does.
     pub fn fire(&mut self, at: Target, event: &Fired) -> bool {
         let step = event.step(at);

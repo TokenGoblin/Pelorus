@@ -105,6 +105,34 @@ impl Page {
         self.in_root(document, &["body", "frameset"])
     }
 
+    /// The element seen at a point, the shapes of drawings included.
+    pub(super) fn seen_at(&mut self, x: f64, y: f64) -> Option<NodeId> {
+        let seen = self.outside.at_point(x, y)?;
+        Some(self.shape_at(seen, x, y).unwrap_or(seen))
+    }
+
+    /// All elements at a point as a tree knows them, the front first and each once.
+    pub(super) fn all_seen_at(&mut self, tree: NodeId, x: f64, y: f64) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        if !self.is_in_sight(x, y) {
+            return out;
+        }
+        for n in self.outside.all_at_point(x, y) {
+            let shape = self.shape_at(n, x, y);
+            for n in shape.into_iter().chain([n]) {
+                let n = self.retarget(n, tree);
+                if !out.contains(&n) {
+                    out.push(n);
+                }
+            }
+        }
+        // The root is there wherever else nothing is.
+        let root = self.root();
+        out.retain(|n| Some(*n) != root);
+        out.extend(root);
+        out
+    }
+
     pub fn body_element(&self) -> Option<NodeId> {
         self.body_of(self.document_node())
     }
@@ -396,14 +424,11 @@ impl host::DocumentHost for Page {
         x: f64,
         y: f64,
     ) -> R<Vec<H<host::Element>>> {
-        let Some(first) = self.element_from_point(this, x, y)? else {
+        let id = self.node(this)?;
+        if id != self.document_node() {
             return Ok(Vec::new());
-        };
-        let first = self.node(first)?;
-        let arena = self.arena.borrow();
-        let around = std::iter::once(first).chain(arena.ancestors(first));
-        let element = |n: &NodeId| arena.get(*n).is_some_and(|n| n.element_name().is_some());
-        Ok(around.filter(element).map(on).collect())
+        }
+        Ok(self.all_seen_at(id, x, y).into_iter().map(on).collect())
     }
 
     fn construct(&mut self) -> R<H<Document>> {
@@ -862,7 +887,7 @@ impl host::DocumentHost for Page {
         if !self.is_in_sight(x, y) {
             return Ok(None);
         }
-        let seen = self.outside.at_point(x, y);
+        let seen = self.seen_at(x, y);
         let seen = seen.map(|n| self.retarget(n, id));
         Ok(seen.or_else(|| self.root()).map(on))
     }

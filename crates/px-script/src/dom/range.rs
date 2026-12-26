@@ -743,7 +743,7 @@ impl Page {
         for (id, text) in all {
             match text {
                 Some((from, to)) => out.extend(self.outside.text_rects(id, from, to)),
-                None => out.extend(self.boxed(id).map(|b| b.placed)),
+                None => out.extend(self.rects_of(id)),
             }
         }
         Ok(out)

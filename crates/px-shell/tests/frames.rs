@@ -1573,6 +1573,33 @@ fn the_window_of_a_frame_is_that_of_whatever_comes() {
     );
 }
 
+/// Shops take hold of the window of the frame that the payment goes into while that is empty,
+/// and send it on after that.
+#[test]
+fn the_window_of_an_empty_frame_is_that_of_what_is_put_into_it() {
+    let outer = page(
+        "<p id=x></p><script>const said = []; const say = (...a) => { said.push(a.join()); document.title = said.sort().join('|') };\
+         for (const src of ['/in', '//b.test/']) {\
+           const f = document.createElement('iframe'); x.append(f); const w = f.contentWindow;\
+           w.addEventListener('ping', e => { w.heard = e.currentTarget === w }); w.dispatchEvent(new w.Event('ping'));\
+           const before = [w.heard, f.contentDocument.defaultView === w, w.getComputedStyle(w.document.body).display];\
+           f.onload = () => { say(src, before, w === f.contentWindow, w.closed); w.postMessage(src, '*') }; f.src = src }\
+         onmessage = e => say('message', e.data)</script>",
+    );
+    let echo =
+        page("<script>onmessage = e => parent.postMessage(['got', e.data] + '', '*')</script>");
+    let (addr, _) = serve(&[
+        ("a.test/", "", &outer),
+        ("a.test/in", "", &echo),
+        ("b.test/", "", &echo),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    r.settle_to(&[
+        "//b.test/,true,true,block,true,false|/in,true,true,block,true,false|\
+                   message,got,//b.test/|message,got,/in",
+    ]);
+}
+
 /// A button beside an editor that is in a frame: what is typed goes on into the editor, and a
 /// page of another origin does not get hold of it.
 #[test]

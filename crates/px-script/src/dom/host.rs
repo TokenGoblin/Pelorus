@@ -4109,6 +4109,8 @@ pub trait ShadowRootHost: DocumentFragmentHost {
     /// Operation.
     fn element_from_point(&mut self, this: rt::Handle<ShadowRoot>, x: f64, y: f64) -> rt::HostResult<::std::option::Option<rt::Handle<Element>>>;
     /// Operation.
+    fn elements_from_point(&mut self, this: rt::Handle<ShadowRoot>, x: f64, y: f64) -> rt::HostResult<::std::vec::Vec<rt::Handle<Element>>>;
+    /// Operation.
     fn get_html(&mut self, this: rt::Handle<ShadowRoot>, options: ::std::option::Option<rt::ScriptValue>) -> rt::HostResult<DOMString>;
     /// Operation.
     fn set_html_unsafe(&mut self, this: rt::Handle<ShadowRoot>, html: DOMString) -> rt::HostResult<()>;

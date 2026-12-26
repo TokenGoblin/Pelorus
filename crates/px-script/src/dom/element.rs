@@ -357,8 +357,31 @@ impl Page {
         self.is_shown(id) && self.outside.is_displayed(id)
     }
 
+    /// Every piece of an element that is somewhere.
+    pub(super) fn rects_of(&mut self, id: NodeId) -> Vec<[f64; 4]> {
+        if !self.is_shown(id) {
+            return Vec::new();
+        }
+        let mut all = self.outside.rects(id);
+        if all.is_empty() {
+            all.extend(self.around_shape(id));
+        }
+        all
+    }
+
     pub fn boxed(&mut self, id: NodeId) -> Option<Boxed> {
-        self.is_shown(id).then(|| self.outside.boxed(id)).flatten()
+        if !self.is_shown(id) {
+            return None;
+        }
+        // The shapes of a drawing have no boxes, but there is something around each.
+        self.outside.boxed(id).or_else(|| {
+            let placed = self.around_shape(id)?;
+            Some(Boxed {
+                border: placed,
+                placed,
+                ..Boxed::default()
+            })
+        })
     }
 
     fn is_root(&self, id: NodeId) -> bool {
@@ -873,7 +896,7 @@ impl host::ElementHost for Page {
 
     fn get_client_rects(&mut self, this: H<Element>) -> R<H<host::DOMRectList>> {
         let id = self.node(this)?;
-        let rects = self.boxed(id).map(|b| b.placed).into_iter().collect();
+        let rects = self.rects_of(id);
         let (i, g) = self.things.add(Thing::Rects(rects));
         Ok(rt::Handle::new(i, g))
     }

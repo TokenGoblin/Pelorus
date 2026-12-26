@@ -1809,8 +1809,9 @@ fn ident_of(fname: &str) -> &str {
 
 /// The line that has a member run where the object is from that it is called on.
 fn away(fname: &str) -> String {
+    let interface = fname.split('_').next().unwrap_or(fname);
     format!(
-        "    if let Some(realm) = elsewhere(ctx, this)? {{ return there(ctx, realm, {fname}::<H>, this, args); }}"
+        "    if let Some(realm) = elsewhere_on::<H>(ctx, this, {interface:?})? {{ return there(ctx, realm, {fname}::<H>, this, args); }}"
     )
 }
 
@@ -2058,6 +2059,17 @@ const HOST_QUESTIONS: &str = r#"    /// The most derived interface of the object
     /// The number of the glue ([`number`]) whose global object stands for this window.
     fn stands_for(&self, index: u32, generation: u32) -> Option<u32> {
         let _ = (index, generation);
+        None
+    }
+    /// The number of the glue of the page in this window, if it is the scripts of that page
+    /// that ask, where those of the glue numbered `by` run.
+    fn is_of_who_asks(&self, by: u32, index: u32, generation: u32) -> Option<u32> {
+        let _ = (by, index, generation);
+        None
+    }
+    /// Where another page has the window of this one that is not to be told from it: the
+    /// number of that page's glue, and its handle there.
+    fn seen_from(&self) -> Option<(u32, u32, NonZeroU32)> {
         None
     }
     /// [`ScriptHost::stands_for`], for somebody who looks into it now.

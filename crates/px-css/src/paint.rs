@@ -697,6 +697,79 @@ pub fn is_turned(root: &crate::view::StyleRoot, id: NodeId) -> bool {
     style.is_some_and(|s| turned(s).is_some())
 }
 
+/// What an element that has been styled says of itself, and `false` for others.
+fn says(
+    root: &crate::view::StyleRoot,
+    id: NodeId,
+    f: impl FnOnce(&ComputedValues) -> bool,
+) -> bool {
+    let data = root.data().borrow(id);
+    let style = data.as_ref().and_then(|d| d.styles.get_primary());
+    style.is_some_and(|s| f(s))
+}
+
+/// Whether an element is a part of lines and no box in them.
+#[must_use]
+pub fn is_inline(root: &crate::view::StyleRoot, id: NodeId) -> bool {
+    use style::values::specified::box_::Display;
+    says(root, id, |s| s.clone_display() == Display::Inline)
+}
+
+/// Whether an element is a table.
+#[must_use]
+pub fn is_table(root: &crate::view::StyleRoot, id: NodeId) -> bool {
+    use style::values::specified::box_::DisplayInside;
+    says(root, id, |s| {
+        s.clone_display().inside() == DisplayInside::Table
+    })
+}
+
+/// Whether an element is the caption of a table.
+#[must_use]
+pub fn is_caption(root: &crate::view::StyleRoot, id: NodeId) -> bool {
+    use style::values::specified::box_::DisplayOutside;
+    says(root, id, |s| {
+        s.clone_display().outside() == DisplayOutside::TableCaption
+    })
+}
+
+/// Whether an element is a block that what comes next goes below.
+#[must_use]
+pub fn is_in_the_way(root: &crate::view::StyleRoot, id: NodeId) -> bool {
+    use style::computed_values::position::T as Position;
+    use style::values::specified::box_::DisplayOutside;
+    says(root, id, |s| {
+        s.clone_display().outside() == DisplayOutside::Block
+            && s.clone_float() == Float::None
+            && !matches!(s.clone_position(), Position::Absolute | Position::Fixed)
+    })
+}
+
+/// How far what is in an element is from its edges by its borders and its padding: top,
+/// right, bottom, left. Without what is a part of a width.
+#[must_use]
+pub fn insides(root: &crate::view::StyleRoot, id: NodeId) -> [Au; 4] {
+    let data = root.data().borrow(id);
+    let Some(s) = data.as_ref().and_then(|d| d.styles.get_primary()) else {
+        return [Au(0); 4];
+    };
+    let of = |p: style::values::computed::NonNegativeLengthPercentage| {
+        p.0.to_length().map_or(Au(0), Au::from)
+    };
+    let padding = [
+        of(s.clone_padding_top()),
+        of(s.clone_padding_right()),
+        of(s.clone_padding_bottom()),
+        of(s.clone_padding_left()),
+    ];
+    let borders = border_widths(root, id).unwrap_or_default();
+    let mut out = borders;
+    for (o, p) in out.iter_mut().zip(padding) {
+        *o += p;
+    }
+    out
+}
+
 /// The widths of the borders of an element that has been styled: top, right, bottom, left.
 #[must_use]
 pub fn border_widths(root: &crate::view::StyleRoot, id: NodeId) -> Option<[Au; 4]> {

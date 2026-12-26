@@ -562,6 +562,15 @@ impl Live {
         )
     }
 
+    fn rects(&self, node: NodeId) -> Option<Vec<[f64; 4]>> {
+        let laid = self.laid.as_ref()?;
+        let (w, h) = self.sight_size();
+        let view = LogicalSize::new(px(w), px(h));
+        let scene = || laid.scene();
+        let all = laid.kept.rects(scene, node, &self.scroll, view, laid.zoom);
+        Some(all)
+    }
+
     /// From where to where an element is, down from the top of what is seen of the page.
     /// One that takes up no room itself, as a picture that is not there yet, is where what
     /// is before it ends, or where what is around it begins. `None` for what is not shown.
@@ -841,6 +850,13 @@ impl Outside for Around {
         })
     }
 
+    fn rects(&mut self, node: NodeId) -> Vec<[f64; 4]> {
+        self.page(Vec::new(), |p| {
+            p.lay_out();
+            Live::rects(p, node).unwrap_or_default()
+        })
+    }
+
     fn overflow(&mut self, node: NodeId) -> Option<[(f64, f64); 2]> {
         self.page(None, |p| {
             p.lay_out();
@@ -867,15 +883,16 @@ impl Outside for Around {
 
     fn at_point(&mut self, x: f64, y: f64) -> Option<NodeId> {
         self.page(None, |p| {
-            p.lay_out();
-            let zoom = p.zoom();
-            let (w, h) = p.sight_size();
-            let within = |n: f64, size: i32| n >= 0.0 && n * zoom < f64::from(size);
-            if !within(x, w) || !within(y, h) {
-                return None;
-            }
-            let node = p.node_at(((x * zoom) as i32, (y * zoom) as i32))?;
+            let dot = p.dot(x, y)?;
+            let node = p.node_at(dot)?;
             p.element_at(node)
+        })
+    }
+
+    fn all_at_point(&mut self, x: f64, y: f64) -> Vec<NodeId> {
+        self.page(Vec::new(), |p| {
+            let all = p.dot(x, y).map(|dot| p.nodes_at(dot)).unwrap_or_default();
+            all.into_iter().filter_map(|n| p.element_at(n)).collect()
         })
     }
 

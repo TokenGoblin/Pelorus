@@ -214,8 +214,18 @@ fn text_can_be_told_to_stay_on_one_line() {
 
 #[test]
 fn what_takes_the_pointer_in_a_drawing_takes_it_anywhere() {
-    let d = Declarations::parse("pointer-events: none; pointer-events: all");
+    let mut d = Declarations::parse("pointer-events: none; pointer-events: all; top: 0px");
+    assert_eq!(d.get("pointer-events").0, "all");
+    assert_eq!(d.text(), "pointer-events: all; top: 0px;");
+    assert!(d.set("pointer-events", "visibleStroke", false));
+    assert_eq!(d.get("pointer-events").0, "visibleStroke");
+    assert!(d.set("pointer-events", "none", false));
+    assert_eq!(d.get("pointer-events").0, "none");
+    assert!(d.set("pointer-events", "auto", false));
     assert_eq!(d.get("pointer-events").0, "auto");
+    d.remove("pointer-events");
+    assert_eq!(d.text(), "top: 0px;");
+    assert!(!d.set("pointer-events", "some", false));
 }
 
 #[test]

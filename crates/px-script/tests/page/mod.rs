@@ -331,6 +331,10 @@ impl Outside for Around {
     fn cut_by(&mut self, _: NodeId) -> Vec<NodeId> {
         Vec::new()
     }
+    fn all_at_point(&mut self, x: f64, y: f64) -> Vec<NodeId> {
+        self.at_point(x, y).into_iter().collect()
+    }
+
     fn at_point(&mut self, _: f64, _: f64) -> Option<NodeId> {
         None
     }

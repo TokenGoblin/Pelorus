@@ -495,6 +495,18 @@ impl Scene {
         positions: &Positions,
         viewport: LogicalSize,
     ) -> Option<(&Hit, Spot)> {
+        self.hits_at((x, y), positions, viewport, 1).pop()
+    }
+
+    /// The same for all that is there, the front first, but no more than `most`.
+    #[must_use]
+    pub fn hits_at(
+        &self,
+        (x, y): (i32, i32),
+        positions: &Positions,
+        viewport: LogicalSize,
+        most: usize,
+    ) -> Vec<(&Hit, Spot)> {
         let offsets = self.scroll.offsets(positions, viewport);
         // The point as what is in each turned box has it. The outer ones come first.
         let point = Some((px(x), px(y)));
@@ -512,16 +524,18 @@ impl Scene {
             is_in.then_some((x, y))
         };
         let covers = |r: &Rect, s: SpaceId, turn: Option<usize>| within(r, s, turn).is_some();
-        let hit = self.hits.iter().rev().find(|h| {
-            covers(&h.own, h.space, h.turn)
-                && std::iter::successors(h.clip.and_then(|c| self.clips.get(&c)), |c| {
-                    c.outer.and_then(|c| self.clips.get(&c))
-                })
+        let all = self.hits.iter().rev().filter_map(|h| {
+            let at = within(&h.own, h.space, h.turn)?;
+            let clips = std::iter::successors(h.clip.and_then(|c| self.clips.get(&c)), |c| {
+                c.outer.and_then(|c| self.clips.get(&c))
+            });
+            let size = (h.own.width, h.own.height);
+            let mut clips = clips;
+            clips
                 .all(|c| covers(&c.rect, c.space, c.turn))
-        })?;
-        let at = within(&hit.own, hit.space, hit.turn)?;
-        let size = (hit.own.width, hit.own.height);
-        Some((hit, Spot { at, size }))
+                .then_some((h, Spot { at, size }))
+        });
+        all.take(most).collect()
     }
 
     /// What of the page is in front of the box of `node`, bottom first: where it is in the

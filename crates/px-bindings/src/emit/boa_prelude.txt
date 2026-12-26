@@ -212,6 +212,8 @@ fn elsewhere(ctx: &mut Context, this: &JsValue) -> JsResult<Option<Realm>> {
     let own = number(ctx).ok();
     let there = match wrapped(ctx, &o)? {
         Some((_, _, _, whose)) if Some(whose) == own => return Ok(None),
+        // What it has of the page that is in it is that page's: see `handle_of`.
+        Some((_, _, iface, _)) if interface_index("FramedWindow") == Some(iface) => return Ok(None),
         Some((_, _, _, whose)) => near(|n| n.glue.number == whose).ok_or_else(gone)?,
         None if JsObject::equals(&o, &ctx.global_object()) => return Ok(None),
         None => match near(|n| JsObject::equals(&n.glue.global, &o)) {
@@ -220,6 +222,33 @@ fn elsewhere(ctx: &mut Context, this: &JsValue) -> JsResult<Option<Realm>> {
         },
     };
     Ok(Some(there.glue.realm.clone()))
+}
+
+/// [`elsewhere`] for a member of `interface`, as its functions are named: one that windows have and that is called on the
+/// window of another page runs as that page's, though it is this page that has that window.
+#[allow(dead_code)]
+fn elsewhere_on<H: ScriptHost>(
+    ctx: &mut Context,
+    this: &JsValue,
+    interface: &str,
+) -> JsResult<Option<Realm>> {
+    let there = elsewhere(ctx, this)?;
+    if there.is_some() || !REACH.get() || interface.starts_with("framed") {
+        return Ok(there);
+    }
+    let Some(o) = this.as_object() else {
+        return Ok(None);
+    };
+    let Some((index, generation, iface, whose)) = wrapped(ctx, &o)? else {
+        return Ok(None);
+    };
+    if interface_index("FramedWindow") != Some(iface) || number(ctx).ok() != Some(whose) {
+        return Ok(None);
+    }
+    let host = host_numbered::<H>(whose);
+    let there = host.and_then(|h| h.try_borrow_mut().ok()?.look_into(index, generation));
+    let there = there.and_then(|n| near(|g| g.glue.number == n));
+    Ok(there.map(|n| n.glue.realm.clone()))
 }
 
 /// Where a constructor of a window whose frame is gone makes what it makes: among the scripts
@@ -857,6 +886,18 @@ pub fn handle_of<H: ScriptHost>(
         return Ok(None);
     };
     if let Some((index, generation, iface, whose)) = wrapped(ctx, &o)? {
+        // The window that another page has for this one is this one's own here.
+        if interface_index("FramedWindow") == Some(iface)
+            && let own = number(ctx)?
+            && whose != own
+            && let Some(host) = host_numbered::<H>(whose)
+        {
+            let is_own = match host.try_borrow_mut() {
+                Ok(mut h) => h.look_into(index, generation) == Some(own),
+                Err(_) => false,
+            };
+            return if is_own { global_handle::<H>(ctx, want) } else { Ok(None) };
+        }
         let ok = derives(iface, want) && (!REACH.get() || whose == number(ctx)?);
         return Ok(NonZeroU32::new(generation).filter(|_| ok).map(|g| (index, g)));
     }
@@ -931,6 +972,14 @@ pub fn wrap<H: ScriptHost, T>(
     let (index, generation) = (h.index(), h.generation().get());
     let key = (index, generation);
     let g = glue(ctx)?;
+    if REACH.get()
+        && static_interface == "FramedWindow"
+        && let Ok(by) = outermost(ctx)
+        && let Some(own) = host_of::<H>(ctx)?.borrow().is_of_who_asks(by, index, generation)
+        && let Some(window) = global_of(own)
+    {
+        return Ok(window.into());
+    }
     if let Some(o) = g.strong.borrow().get(&key) {
         return Ok(o.clone().into());
     }
@@ -957,6 +1006,13 @@ pub fn wrap<H: ScriptHost, T>(
         ))
     })?;
     if global.is_some_and(|w| (w.0, w.1.get()) == key) {
+        if REACH.get()
+            && let Some((page, index, generation)) = host_of::<H>(ctx)?.borrow().seen_from()
+        {
+            return over_there(ctx, page, |ctx| {
+                wrap::<H, ()>(ctx, "FramedWindow", rt::Handle::new(index, generation))
+            });
+        }
         return Ok(ctx.global_object().into());
     }
     let name = dynamic.unwrap_or(static_interface);
@@ -981,6 +1037,11 @@ pub fn wrap<H: ScriptHost, T>(
             .get(over_get::<H>)
             .has(over_has::<H>)
             .set(over_set::<H>)
+            .delete_property(over_delete::<H>)
+            .own_keys(over_keys::<H>)
+            .get_own_property_descriptor(over_describe::<H>)
+            .define_property(over_define::<H>)
+            .get_prototype_of(over_prototype::<H>)
             .build(ctx)?
             .into()
     } else {
@@ -1162,7 +1223,11 @@ fn over<H: ScriptHost>(ctx: &mut Context, args: &[JsValue]) -> JsResult<(JsObjec
     let name = match &key {
         PropertyKey::String(s) => s.to_std_string_lossy(),
         PropertyKey::Index(i) => i.get().to_string(),
-        PropertyKey::Symbol(_) => return Ok((target, key, None)),
+        PropertyKey::Symbol(_) => {
+            let host = host_numbered::<H>(whose);
+            let there = host.and_then(|h| h.try_borrow_mut().ok()?.look_into(index, generation));
+            return Ok((target, key, there.and_then(global_of)));
+        }
     };
     let host = host_numbered::<H>(whose);
     let Some(host) = host.filter(|_| !OF_ANY_WINDOW.contains(&name.as_str())) else {
@@ -1230,6 +1295,70 @@ fn over_set<H: ScriptHost>(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> 
     let (target, key, there) = over::<H>(ctx, args)?;
     let v = args.get(2).cloned().unwrap_or_default();
     Ok(there.unwrap_or(target).set(key, v, false, ctx)?.into())
+}
+
+/// What a trap of it hands on to `Reflect`, on the window that is there.
+#[allow(dead_code)]
+fn over_reflect<H: ScriptHost>(ctx: &mut Context, args: &[JsValue], what: &'static str) -> JsResult<JsValue> {
+    let (target, _, there) = over::<H>(ctx, args)?;
+    let mut args = args.to_vec();
+    if let Some(first) = args.first_mut() {
+        *first = there.unwrap_or(target).into();
+    }
+    let reflect = ctx.global_object().get(js_string!("Reflect"), ctx)?;
+    let f = member(ctx, &reflect, what)?;
+    match f.as_object() {
+        Some(f) => f.call(&reflect, &args, ctx),
+        None => Err(type_error("no Reflect")),
+    }
+}
+
+#[allow(dead_code)]
+fn over_delete<H: ScriptHost>(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    over_reflect::<H>(ctx, args, "deleteProperty")
+}
+
+#[allow(dead_code)]
+fn over_define<H: ScriptHost>(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    over_reflect::<H>(ctx, args, "defineProperty")
+}
+
+#[allow(dead_code)]
+fn over_describe<H: ScriptHost>(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let found = over_reflect::<H>(ctx, args, "getOwnPropertyDescriptor")?;
+    if let Some(d) = found.as_object() {
+        // Another page may be in it next, so nothing that is there is there for good.
+        d.set(js_string!("configurable"), true, false, ctx)?;
+    }
+    Ok(found)
+}
+
+/// The same where no property is asked for: its keys, or what it is from.
+#[allow(dead_code)]
+fn over_whole<H: ScriptHost>(ctx: &mut Context, args: &[JsValue], what: &'static str) -> JsResult<JsValue> {
+    let target = args.first().cloned().unwrap_or_default();
+    // Any name that not every window has.
+    let (target, _, there) = over::<H>(ctx, &[target, js_string!("document").into()])?;
+    let on = there.unwrap_or(target);
+    if what == "getPrototypeOf" {
+        return Ok(on.prototype().map_or(JsValue::null(), Into::into));
+    }
+    let reflect = ctx.global_object().get(js_string!("Reflect"), ctx)?;
+    let f = member(ctx, &reflect, what)?;
+    match f.as_object() {
+        Some(f) => f.call(&reflect, &[on.into()], ctx),
+        None => Err(type_error("no Reflect")),
+    }
+}
+
+#[allow(dead_code)]
+fn over_keys<H: ScriptHost>(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    over_whole::<H>(ctx, args, "ownKeys")
+}
+
+#[allow(dead_code)]
+fn over_prototype<H: ScriptHost>(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    over_whole::<H>(ctx, args, "getPrototypeOf")
 }
 
 /// Put a value where an index or a name says, if something is there to take it.

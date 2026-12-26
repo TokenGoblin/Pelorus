@@ -396,3 +396,67 @@ fn what_is_scrolled_before_the_page_is_whole_stays() {
     );
     assert_eq!(out, "30|30");
 }
+
+/// The shapes of a drawing have no boxes, and a map or a seating plan is of nothing else.
+#[test]
+fn a_shape_of_a_drawing_is_where_it_is_drawn_and_takes_the_pointer_there() {
+    let svg = "<svg id=s width=80 height=40 viewBox='0 0 40 20' style='display:block'><defs><rect id=d width=4 height=4 /></defs>\
+        <g id=g><rect id=r x=2 y=2 width=6 height=6 /><path id=p d='M12 2h8' stroke=red stroke-width=2 fill=none />\
+        <circle id=q cx=30 cy=5 r=3 pointer-events=none /><use id=u href='#d' x=30 y=10 />\
+        <path id=h d='M2 10h8v8h-8zM4 12v4h4v-4z' /><rect id=o x=14 y=8 width=6 height=6 fill=none pointer-events=all />\
+        <rect id=n x=22 y=8 width=4 height=4 fill=none /></g></svg>";
+    let out = said(
+        "",
+        svg,
+        "const at = (x, y) => document.elementFromPoint(x * 2, y * 2).id;\
+         const box = id => { const b = $(id).getBoundingClientRect(); return [b.x, b.y, b.width, b.height].join() };\
+         say(box('#r'), box('#p'), box('#u'), $('#g').getClientRects().length);\
+         say([at(4, 4), at(14, 2), at(14, 4), at(30, 5), at(31, 11), at(3, 11), at(6, 14), at(17, 11), at(24, 10)].join());\
+         say(css($('#o'), 'pointerEvents'), document.elementsFromPoint(8, 8).map(e => e.id || e.tagName).join())",
+    );
+    assert_eq!(
+        out,
+        "4,4,12,12|24,4,16,0|60,20,8,8|1|r,p,s,s,u,h,s,o,s|all|r,s,BODY,HTML"
+    );
+}
+
+/// `<a id=here></a>` is what lists of contents lead to.
+#[test]
+fn what_has_nothing_in_it_is_somewhere_all_the_same() {
+    let out = said(
+        "p { font: 10px/20px monospace } #o { height: 10px }",
+        "<p id=p>one <a id=a></a>two<br id=b></p><div id=o><span id=s></span></div><p>x <b id=i>y<br>z</b></p>",
+        "const y = id => $(id).getBoundingClientRect(), mid = r => r.top > 0 && r.bottom < 20;\
+         say(mid(y('#a')), y('#a').left > 0, y('#a').width, mid(y('#b')), y('#b').left > y('#a').left);\
+         say(y('#s').top, $('#s').offsetTop, $('#i').getClientRects().length, $('#s').getClientRects().length);\
+         const [one, two] = $('#i').getClientRects(); say(two.top - one.top, $('#i').offsetLeft === Math.round(one.left), two.left)",
+    );
+    assert_eq!(out, "true|true|0|true|true|20|20|2|1|20|true|0");
+}
+
+#[test]
+fn all_that_is_at_a_point_is_told_front_first() {
+    let out = said(
+        "#a, #b { position: absolute; top: 0; left: 0; width: 20px; height: 20px } #b { width: 10px }\
+         table { position: absolute; top: 30px; left: 0; border-spacing: 4px } td { padding: 4px }\
+         #l { position: absolute; top: 70px; font: 10px/10px monospace } #k { padding: 5px }",
+        "<div id=a></div><div id=b></div><table id=t><tr id=r><td id=c>x</table><div id=l>.<a id=k href=x>y</a></div>",
+        "const at = (x, y) => document.elementsFromPoint(x, y).map(e => e.id || e.tagName).join();\
+         say(at(5, 5), at(15, 5), at(8, 38), at(1, 31), at(-1, 5));\
+         say($('#k').getBoundingClientRect().height > 15, at($('#k').getBoundingClientRect().left + 2, 68))",
+    );
+    assert_eq!(out, "b,a,HTML|a,HTML|c,t,HTML|t,HTML||true|k,HTML");
+}
+
+/// A menu that waits beside the page makes it no longer, and what sticks is where it is held.
+#[test]
+fn how_long_a_page_is_and_where_what_sticks_is() {
+    let out = said(
+        "#m { position: fixed; top: 900px; height: 900px; width: 5px } #h { position: sticky; top: 0; height: 10px }\
+         #w { height: 400px }",
+        "<div id=m></div><div style='height:20px'></div><div id=w><div id=h></div></div>",
+        "const all = document.scrollingElement; say(all.scrollHeight); all.scrollTop = 50;\
+         say($('#h').offsetTop, $('#h').getBoundingClientRect().top)",
+    );
+    assert_eq!(out, "420|50|0");
+}

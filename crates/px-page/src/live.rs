@@ -965,6 +965,25 @@ impl Live {
         })
     }
 
+    /// All of the document that is at a point, the front first.
+    pub fn nodes_at(&self, point: P) -> Vec<NodeId> {
+        let Some(laid) = self.laid.as_ref() else {
+            return Vec::new();
+        };
+        let all = laid.nodes_at(point, &self.scroll, self.sight_size());
+        all.into_iter().filter_map(|n| laid.live(n)).collect()
+    }
+
+    /// The dot of the window at a place as a page counts, where that is in sight. What is
+    /// there can be asked for next.
+    pub fn dot(&mut self, x: f64, y: f64) -> Option<P> {
+        self.lay_out();
+        let zoom = self.zoom();
+        let (w, h) = self.sight_size();
+        let within = |n: f64, size: i32| n >= 0.0 && n * zoom < f64::from(size);
+        (within(x, w) && within(y, h)).then_some(((x * zoom) as i32, (y * zoom) as i32))
+    }
+
     /// The nearest element at or around a node.
     pub fn element_at(&self, node: NodeId) -> Option<NodeId> {
         let arena = self.doc.as_ref()?.arena.borrow();

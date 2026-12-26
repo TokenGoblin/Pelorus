@@ -251,3 +251,16 @@ fn what_contain_does() {
     assert_eq!(holds("contain:layout"), 57);
     assert_eq!(holds("contain:size;height:9px"), 7);
 }
+
+/// CSS 2.1 section 10.8.1: `vertical-align` moves the whole of an inline box, its lower edge too.
+#[test]
+fn a_raised_part_of_a_line_is_no_taller() {
+    let of = |raise: &str| {
+        at(&format!(
+            "<div>a<i id=x style='background:red;vertical-align:{raise}'>b</i></div>"
+        ))
+    };
+    assert_eq!(of("0"), (10, 0, 10, 10));
+    assert_eq!(of("4px"), (10, 0, 10, 10));
+    assert_eq!(of("-4px"), (10, 4, 10, 10));
+}

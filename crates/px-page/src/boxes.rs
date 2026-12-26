@@ -30,6 +30,23 @@ struct Piece {
     at: FragmentId,
 }
 
+impl Piece {
+    /// A place of no size that moves with this one.
+    fn point(x: Au, y: Au, with: Piece) -> Piece {
+        let area = Area {
+            left: x,
+            top: y,
+            right: x,
+            bottom: y,
+        };
+        Piece {
+            area,
+            of: None,
+            ..with
+        }
+    }
+}
+
 /// The pieces of every node, those of one node in a chain: a script that asks for one place
 /// after each change has this made each time.
 #[derive(Default)]
@@ -77,6 +94,12 @@ impl Places {
 /// So much of the screen in the page's own pixels, when it is shown so large, in percent.
 pub(crate) fn css_px(a: Au, zoom: u32) -> f64 {
     a.to_f64_px() * 100.0 / f64::from(zoom.max(1))
+}
+
+/// The same of a box, in parts that a page can add up without seeing 10.000000000000002.
+fn in_parts(r: Rect, zoom: u32) -> [f64; 4] {
+    let part = |a: Au| (css_px(a, zoom) * 65_536.0).round() / 65_536.0;
+    [r.x, r.y, r.width, r.height].map(part)
 }
 
 /// The document as it was laid out.
@@ -140,7 +163,7 @@ impl Kept {
                 };
                 let space = self.tree.scroll().space_of(id);
                 if let Some(node) = f.node
-                    && !matches!(f.kind, FragmentKind::Line)
+                    && !matches!(f.kind, FragmentKind::Line | FragmentKind::Inline { .. })
                 {
                     let (of, at) = (Some(id), id);
                     let piece = Piece {
@@ -151,14 +174,12 @@ impl Kept {
                     };
                     out.add(node, piece);
                 }
-                for run in self.tree.text_runs(id) {
-                    let Some(node) = run.node else { continue };
-                    let left = f.inline_offset + run.inline_offset;
-                    // As high as its line.
+                for held in self.tree.held(id) {
                     let area = Area {
-                        left,
-                        right: left + run.width,
-                        ..area
+                        left: f.inline_offset + held.x.0,
+                        top: f.block_offset + held.y.0,
+                        right: f.inline_offset + held.x.1,
+                        bottom: f.block_offset + held.y.1,
                     };
                     let (of, at) = (None, id);
                     let piece = Piece {
@@ -167,31 +188,98 @@ impl Kept {
                         of,
                         at,
                     };
-                    out.add(node, piece);
+                    out.add(held.node, piece);
                 }
             }
             out
         })
     }
 
-    /// Everything of an element that is somewhere, and the first of its boxes. One that
-    /// makes no box of its own is where the text in it is.
-    fn place(&self, node: NodeId) -> Option<Piece> {
+    /// Every place that an element is at: its boxes, or its part of each line and the boxes
+    /// that come between those (CSSOM View, "getClientRects").
+    fn pieces(&self, node: NodeId) -> Vec<Piece> {
         let places = self.places();
-        let mut found: Option<Piece> = None;
-        let mut add = |p: &Piece| match &mut found {
-            None => found = Some(*p),
-            Some(f) if f.space == p.space => f.area = around(f.area, p.area),
-            Some(_) => {}
-        };
-        if places.get(node).any(|p| p.of.is_some()) {
-            places.get(node).filter(|p| p.of.is_some()).for_each(add);
-        } else {
-            for n in self.arena.descendants(node) {
-                places.get(n).for_each(&mut add);
+        let own: Vec<Piece> = places.get(node).copied().collect();
+        if own.iter().any(|p| p.of.is_some()) {
+            let mut own: Vec<Piece> = own.into_iter().filter(|p| p.of.is_some()).collect();
+            if px_css::paint::is_table(&self.root, node) {
+                // Its captions are in what is there of it (CSS 2.1, section 17.4).
+                let all = self.arena.children(node).unwrap_or_default();
+                let all = all.into_iter();
+                let all = all.filter(|n| px_css::paint::is_caption(&self.root, *n));
+                let all = all.filter_map(|n| places.get(n).next());
+                if let Some(first) = own.first_mut() {
+                    first.area = all.fold(first.area, |a, p| around(a, p.area));
+                }
+            }
+            return own;
+        }
+        if !px_css::paint::is_inline(&self.root, node) {
+            return Vec::new();
+        }
+        let mut out = own;
+        let mut open = self.arena.children(node).unwrap_or_default();
+        while let Some(n) = open.pop() {
+            if places.get(n).any(|p| p.of.is_some()) {
+                if px_css::paint::is_in_the_way(&self.root, n) {
+                    out.extend(places.get(n).filter(|p| p.of.is_some()));
+                }
+            } else {
+                open.extend(self.arena.children(n).unwrap_or_default());
             }
         }
-        found
+        if out.is_empty() {
+            out.extend(self.in_no_line(node));
+        } else {
+            out.sort_by_key(|p| (p.area.top, p.area.left));
+        }
+        out
+    }
+
+    /// Where an inline element is that has nothing in it, in a box that has no lines: after
+    /// what comes before it.
+    fn in_no_line(&self, node: NodeId) -> Option<Piece> {
+        // The shapes of a drawing are in no box at all.
+        let name = self.arena.get(node)?.element_name()?;
+        if &*name.ns != px_dom::HTML {
+            return None;
+        }
+        let places = self.places();
+        let boxed = |n: NodeId| places.get(n).find(|p| p.of.is_some()).copied();
+        let mut at = node;
+        loop {
+            let mut before = self.arena.get(at)?.prev_sibling();
+            while let Some(n) = before {
+                if let Some(p) = boxed(n).filter(|_| px_css::paint::is_in_the_way(&self.root, n)) {
+                    let (left, top) = (p.area.left, p.area.bottom);
+                    return Some(Piece::point(left, top, p));
+                }
+                before = self.arena.get(n)?.prev_sibling();
+            }
+            at = self.arena.get(at)?.parent()?;
+            // What is in one of these is for browsers that do not know it.
+            const OTHERS: [&str; 5] = ["video", "audio", "canvas", "iframe", "object"];
+            if OTHERS.iter().any(|n| self.is(at, n)) {
+                return None;
+            }
+            if let Some(p) = boxed(at) {
+                let [top, _, _, left] = px_css::paint::insides(&self.root, at);
+                return Some(Piece::point(p.area.left + left, p.area.top + top, p));
+            }
+            if !px_css::paint::is_inline(&self.root, at) {
+                return None;
+            }
+        }
+    }
+
+    /// Everything of an element that is somewhere, and the first of its boxes.
+    fn place(&self, node: NodeId) -> Option<Piece> {
+        let all = self.pieces(node);
+        let mut found = *all.first()?;
+        for p in all.iter().skip(1).filter(|p| p.space == found.space) {
+            found.area = around(found.area, p.area);
+        }
+        Some(found)
     }
 
     /// The elements whose boxes clip this one, from the inside out.
@@ -233,26 +321,6 @@ impl Kept {
         widths.unwrap_or_default()
     }
 
-    /// The furthest that anything in a box goes, right and down.
-    fn furthest(&self, of: FragmentId, mut to: (Au, Au)) -> (Au, Au) {
-        let mut left = vec![of];
-        while let Some(id) = left.pop() {
-            for c in self.tree.children(id) {
-                let Some(f) = self.tree.get(*c) else { continue };
-                // What is in it is as large as the box that it is in.
-                if self.tree.sideways(*c).is_some() {
-                    continue;
-                }
-                to.0 = to.0.max(f.inline_offset + f.size.inline);
-                to.1 = to.1.max(f.block_offset + f.size.block);
-                if self.tree.scroll().inside(*c) == self.tree.scroll().inside(id) {
-                    left.push(*c);
-                }
-            }
-        }
-        to
-    }
-
     /// See [`Boxed`]. `view` is the size of the page area, and `zoom` how large the page
     /// is shown, in percent.
     pub fn boxed<'s>(
@@ -270,7 +338,12 @@ impl Kept {
         let scroll = self.tree.scroll();
         let offsets = scroll.offsets(at, view);
         let (dx, dy) = offsets.get(p.space.index()).copied().unwrap_or_default();
-        let [top, right, bottom, left] = self.borders(node);
+        // The edges of a table are in what is there of it, as its captions are.
+        let borders = |n: NodeId| match px_css::paint::is_table(&self.root, n) {
+            true => [Au(0); 4],
+            false => self.borders(n),
+        };
+        let [top, right, bottom, left] = borders(node);
         let (wide, high) = (p.area.right - p.area.left, p.area.bottom - p.area.top);
         let mut client = (
             (wide - left - right).max(Au(0)),
@@ -294,7 +367,8 @@ impl Kept {
             }
             (None, Some(f)) => {
                 let end = (p.area.left + left + client.0, p.area.top + top + client.1);
-                let far = self.furthest(f, end);
+                let past = scroll.past(f).unwrap_or(end);
+                let far = (end.0.max(past.0), end.1.max(past.1));
                 let from = (p.area.left + left, p.area.top + top);
                 ((0, 0), (far.0 - from.0, far.1 - from.1))
             }
@@ -313,25 +387,25 @@ impl Kept {
             if self.is(n, "body") && !self.is_positioned(engine, n) {
                 return Some((Au(0), Au(0)));
             }
-            let [top, _, _, left] = self.borders(n);
+            let [top, _, _, left] = borders(n);
             Some((p.area.left + left, p.area.top + top))
         });
         let origin = origin.unwrap_or_default();
+        // One on several lines is where the first of them has it.
+        let first = self.pieces(node).first().map(|p| (p.area.left, p.area.top));
+        let first = first.unwrap_or_default();
         let moved = self.moved_in(node, from);
+        // What sticks is where it is held (cssom-view-1 section 6.1 goes by the box's place).
+        let around = from.and_then(|n| self.place(n)).map(|p| p.space);
+        let stuck = scroll.stuck(p.space, around.unwrap_or_default(), &offsets);
         let border = Rect {
             x: p.area.left + dx,
             y: p.area.top + dy,
             width: wide,
             height: high,
         };
-        let around = || std::iter::once(node).chain(self.arena.ancestors(node));
-        let turned = |n: NodeId| px_css::paint::is_turned(&self.root, n);
-        let placed = if self.tree.has_sideways() || around().any(turned) {
-            scene().turned_around(around(), border, &offsets)
-        } else {
-            border
-        };
-        let out = |r: Rect| [r.x, r.y, r.width, r.height].map(own);
+        let placed = self.turned(scene, node, border, &offsets);
+        let out = |r: Rect| in_parts(r, zoom);
         Some(Boxed {
             border: out(border),
             placed: out(placed),
@@ -340,10 +414,50 @@ impl Kept {
             contents: (own(contents.0), own(contents.1)),
             offset_parent: from,
             offset: (
-                own(p.area.left - moved.0 - origin.0),
-                own(p.area.top - moved.1 - origin.1),
+                own(first.0 + stuck.0 - moved.0 - origin.0),
+                own(first.1 + stuck.1 - moved.1 - origin.1),
             ),
         })
+    }
+
+    /// A box of an element as it is seen, with how the boxes around it are turned.
+    fn turned<'s>(
+        &self,
+        scene: impl FnOnce() -> &'s Scene,
+        node: NodeId,
+        border: Rect,
+        offsets: &[(Au, Au)],
+    ) -> Rect {
+        let around = || std::iter::once(node).chain(self.arena.ancestors(node));
+        let turned = |n: NodeId| px_css::paint::is_turned(&self.root, n);
+        if self.tree.has_sideways() || around().any(turned) {
+            scene().turned_around(around(), border, offsets)
+        } else {
+            border
+        }
+    }
+
+    /// Where each piece of an element is seen, one for each line that it is on.
+    pub fn rects<'s>(
+        &self,
+        scene: impl Fn() -> &'s Scene,
+        node: NodeId,
+        at: &Positions,
+        view: LogicalSize,
+        zoom: u32,
+    ) -> Vec<[f64; 4]> {
+        let offsets = self.tree.scroll().offsets(at, view);
+        let one = |p: &Piece| {
+            let (dx, dy) = offsets.get(p.space.index()).copied().unwrap_or_default();
+            let border = Rect {
+                x: p.area.left + dx,
+                y: p.area.top + dy,
+                width: p.area.right - p.area.left,
+                height: p.area.bottom - p.area.top,
+            };
+            in_parts(self.turned(&scene, node, border, &offsets), zoom)
+        };
+        self.pieces(node).iter().map(one).collect()
     }
 
     /// How far an element is from where layout put it in one that is around it, by what it
@@ -406,10 +520,12 @@ impl Kept {
         }
         let of = |n| engine.computed(&self.arena, &self.root, n, "position");
         let own = of(node);
+        let mut around = self.arena.ancestors(node);
         if own == "fixed" {
-            return None;
+            // The window holds it, but for what is turned.
+            return around.find(|n| px_css::paint::is_held_in(&self.root, *n));
         }
-        self.arena.ancestors(node).find(|n| {
+        around.find(|n| {
             self.is(*n, "body")
                 || (self.is_positioned(engine, *n) || px_css::paint::is_held_in(&self.root, *n))
                     && self.arena.get(*n).is_some_and(|n| n.is_element())

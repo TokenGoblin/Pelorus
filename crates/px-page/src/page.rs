@@ -2011,6 +2011,23 @@ impl Laid {
         Some(area.unwrap_or(hit.node))
     }
 
+    /// All that is at a point, the front first.
+    pub(crate) fn nodes_at(
+        &self,
+        point: (i32, i32),
+        at: &Positions,
+        view: (i32, i32),
+    ) -> Vec<px_dom::NodeId> {
+        let scene = &self.drawn().scene;
+        let all = scene.hits_at(point, at, view_size(view.0, view.1), usize::MAX);
+        all.into_iter()
+            .flat_map(|(hit, spot)| {
+                let area = self.area_in(hit.node, spot.at, spot.size);
+                area.into_iter().chain([hit.node])
+            })
+            .collect()
+    }
+
     /// The `<area>` of a picture at a point of its box.
     fn area_in(
         &self,

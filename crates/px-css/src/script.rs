@@ -113,6 +113,13 @@ impl Declarations {
             out.clear();
             let _ = self.0.property_value_to_css(&id, &mut out);
         }
+        if out == "auto"
+            && let Some(id) = lacking::second_of(name).and_then(|n| property(&n))
+            && self.0.first_declaration_to_remove(&id).is_some()
+        {
+            out.clear();
+            let _ = self.0.property_value_to_css(&id, &mut out);
+        }
         (
             lacking::written(out),
             self.0.property_priority(&id).important(),
@@ -185,6 +192,9 @@ impl Declarations {
     pub fn remove(&mut self, name: &str) {
         for one in lacking::said_by(name).unwrap_or_default() {
             self.remove(one);
+        }
+        if let Some(second) = lacking::second_of(name) {
+            self.remove(&second);
         }
         if let Some(id) = property(name)
             && let Some(first) = self.0.first_declaration_to_remove(&id)

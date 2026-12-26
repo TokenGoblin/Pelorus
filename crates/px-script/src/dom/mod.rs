@@ -611,6 +611,10 @@ pub trait Outside: Easel {
     fn is_displayed(&mut self, node: NodeId) -> bool;
     /// Where an element's box is, if it has one.
     fn boxed(&mut self, node: NodeId) -> Option<Boxed>;
+    /// The pieces of it as they are placed: one for each line that it is on.
+    fn rects(&mut self, node: NodeId) -> Vec<[f64; 4]> {
+        self.boxed(node).map(|b| b.placed).into_iter().collect()
+    }
     /// Of a control with more in it than it shows: how much more, across and down, and how
     /// far that is scrolled.
     fn overflow(&mut self, node: NodeId) -> Option<[(f64, f64); 2]>;
@@ -618,6 +622,8 @@ pub trait Outside: Easel {
     fn cut_by(&mut self, node: NodeId) -> Vec<NodeId>;
     /// The element seen at a point.
     fn at_point(&mut self, x: f64, y: f64) -> Option<NodeId>;
+    /// The elements of all that is at a point, the front first. One may be there twice.
+    fn all_at_point(&mut self, x: f64, y: f64) -> Vec<NodeId>;
     /// Where the text of a node is seen from one byte to another: a box for each line, or a
     /// caret of no width if they are the same.
     fn text_rects(&mut self, node: NodeId, from: usize, to: usize) -> Vec<[f64; 4]> {
@@ -931,6 +937,8 @@ pub(crate) struct Page {
     pub events: events::Listening,
     /// Counts the changes to the document.
     pub version: u64,
+    /// The paths of drawings as they were read last, by what they were read from.
+    paths: HashMap<NodeId, (String, Rc<Vec<canvas::Step>>)>,
     /// And the addresses that it has made.
     pub made: u64,
     pub awaited: Vec<pictures::Awaited>,
@@ -1126,6 +1134,7 @@ impl Page {
             capture: capture::Capture::default(),
             events: events::Listening::default(),
             version: 0,
+            paths: HashMap::new(),
             made: 0,
             awaited: Vec::new(),
             address: o.address,
@@ -1458,6 +1467,14 @@ impl ScriptHost for Page {
 
     fn stands_for(&self, index: u32, generation: u32) -> Option<u32> {
         self.stands_in(index, generation)
+    }
+
+    fn is_of_who_asks(&self, by: u32, index: u32, generation: u32) -> Option<u32> {
+        self.is_own_window(by, index, generation)
+    }
+
+    fn seen_from(&self) -> Option<(u32, u32, NonZeroU32)> {
+        self.is_seen_from()
     }
 
     fn look_into(&mut self, index: u32, generation: u32) -> Option<u32> {

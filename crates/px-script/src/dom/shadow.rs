@@ -394,8 +394,18 @@ impl host::ShadowRootHost for Page {
         if !self.is_in_sight(x, y) {
             return Ok(None);
         }
-        let seen = self.outside.at_point(x, y);
+        let seen = self.seen_at(x, y);
         Ok(seen.map(|n| on(self.retarget(n, id))))
+    }
+
+    fn elements_from_point(
+        &mut self,
+        this: H<ShadowRoot>,
+        x: f64,
+        y: f64,
+    ) -> R<Vec<H<host::Element>>> {
+        let id = self.node(this)?;
+        Ok(self.all_seen_at(id, x, y).into_iter().map(on).collect())
     }
 }
 

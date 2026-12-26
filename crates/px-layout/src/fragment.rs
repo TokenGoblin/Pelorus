@@ -340,6 +340,12 @@ impl FragmentTree {
         self.line_texts.insert(line, text);
     }
 
+    /// The inline elements that are on a line.
+    #[must_use]
+    pub fn held(&self, line: FragmentId) -> &[crate::prose::Held] {
+        self.line_texts.get(&line).map_or(&[], |l| &l.held)
+    }
+
     pub(crate) fn line_text(&self, line: FragmentId) -> Option<&crate::prose::LineText> {
         self.line_texts.get(&line)
     }

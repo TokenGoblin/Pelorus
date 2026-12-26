@@ -79,7 +79,7 @@ use style::properties::ComputedValues;
 use crate::block::Edges;
 use crate::fragment::{Fragment, FragmentId, FragmentKind, FragmentTree, RunDeco, TextRun};
 use crate::geom::{LogicalEdges, LogicalSize, px};
-use crate::prose::{LineText, cells_of};
+use crate::prose::{Held, LineText, cells_of};
 use crate::text::{
     self, Align, Atomic, Deco, Edge, OBJECT, Prepared, StyleRange, TextStyle, WhiteSpace,
 };
@@ -174,6 +174,8 @@ pub(crate) struct InlineRunData {
     pub whence: Vec<Whence>,
     /// The boxes that are out of the flow, where they would be in the text.
     pub asides: Vec<Aside>,
+    /// Where each `<br>` is in the text.
+    pub breaks: Vec<(usize, NodeId)>,
     /// How far what comes next is drawn from its place.
     pub moved: (Au, Au),
 }
@@ -1104,16 +1106,27 @@ pub(crate) fn layout_lines(
         }
 
         let mut kids: Vec<FragmentId> = Vec::new();
-        // Painted boxes, outermost first.
+        // Empty ones may be at the very end of the line, which nothing else is.
+        let trailing = boxes.iter().enumerate().skip(next_box);
+        let trailing = trailing
+            .take_while(|(_, b)| {
+                b.start == b.end
+                    && b.start <= line.content_end
+                    && (line.last || b.start < line.next)
+            })
+            .map(|(i, _)| i);
+        let on_line: Vec<usize> = active.iter().copied().chain(trailing).collect();
+        // Outermost first: where each is, and what is painted of those that have a look.
+        let mut held: Vec<Held> = Vec::new();
         let mut by_cluster: Vec<text::Slot> = Vec::new();
-        for &i in &active {
-            let Some(b) = boxes.get(i).filter(|b| b.decorated || b.holds) else {
+        if !on_line.is_empty() || line.forced {
+            by_cluster = content.slots.clone();
+            by_cluster.sort_by_key(|s| s.cluster);
+        }
+        for i in on_line {
+            let Some(b) = boxes.get(i) else {
                 continue;
             };
-            if by_cluster.is_empty() {
-                by_cluster = content.slots.clone();
-                by_cluster.sort_by_key(|s| s.cluster);
-            }
             let lo = b.start.max(line.start);
             let hi = b.end.min(line.content_end);
             let first = by_cluster.partition_point(|s| s.cluster < lo);
@@ -1137,24 +1150,28 @@ pub(crate) fn layout_lines(
                     right = there;
                 }
             }
-            let (Some(x0), Some(x1)) = (x0, x1) else {
-                continue;
-            };
+            let m = b.text.metrics();
+            let raise = b.raise
+                + b.deco
+                    .pin
+                    .raise(extent_of(b.deco.pin), baseline, line_height - baseline);
+            let block = b.edges.block_start_and_end();
+            let top = baseline - raise - m.ascent - block.0;
+            let bottom = baseline - raise + m.descent + block.1;
+            let is_shown = x0.is_some();
+            let (x0, x1) = x0.zip(x1).unwrap_or_else(|| {
+                let x = place_in(&by_cluster, first, style.rtl);
+                (x, x)
+            });
+            held.push(Held {
+                node: b.node,
+                x: (x0 + b.moved.0, x1 + b.moved.0),
+                y: (top + b.moved.1, bottom + b.moved.1),
+            });
             // An empty box with no edges has no area to paint.
-            if x1 <= x0 && !b.holds {
+            if !is_shown || !(b.decorated || b.holds) || x1 <= x0 && !b.holds {
                 continue;
             }
-            let m = b.text.metrics();
-            let top = baseline
-                - b.raise
-                - b.deco
-                    .pin
-                    .raise(extent_of(b.deco.pin), baseline, line_height - baseline)
-                - m.ascent
-                - b.edges.padding.block_start
-                - b.edges.border.block_start;
-            let bottom =
-                baseline + m.descent + b.edges.padding.block_end + b.edges.border.block_end;
             let mut f = Fragment::new(
                 FragmentKind::Inline { left, right },
                 LogicalSize::new(x1 - x0, bottom - top),
@@ -1164,6 +1181,21 @@ pub(crate) fn layout_lines(
             f.inline_offset = x0 + b.moved.0;
             f.block_offset = top + b.moved.1;
             kids.push(tree.push(f));
+        }
+        let breaks = run.map_or(&[][..], |r| &r.breaks);
+        let br = breaks.partition_point(|b| b.0 < line.content_end);
+        if line.forced
+            && let Some((at, node)) = breaks.get(br).filter(|b| b.0 < line.next).copied()
+        {
+            let r = ranges.partition_point(|r| r.end <= at);
+            let (text, raise) = ranges.get(r).map_or((style, Au(0)), |r| (r.style, r.raise));
+            let (m, y) = (text.metrics(), baseline - raise);
+            let x = place_in(&by_cluster, usize::MAX, style.rtl);
+            held.push(Held {
+                node,
+                x: (x, x),
+                y: (y - m.ascent, y + m.descent),
+            });
         }
         for slot in content
             .slots
@@ -1202,6 +1234,7 @@ pub(crate) fn layout_lines(
             fragment,
             LineText {
                 paragraph,
+                held,
                 start: line.start,
                 next: line.next,
                 cells: cells_of(&glyphs, rtl),
@@ -1222,6 +1255,16 @@ pub(crate) fn layout_lines(
     }
 
     (lines, block_cursor - context.block_origin)
+}
+
+/// Where something with no width is on a line that comes before slot `at` of it.
+fn place_in(slots: &[text::Slot], at: usize, rtl: bool) -> Au {
+    let (before, after) = slots.split_at(at.min(slots.len()));
+    let of = |s: &text::Slot, end: bool| if end == rtl { s.x0 } else { s.x1 };
+    let before = before.last().map(|s| of(s, true));
+    before
+        .or_else(|| after.first().map(|s| of(s, false)))
+        .unwrap_or(Au(0))
 }
 
 /// The decoration lines of text in `style`, as geometry from the baseline.

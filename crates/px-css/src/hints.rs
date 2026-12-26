@@ -259,6 +259,7 @@ fn svg_css_for(arena: &Arena, id: NodeId) -> Option<String> {
         let one = !value.is_empty() && !value.contains([';', '{', '}', '!']);
         let known = matches!(name, "width" | "height") && is_svg
             || name == "display"
+            || name == "pointer-events"
             || crate::svg_style::HINTS.contains(&name);
         if !one || !known {
             continue;
@@ -289,7 +290,12 @@ fn svg_css_for(arena: &Arena, id: NodeId) -> Option<String> {
             continue;
         };
         let name = crate::lacking::name_of(name);
-        css.push_str(&format!("{name}:{value}{end}{unit};"));
+        let one = format!("{name}:{value}{end}{unit};");
+        if name == "pointer-events" {
+            css.push_str(&crate::lacking::readable(&one));
+        } else {
+            css.push_str(&one);
+        }
     }
     (!css.is_empty()).then_some(css)
 }

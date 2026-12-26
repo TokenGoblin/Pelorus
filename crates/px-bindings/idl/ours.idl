@@ -398,6 +398,7 @@ partial interface Window {
 // Not in CSSOM View's text yet, and in every browser.
 partial interface ShadowRoot {
   Element? elementFromPoint(double x, double y);
+  sequence<Element> elementsFromPoint(double x, double y);
 };
 
 // requestIdleCallback (https://w3c.github.io/requestidlecallback/).
