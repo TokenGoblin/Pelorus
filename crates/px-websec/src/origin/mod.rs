@@ -16,7 +16,6 @@
 //! - Opaque origins are identified by a process-wide counter, not a random
 //!   nonce. Within a process that is unique; they are never serialised across
 //!   a process boundary (authority comes from the channel, CLAUDE.md).
-//! - Hosts must be pre-IDNA'd ASCII; see [`url`].
 
 pub mod url;
 

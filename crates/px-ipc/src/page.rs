@@ -1020,6 +1020,34 @@ pub enum ToPage {
         top: i32,
         high: i32,
     },
+    /// The page that is opened next with the number `opens` goes into the window that this page
+    /// opened ([`FromPage::Open`]), by the number it gave that, and is of its origin: the two may
+    /// do with each other what they like. The first is the empty one that this page has made.
+    Near {
+        /// The page.
+        page: PageId,
+        opens: PageId,
+        number: u32,
+    },
+    /// Which frames are in the page so many around this one, of those that have a page of this
+    /// one's origin. The others are not told of.
+    Beside {
+        /// The page, which is in a frame.
+        page: PageId,
+        around: u8,
+        all: Bounded<Beside, MAX_FRAMES>,
+    },
+}
+
+/// A page beside another in the same tab, of its origin and in its process.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Beside {
+    /// Which.
+    pub page: PageId,
+    /// How the other knows it ([`Whom::Known`]); `None` for the other itself.
+    pub known: Option<u32>,
+    /// The name of its frame.
+    pub name: ShortText,
 }
 
 /// How much of an answer a script may see. The other side has taken the rest away.
@@ -1803,6 +1831,14 @@ pub enum FromPage {
         /// What is there.
         what: Box<Beneath>,
     },
+    /// The pointer or the keyboard is on another link than before, or on none: this is where it
+    /// leads, for the reader to see before they go.
+    Leads {
+        /// The page.
+        page: PageId,
+        /// As a page writes it, or nothing.
+        to: Option<UrlText>,
+    },
 }
 
 /// How a page would have a lock ([`FromPage::Lock`]).
@@ -1906,6 +1942,7 @@ impl FromPage {
             | Self::Shows { page, .. }
             | Self::Adrift { page }
             | Self::MenuAt { page, .. }
+            | Self::Leads { page, .. }
             | Self::Holds { page, .. }
             | Self::Stays { page, .. }
             | Self::Takes { page, .. }
@@ -1979,6 +2016,8 @@ impl ToPage {
             | Self::Framed { page, .. }
             | Self::Posted { page, .. }
             | Self::Closed { page, .. }
+            | Self::Near { page, .. }
+            | Self::Beside { page, .. }
             | Self::Stop { page }
             | Self::Show { page, .. }
             | Self::Place { page, .. }

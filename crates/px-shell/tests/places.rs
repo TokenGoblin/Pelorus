@@ -25,6 +25,8 @@ use px_ui::platform::{PlatformError, PlatformWindow};
 use px_ui::settings::Setting;
 use px_ui::theme::Theme;
 
+mod common;
+
 #[derive(Default)]
 struct Mock {
     redraws: usize,
@@ -192,7 +194,7 @@ fn history_is_the_windows_own_until_it_is_turned_on() {
     w.settle();
     assert_eq!(w.s.address_text(), "site.test/one");
     w.s.close();
-    drop(w);
+    common::close(w.s, &dir);
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
 
     let mut w = window(addr, Some(&dir));
@@ -203,7 +205,7 @@ fn history_is_the_windows_own_until_it_is_turned_on() {
     w.s.apply(set(true));
     w.go("/kept");
     w.s.close();
-    drop(w);
+    common::close(w.s, &dir);
     let mut w = window(addr, Some(&dir));
     w.key(Key::Char('h'), true);
     assert_eq!(w.list(), ["Page one", "Page kept"]);
@@ -219,7 +221,7 @@ fn history_is_the_windows_own_until_it_is_turned_on() {
     assert!(w.list().is_empty(), "off empties the list too");
     w.s.close();
     assert!(!file.exists());
-    drop(w);
+    common::close(w.s, &dir);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -230,7 +232,7 @@ fn a_bookmark_is_kept_and_offered_while_an_address_is_typed() {
     w.key(Key::Char('d'), true);
     assert_eq!(w.list(), ["Page one"], "it is shown where it went");
     w.s.close();
-    drop(w);
+    common::close(w.s, &dir);
 
     let mut w = window(addr, Some(&dir));
     w.go("/other");
@@ -289,7 +291,7 @@ fn a_bookmark_is_kept_and_offered_while_an_address_is_typed() {
     w.go("/one");
     w.key(Key::Char('d'), true);
     assert!(w.list().is_empty());
-    drop(w);
+    common::close(w.s, &dir);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -369,7 +371,7 @@ fn bookmarks_come_from_a_file_of_another_browser_and_go_to_one() {
     w.key(Key::Escape, false);
     assert!(!open(&w.s) && w.s.chrome().places().is_open());
     w.s.close();
-    drop(w);
+    common::close(w.s, &dir);
     std::fs::remove_dir_all(&dir).unwrap();
     std::fs::remove_dir_all(&files).unwrap();
 }
@@ -422,7 +424,7 @@ fn the_tabs_of_the_last_time_come_back_when_that_is_turned_on() {
     let mut w = window(addr, Some(&dir));
     open(&mut w, "/two");
     w.s.close();
-    drop(w);
+    common::close(w.s, &dir);
     assert!(!file.exists());
 
     let mut w = window(addr, Some(&dir));
@@ -434,7 +436,7 @@ fn the_tabs_of_the_last_time_come_back_when_that_is_turned_on() {
     w.s.apply(AppRequest::NewTab);
     w.key(Key::Char('2'), true);
     w.s.close();
-    drop(w);
+    common::close(w.s, &dir);
     assert!(file.exists());
 
     // Started by itself: what was there, and not the page of a new window.
@@ -456,7 +458,7 @@ fn the_tabs_of_the_last_time_come_back_when_that_is_turned_on() {
     assert_eq!(*asked.lock().unwrap(), ["/two", "/three"]);
     assert_eq!(w.s.tab_titles(), all);
     w.s.close();
-    drop(w);
+    common::close(w.s, &dir);
 
     // Started with an address: that is in front, after the others.
     let mut w = window(addr, Some(&dir));
@@ -472,7 +474,7 @@ fn the_tabs_of_the_last_time_come_back_when_that_is_turned_on() {
     assert!(!file.exists());
     w.s.close();
     assert!(!file.exists());
-    drop(w);
+    common::close(w.s, &dir);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -595,7 +597,7 @@ fn words_go_to_who_the_reader_picks() {
     search(&mut w, "bells");
     assert_eq!(w.s.address_text(), format!("{brave}bells"));
     w.s.close();
-    drop(w);
+    common::close(w.s, &dir);
     let mut w = window(addr, Some(&dir));
     search(&mut w, "locks");
     assert_eq!(w.s.address_text(), format!("{brave}locks"));

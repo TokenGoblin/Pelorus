@@ -200,6 +200,28 @@ pub(crate) fn show_dialog(
     go_in(ctx, page, id, true)
 }
 
+/// Close the dialog that a form is in, with what the button says that sent it. Whether it is in
+/// one.
+pub(crate) fn answer(
+    ctx: &mut Context,
+    page: &This,
+    form: NodeId,
+    by: Option<NodeId>,
+) -> JsResult<bool> {
+    let (dialog, value) = {
+        let p = page.borrow();
+        let arena = p.arena.borrow();
+        let mut up = arena.ancestors(form);
+        let open = |n: &NodeId| p.is_html(*n, "dialog") && p.attribute_of(*n, "open").is_some();
+        (up.find(open), by.and_then(|b| p.attribute_of(b, "value")))
+    };
+    let Some(dialog) = dialog else {
+        return Ok(false);
+    };
+    close_dialog(ctx, page, dialog, value)?;
+    Ok(true)
+}
+
 /// `dialog.close()`.
 pub(crate) fn close_dialog(
     ctx: &mut Context,

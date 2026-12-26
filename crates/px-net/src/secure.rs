@@ -729,6 +729,9 @@ pub trait Keep: Send + Sync + std::fmt::Debug {
 struct Kept {
     loaded: BTreeSet<String>,
     changed: BTreeMap<String, PartitionKey>,
+    /// Those that the reader has done something on, now or when something of them was kept. Of
+    /// others nothing is kept: a site that only sends the reader on is one of them.
+    used: BTreeSet<String>,
 }
 
 impl Default for State {
@@ -824,7 +827,10 @@ impl State {
         let _turn = held(&self.saving);
         let mut jar = self.jar();
         let mut kept = held(&self.kept);
-        *kept = Kept::default();
+        *kept = Kept {
+            used: std::mem::take(&mut kept.used),
+            ..Kept::default()
+        };
         if keep.is_some() {
             for site in jar.sites() {
                 let home = NetOrigin::new("https", site, 443)
@@ -854,8 +860,20 @@ impl State {
                 .insert(key.top_level_site().to_string())
         {
             keep.load(psl, key, &mut jar);
+            if !jar.partition(key).is_empty() {
+                let site = key.top_level_site().to_string();
+                held(&self.kept).used.insert(site);
+            }
         }
         jar
+    }
+
+    /// The reader has done something on this site, so it may be known to them the next time.
+    pub fn used(&self, site: &str) {
+        let mut kept = held(&self.kept);
+        if !kept.used.contains(site) {
+            kept.used.insert(site.to_string());
+        }
     }
 
     /// Put a response's cookie in the jar. A refused one is dropped.
@@ -886,8 +904,15 @@ impl State {
         let Some(keep) = self.keep() else { return };
         let changed: Vec<(PartitionKey, Vec<Cookie>)> = {
             let jar = self.jar();
-            let changed = std::mem::take(&mut held(&self.kept).changed);
-            let all = changed.into_values();
+            let mut kept = held(&self.kept);
+            let changed = std::mem::take(&mut kept.changed);
+            let (now, later): (BTreeMap<_, _>, _) = {
+                let all = changed.into_iter();
+                all.partition(|(site, _)| kept.used.contains(site))
+            };
+            kept.changed = later;
+            drop(kept);
+            let all = now.into_values();
             all.map(|key| {
                 let cookies = jar.partition(&key).to_vec();
                 (key, cookies)
@@ -1427,7 +1452,7 @@ impl<'a> SecureFetcher<'a> {
                 let jar = self.state.jar_for(self.psl, &key);
                 jar.cookies_for(&key, url.path(), from)
                     .iter()
-                    .map(|c| format!("{}={}", c.name, c.value))
+                    .map(|c| c.pair())
                     .collect::<Vec<_>>()
                     .join("; ")
             };
@@ -1850,6 +1875,8 @@ impl<'a> SecureFetcher<'a> {
             Asker::SameSite
         } else if nav && matches!(method, "GET" | "HEAD") {
             Asker::Link
+        } else if nav {
+            Asker::Form
         } else {
             Asker::Elsewhere
         }

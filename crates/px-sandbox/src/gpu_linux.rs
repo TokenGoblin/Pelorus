@@ -15,9 +15,8 @@
 //!    The process has never run an unconfined instruction.
 //! 2. **After startup**, by the process itself, as the first thing `main` does
 //!    and before it reads a byte from the channel ([`enter`]): Landlock where
-//!    the kernel has it, then a second seccomp filter denying the calls that
-//!    reach the filesystem or the network. Seccomp filters stack and the kernel
-//!    takes the strictest verdict, so stage two cannot loosen stage one, and
+//!    the kernel has it, then a second seccomp filter with a list of what is
+//!    allowed. Seccomp filters stack and the kernel takes the strictest verdict, so stage two cannot loosen stage one, and
 //!    `no_new_privs` means it cannot be undone.
 //!
 //! # Who vouches for stage two
@@ -36,31 +35,10 @@
 //! landlocked. It is therefore recorded as the process's report, never in the
 //! verified list, and its effect is demonstrated by behaviour in the tests.
 //!
-//! # What stage two denies, and what it deliberately leaves
+//! # What stage two leaves
 //!
-//! It is a deny list, the weaker shape (see `linux.rs`: an allow list is Phase
-//! 17's), so the honest statement is the list below and that anything not on it
-//! is still allowed. In particular `stat` and `fstat` stay allowed (the
-//! allocator and `std` use the latter; the former only leaks existence, and
-//! Landlock closes it where present), as do `clone`, `futex`, `mmap` and the
-//! rest of what an allocator, a thread runtime and a rasterizer need.
-//!
-//! Denied in stage two, on top of stage one:
-//!
-//! - **Opening anything by name or handle:** `open`, `openat`, `openat2`,
-//!   `creat`, `name_to_handle_at`, `open_by_handle_at`.
-//! - **Walking and changing the tree:** `getdents`, `getdents64`, `chdir`,
-//!   `mkdir*`, `rmdir`, `unlink*`, `rename*`, `link*`, `symlink*`, `readlink*`,
-//!   `access`/`faccessat*`, `chmod`, `fchmodat`, `chown`, `lchown`,
-//!   `fchownat`, `mknod*`, `truncate`.
-//! - **Sockets of every kind:** `socket`, `socketpair`, `connect`, `bind`,
-//!   `listen`, `accept`, `accept4`.
-//! - **Running anything else:** `execve`, `execveat`.
-//! - **Doors that skip the ones above:** `io_uring_setup`, `io_uring_enter`,
-//!   `io_uring_register` (io_uring performs opens and sockets inside the
-//!   kernel, past this filter), the new mount API (`open_tree`, `move_mount`,
-//!   `fsopen`, `fsconfig`, `fsmount`, `fspick`), and `pidfd_open` /
-//!   `pidfd_getfd` (the latter steals descriptors from other processes).
+//! A short list of calls (`allow_linux`, ADR 129), some of them only with certain arguments, and
+//! nothing else: no path, no socket, no other process, no memory that can be run.
 //!
 //! # Why the profile refuses a threaded caller
 //!
@@ -72,8 +50,33 @@
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::PathBuf;
 
-use crate::linux;
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use crate::{PolicyError, Restriction, Rung};
+use crate::{allow_linux, linux};
+
+/// The Landlock ABI that this process confined itself with. It cannot ask the kernel afterwards.
+static ENFORCED: AtomicU32 = AtomicU32::new(0);
+
+/// Who started this process, as it was before it confined itself: it cannot ask that either.
+static PARENT: AtomicU32 = AtomicU32::new(0);
+
+#[cfg(feature = "testing")]
+pub(crate) fn parent() -> u32 {
+    match PARENT.load(Ordering::Relaxed) {
+        0 => std::os::unix::process::parent_id(),
+        id => id,
+    }
+}
+
+/// What [`enter`] confined this process with, or what the kernel would offer.
+#[cfg(feature = "testing")]
+pub(crate) fn landlock_in_force() -> u32 {
+    match ENFORCED.load(Ordering::Relaxed) {
+        0 => landlock_abi().unwrap_or(0),
+        abi => abi,
+    }
+}
 
 /// `landlock_create_ruleset` flag: return the highest ABI version.
 const LANDLOCK_CREATE_RULESET_VERSION: libc::c_ulong = 1;
@@ -193,93 +196,6 @@ pub(crate) fn landlock_abi() -> Result<u32, Restriction> {
     classify_landlock_version(result, errno)
 }
 
-/// Stage-two additions to the deny list, as syscall numbers.
-///
-/// Built from `libc`'s own constants rather than numerals, so the name is what
-/// is reviewed and the number is the platform's. Refuses (rather than drops)
-/// a constant that does not fit: a denial silently missing from the list would
-/// read as protection.
-fn stage_two_denied() -> Result<Vec<u32>, PolicyError> {
-    let mut numbers: Vec<libc::c_long> = vec![
-        libc::SYS_openat,
-        libc::SYS_openat2,
-        libc::SYS_name_to_handle_at,
-        libc::SYS_open_by_handle_at,
-        libc::SYS_getdents64,
-        libc::SYS_chdir,
-        libc::SYS_mkdirat,
-        libc::SYS_unlinkat,
-        libc::SYS_renameat,
-        libc::SYS_renameat2,
-        libc::SYS_linkat,
-        libc::SYS_symlinkat,
-        libc::SYS_readlinkat,
-        libc::SYS_faccessat,
-        libc::SYS_faccessat2,
-        libc::SYS_fchmodat,
-        libc::SYS_fchownat,
-        libc::SYS_mknodat,
-        libc::SYS_truncate,
-        libc::SYS_socket,
-        libc::SYS_socketpair,
-        libc::SYS_connect,
-        libc::SYS_bind,
-        libc::SYS_listen,
-        libc::SYS_accept,
-        libc::SYS_accept4,
-        libc::SYS_execve,
-        libc::SYS_execveat,
-        libc::SYS_io_uring_setup,
-        libc::SYS_io_uring_enter,
-        libc::SYS_io_uring_register,
-        libc::SYS_open_tree,
-        libc::SYS_move_mount,
-        libc::SYS_fsopen,
-        libc::SYS_fsconfig,
-        libc::SYS_fsmount,
-        libc::SYS_fspick,
-        libc::SYS_pidfd_open,
-        libc::SYS_pidfd_getfd,
-    ];
-    // The pre-`*at` spellings exist only where the architecture kept them.
-    #[cfg(target_arch = "x86_64")]
-    numbers.extend([
-        libc::SYS_open,
-        libc::SYS_creat,
-        libc::SYS_getdents,
-        libc::SYS_mkdir,
-        libc::SYS_rmdir,
-        libc::SYS_unlink,
-        libc::SYS_rename,
-        libc::SYS_link,
-        libc::SYS_symlink,
-        libc::SYS_readlink,
-        libc::SYS_access,
-        libc::SYS_chmod,
-        libc::SYS_chown,
-        libc::SYS_lchown,
-        libc::SYS_mknod,
-    ]);
-
-    let mut denied: Vec<u32> = linux::DENIED_SYSCALLS.to_vec();
-    for number in numbers {
-        let number = u32::try_from(number).map_err(|_| PolicyError::Failed {
-            rung: Rung::Seccomp,
-            detail: "a syscall number does not fit the filter",
-        })?;
-        if !denied.contains(&number) {
-            denied.push(number);
-        }
-    }
-    if denied.len() >= 250 {
-        return Err(PolicyError::Failed {
-            rung: Rung::Seccomp,
-            detail: "the stage-two deny list is too long for a u8 BPF jump",
-        });
-    }
-    Ok(denied)
-}
-
 /// What [`enter`] managed.
 pub(crate) struct Entered {
     /// Rungs applied by this process to itself.
@@ -293,11 +209,12 @@ pub(crate) fn enter(read_only: &[PathBuf]) -> Result<Entered, PolicyError> {
     let failed = |rung, detail| PolicyError::Failed { rung, detail };
 
     require_single_threaded()?;
+    leave_behind()?;
 
     // Everything that allocates or reads a file happens before the first
     // restriction lands, because after it neither is possible.
-    let denied = stage_two_denied()?;
-    let program = linux::build_filter_for(&denied);
+    let parent = std::os::unix::process::parent_id();
+    let program = allow_linux::build(std::process::id())?;
     let grants = open_grants(read_only)?;
 
     linux::set_no_new_privs()?;
@@ -310,10 +227,18 @@ pub(crate) fn enter(read_only: &[PathBuf]) -> Result<Entered, PolicyError> {
     }
 
     linux::install_filter(&program)?;
+    ENFORCED.store(abi, Ordering::Relaxed);
+    PARENT.store(parent, Ordering::Relaxed);
 
     // Behavioural self-check. Not authority, which is the broker's, and
     // verified from outside, but a process that finds the door still open
     // should not carry on and wait to be told.
+    if std::fs::metadata("/").is_ok() {
+        return Err(failed(
+            Rung::Seccomp,
+            "after the profile, a call that is not on the list still works",
+        ));
+    }
     match std::fs::File::open("/proc/self/status") {
         Ok(_) => Err(failed(
             Rung::Seccomp,
@@ -334,6 +259,44 @@ pub(crate) fn enter(read_only: &[PathBuf]) -> Result<Entered, PolicyError> {
             "after the profile, open failed for a reason other than denial",
         )),
     }
+}
+
+/// What a process was given by accident: descriptors that whoever started the browser had open,
+/// a terminal, and a copy of its memory on the disk when it ends badly.
+fn leave_behind() -> Result<(), PolicyError> {
+    use std::io::IsTerminal;
+    let failed = |detail| PolicyError::Failed {
+        rung: Rung::Seccomp,
+        detail,
+    };
+    // SAFETY: close_range(2) touches no memory. This runs first in `main`, with one thread, when
+    // the program owns no descriptor besides the first three: nothing is closed that a value
+    // here refers to.
+    let closed = unsafe { libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32) };
+    if closed != 0 {
+        return Err(failed("what was left open could not be closed"));
+    }
+    // What is written to a terminal is also a language that terminals obey. Who works on the
+    // browser wants to read what went wrong.
+    if !cfg!(debug_assertions) && std::io::stderr().is_terminal() {
+        use std::os::fd::AsRawFd;
+        let nothing = std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/null")
+            .map_err(|_| failed("there is no /dev/null"))?;
+        // SAFETY: dup2(2) takes two descriptors that are open, `nothing` for the call and 2
+        // from the start on, and makes the second stand for what the first does. No value owns
+        // descriptor 2; `std` writes to it by its number.
+        if unsafe { libc::dup2(nothing.as_raw_fd(), 2) } != 2 {
+            return Err(failed("the terminal could not be let go of"));
+        }
+    }
+    // SAFETY: prctl(2) with PR_SET_DUMPABLE takes one number and three that are ignored, and
+    // touches no memory.
+    if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } != 0 {
+        return Err(failed("the process could still be written to the disk"));
+    }
+    Ok(())
 }
 
 fn require_single_threaded() -> Result<(), PolicyError> {
@@ -471,7 +434,10 @@ fn apply_landlock(abi: u32, grants: &[Grant]) -> Result<(), PolicyError> {
 ///
 /// Pure over the text of `/proc/<pid>/status`, so it is tested with every
 /// shape of that file (old kernels, partial confinement, hostile spellings).
-pub(crate) fn judge_status(status: &str) -> Result<Vec<Rung>, &'static str> {
+///
+/// A child has the filters of who started it too, and a container or a service manager may have
+/// given the browser some: `inherited` is how many it has itself.
+pub(crate) fn judge_status(status: &str, inherited: u32) -> Result<Vec<Rung>, &'static str> {
     let field = |name: &str| -> Option<&str> {
         status
             .lines()
@@ -485,10 +451,21 @@ pub(crate) fn judge_status(status: &str) -> Result<Vec<Rung>, &'static str> {
         return Err("the kernel does not report seccomp in filter mode");
     }
     match field("Seccomp_filters").and_then(|value| value.parse::<u32>().ok()) {
-        Some(count) if count >= 2 => Ok(vec![Rung::NoNewPrivs, Rung::Seccomp]),
+        Some(count) if count >= inherited.saturating_add(2) => {
+            Ok(vec![Rung::NoNewPrivs, Rung::Seccomp])
+        }
         Some(_) => Err("fewer than two seccomp filters are installed: stage two is not in place"),
         None => Err("the kernel does not report the filter count, so stage two cannot be verified"),
     }
+}
+
+/// How many filters a process has. A kernel that does not say so does not say it of the child
+/// either, which is refused for that.
+fn filters(status: &str) -> u32 {
+    let count = status
+        .lines()
+        .find_map(|line| line.strip_prefix("Seccomp_filters:"));
+    count.and_then(|c| c.trim().parse().ok()).unwrap_or(0)
 }
 
 /// Read the kernel's view of `pid` and judge it. See the module documentation.
@@ -499,7 +476,11 @@ pub(crate) fn verify_pid(pid: u32) -> Result<Vec<Rung>, PolicyError> {
             detail: "the process's confinement could not be read from the kernel",
         }
     })?;
-    judge_status(&text).map_err(|detail| PolicyError::Failed {
+    let own = std::fs::read_to_string("/proc/self/status").map_err(|_| PolicyError::Failed {
+        rung: Rung::Seccomp,
+        detail: "the browser's own filters could not be counted",
+    })?;
+    judge_status(&text, filters(&own)).map_err(|detail| PolicyError::Failed {
         rung: Rung::Seccomp,
         detail,
     })
@@ -566,9 +547,15 @@ mod tests {
     #[test]
     fn a_status_with_both_stages_is_verified() {
         assert_eq!(
-            judge_status(GOOD),
+            judge_status(GOOD, 0),
             Ok(vec![Rung::NoNewPrivs, Rung::Seccomp])
         );
+        // The browser itself was started under a filter, which its children have too.
+        assert_eq!(filters("Seccomp_filters:\t1\n"), 1);
+        assert_eq!(filters("Seccomp:\t0\n"), 0);
+        assert!(judge_status(GOOD, 1).is_err());
+        let three = GOOD.replace("filters:\t2", "filters:\t3");
+        assert!(judge_status(&three, 1).is_ok());
     }
 
     #[test]
@@ -598,7 +585,7 @@ mod tests {
             ("NoNewPrivs:\t1\nSeccomp:\t2\n", "cannot be verified"),
             ("", "no_new_privs"),
         ] {
-            let error = judge_status(bad).expect_err(bad);
+            let error = judge_status(bad, 0).expect_err(bad);
             assert!(error.contains(why), "{bad:?} gave {error}");
         }
     }
@@ -607,34 +594,6 @@ mod tests {
     #[test]
     fn a_lookalike_field_does_not_satisfy_the_check() {
         let forged = "XNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t2\n";
-        assert!(judge_status(forged).is_err());
-    }
-
-    #[test]
-    fn the_stage_two_list_includes_stage_one_and_fits_a_jump() {
-        let denied = stage_two_denied().expect("list");
-        for stage_one in linux::DENIED_SYSCALLS {
-            assert!(denied.contains(stage_one));
-        }
-        assert!(denied.len() < 250);
-        let mut sorted = denied.clone();
-        sorted.sort_unstable();
-        sorted.dedup();
-        assert_eq!(sorted.len(), denied.len(), "no number listed twice");
-        for must in [libc::SYS_openat, libc::SYS_socket, libc::SYS_connect] {
-            assert!(denied.contains(&(must as u32)));
-        }
-    }
-
-    #[test]
-    fn the_stage_two_filter_jumps_every_comparison_to_the_deny() {
-        let denied = stage_two_denied().expect("list");
-        let program = linux::build_filter_for(&denied);
-        let deny_index = program.len() - 1;
-        for offset in 0..denied.len() {
-            let index = 4 + offset;
-            let instruction = program[index];
-            assert_eq!(index + 1 + usize::from(instruction.jt), deny_index);
-        }
+        assert!(judge_status(forged, 0).is_err());
     }
 }

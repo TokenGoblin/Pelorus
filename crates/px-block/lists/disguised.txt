@@ -1,0 +1,21 @@
+! Trackers of other companies under the name of the site itself, whose own name for them leads
+! to that company. They are known by how they ask, not by where: the form of these addresses is
+! that of the company's own program, and nothing else asks so.
+!
+! What a site counts by itself and for itself is not here: that follows nobody to another site.
+
+! Adobe's measuring, and the number it has for the reader on every site
+/b/ss/*/JS-
+/b/ss/*&AQB=1
+/b/ss/*?AQB=1
+/id?d_visid_ver=
+
+! Google's
+/g/collect?v=2&tid=G-
+/collect?v=1&*&tid=UA-
+/gtm.js?id=GTM-
+/gtag/js?id=G-
+/gtag/js?id=AW-
+
+! Meta's, by way of a server of the site's own
+/tr?id=*&ev=PageView&

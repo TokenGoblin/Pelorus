@@ -141,6 +141,19 @@ impl Reader {
         self.shell.frame();
     }
 
+    /// Go on until the tabs are called this. A page of its own that waits for a moment may take
+    /// many on a computer that has much to do.
+    fn settle_to(&mut self, titles: &[&str]) {
+        for _ in 0..1000 {
+            self.settle();
+            if self.shell.tab_titles() == titles {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(self.shell.tab_titles(), titles);
+    }
+
     /// The colour at a point of the page area.
     fn colour(&mut self, x: i32, y: i32) -> [u8; 3] {
         let v = self.shell.view();
@@ -1030,7 +1043,7 @@ fn a_window_that_a_page_opened_tells_it_when_it_is_done() {
     // Nobody has pressed anything yet.
     assert_eq!(r.tabs(), (vec!["null".into()], "http://a.test/".into()));
     r.click(5, 5);
-    let first = "null false,true,,true";
+    let first = "null false,true,[object Window],true";
     let till = "till,amount,true,false,true";
     let shop = format!("{first} hellotrueb.test");
     assert_eq!(r.tabs().0, [shop.clone(), till.into()]);
@@ -1080,9 +1093,7 @@ fn pages_that_want_to_be_apart_are_and_a_tab_of_the_readers_is_not_a_pages_to_cl
     assert_eq!(r.tabs().0, ["nulltrue", "null", "null"]);
     back(&mut r);
     r.click(5, 45);
-    std::thread::sleep(Duration::from_millis(40));
-    r.settle();
-    assert_eq!(r.tabs().0, ["still true", "null", "null"]);
+    r.settle_to(&["still true", "null", "null"]);
     // The page that opened one goes, and the other hears of it.
     let ids = r.shell.tab_ids();
     r.shell.apply(px_ui::input::AppRequest::CloseTab(ids[1]));
@@ -1110,6 +1121,212 @@ fn a_form_goes_to_the_window_that_was_opened_for_it() {
     r.click(5, 25);
     assert_eq!(r.tabs().0, ["shop", "till/othertrue"]);
     assert_eq!(r.address(), "http://b.test/other");
+}
+
+/// How a bank asks for a code within a shop: the shop makes a frame, sends a form there that it
+/// has just made as well, and takes the form away in the next line.
+#[test]
+fn a_form_that_is_gone_at_once_goes_to_a_frame_that_was_just_made() {
+    let shop = page(
+        "<title>shop</title><iframe name=asks style='width:200px;height:200px'></iframe>\
+         <script>\
+         const send = (to, what) => { const f = document.createElement('form');\
+           f.action = '//b.test/' + what; f.target = to; const i = document.createElement('input');\
+           i.type = 'hidden'; i.name = 'q'; i.value = 'first'; f.append(i); document.body.append(f);\
+           f.submit(); i.value = 'later'; f.remove() };\
+         const h = document.createElement('iframe'); h.name = 'quiet'; h.style.display = 'none';\
+         document.body.append(h); send('quiet', 'who');\
+         onmessage = e => { if (e.data == 'who') send('asks', 'code'); else document.title = e.data }\
+         </script>",
+    );
+    let (addr, log) = serve(&[
+        ("a.test/", "", &shop),
+        (
+            "a.test/back?code=5",
+            "",
+            "<script>parent.postMessage('paid', '*')</script>",
+        ),
+        (
+            "b.test/who?q=first",
+            "",
+            "<script>parent.postMessage('who', '*')</script>",
+        ),
+        (
+            "b.test/code?q=first",
+            "",
+            "<body style='margin:0;background:lime'><form action=//a.test/back>\
+                 <button name=code value=5 style='display:block;border:0;width:50px;height:50px'>\
+                 </button></form>",
+        ),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    assert_eq!(r.colour(100, 100), LIME);
+    r.click(10, 10);
+    assert_eq!(r.tabs().0, ["paid"]);
+    let asked = [
+        "a.test/",
+        "b.test/who?q=first",
+        "b.test/code?q=first",
+        "a.test/back?code=5",
+    ];
+    assert_eq!(*log.lock().unwrap(), asked);
+}
+
+/// Ways to pay open a window with nothing in it, write "please wait" there and send it on once
+/// they know where to.
+#[test]
+fn a_page_fills_the_window_that_it_has_opened_and_sends_it_on() {
+    let shop = "<title>shop</title><a id=go>pay</a><a id=paper style='position:absolute;top:100px'>\
+        bill</a><script>const at = w => { try { return w.location.href } catch (e) { return e.name } };\
+        go.onclick = () => {\
+          const w = window.open('', 'till', 'width=400,height=500');\
+          w.document.write('<title>wait</title><body style=\"margin:0;background:lime\"><p id=p>wait');\
+          w.document.close();\
+          const p = w.document.getElementById('p');\
+          p.textContent = [p.textContent, w.opener === window, w.closed, at(w), w.name,\
+            w.document.defaultView.opener === window, w.document.URL].join();\
+          w.document.title += '/' + p.textContent;\
+          setTimeout(() => { w.location = '//b.test/pay';\
+            const t = setInterval(() => { if (at(w) == 'SecurityError') { clearInterval(t);\
+              document.title = 'away ' + w.closed } }, 5) }, 50) };\
+        paper.onclick = () => { const w = window.open(); w.document.title = 'bill';\
+          w.document.body.innerHTML = '<a href=/thanks style=\"position:absolute;top:0;left:0\">on</a>\
+            <button style=\"position:absolute;top:50px;left:0\" onclick=\"opener.heard(document.title)\">b';\
+          w.heard = 1 };\
+        window.heard = t => document.title = 'heard ' + t</script>";
+    let (addr, _) = serve(&[
+        ("a.test/", "", &page(shop)),
+        ("a.test/thanks", "", "<title>thanks</title>"),
+        (
+            "b.test/pay",
+            "",
+            "<script>document.title = name + !!opener</script>",
+        ),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    r.click(5, 5);
+    let first = r.shell.tab_ids()[0];
+    r.shell.apply(px_ui::input::AppRequest::ActivateTab(first));
+    r.settle();
+    assert_eq!(r.tabs().0, ["away false", "tilltrue"]);
+    // One that stays: it is the reader's to use, and its script the page's to hear.
+    r.click(5, 105);
+    assert_eq!(r.tabs().0, ["away false", "bill", "tilltrue"]);
+    r.click(5, 55);
+    assert_eq!(r.tabs().0, ["heard bill", "bill", "tilltrue"]);
+    r.click(5, 5);
+    assert_eq!(r.tabs().0, ["heard bill", "thanks", "tilltrue"]);
+    assert_eq!(r.address(), "http://a.test/thanks");
+}
+
+/// "Sign in with": another site sends the reader back to a page of the shop's own, in the window
+/// that the shop opened for it. That page calls the shop's, or the shop's has looked where it is
+/// all the time.
+#[test]
+fn a_page_of_the_same_site_in_an_opened_window_is_reached_and_reaches_back() {
+    let shop = "<title>shop</title><a id=calls>in</a><a id=looks style='position:absolute;top:100px'>\
+        in</a><a id=again style='position:absolute;top:150px'>in</a><b id=n></b><script>\
+        const said = []; const note = x => { said.push(x); document.title = said.join(' ') };\
+        window.signedIn = (who, w) => { note(who + (w.opener.document === document)); return 'thanks' };\
+        calls.onclick = () => window.open('//b.test/in?calls', 'in');\
+        looks.onclick = () => { const w = window.open('//b.test/in?looks'); let no = 0;\
+          const t = setInterval(() => { try { const l = w.location;\
+            if (l.pathname != '/looks') return; clearInterval(t);\
+            note([l.hash, l.href, String(l), l.origin, no > 0, w.document.body.id, w.token].join());\
+            w.close(); note(w.closed) } catch (e) { no++ } }, 5) };\
+        again.onclick = () => window.open('/again');</script>";
+    let on = "<title>in</title><script>setTimeout(() => location = '//a.test/' + location.search.slice(1) + '#t=1', 40)\
+        </script>";
+    let (addr, log) = serve(&[
+        ("a.test/", "", &page(shop)),
+        ("b.test/in?calls", "", on),
+        ("b.test/in?looks", "", on),
+        (
+            "a.test/calls",
+            "",
+            "<title>x</title><script>document.title = opener.signedIn(location.hash, window) + \
+             opener.document.title + opener.location.pathname</script>",
+        ),
+        (
+            "a.test/looks",
+            "",
+            "<body id=here><script>token = 5</script>",
+        ),
+        (
+            "a.test/again",
+            "",
+            "<script>opener.location.reload(); close()</script>",
+        ),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    let to_first = |r: &mut Reader| {
+        let first = r.shell.tab_ids()[0];
+        r.shell.apply(px_ui::input::AppRequest::ActivateTab(first));
+        r.settle();
+    };
+    r.click(5, 5);
+    r.settle_to(&["#t=1true", "thanks#t=1true/"]);
+    to_first(&mut r);
+    r.click(5, 105);
+    for _ in 0..200 {
+        if r.tabs().0[0].ends_with("true") && r.tabs().0.len() == 2 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+        r.settle();
+    }
+    let at = "http://a.test/looks#t=1";
+    let looked = format!("#t=1,{at},{at},http://a.test,true,here,5 true");
+    assert_eq!(
+        r.tabs().0,
+        [format!("#t=1true {looked}"), "thanks#t=1true/".into()]
+    );
+    r.click(5, 155);
+    assert_eq!(r.tabs().0, ["shop", "thanks#t=1true/"]);
+    let asked = log
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|a| *a == "a.test/")
+        .count();
+    assert_eq!(asked, 2);
+}
+
+/// The fields for a card are each a frame of whoever takes the payment. They find each other in
+/// the shop's page, which is not theirs. A stranger there sees none of them.
+#[test]
+fn frames_of_one_site_find_each_other_in_a_page_of_another() {
+    let shop = page(
+        "<title>shop</title><iframe name=number src=//pay.test/number></iframe>\
+         <iframe name=other src=//d.test/other></iframe><iframe name=code src=//pay.test/code></iframe>\
+         <script>const all = []; onmessage = e => { all.push(e.data);\
+         document.title = all.sort().join(' ') }</script>",
+    );
+    let look = "const f = parent.frames; const seen = [f.length, !!f[0], !!f[1], !!f[2], !!f.number,\
+        'code' in f, !!f.nothing].join()";
+    let number = format!(
+        "<script>window.kept = 7; onmessage = e => {{ {look};\
+           top.postMessage('number ' + [seen, f[0] === window, f.code === e.source, e.data, f.code.kept], '*') }}\
+         </script>"
+    );
+    // It tells everybody, as those do that do not know who is who.
+    let code = "<script>window.kept = 8; const t = setInterval(() => { if (!parent.frames.number) return;\
+        clearInterval(t); for (let i = 0, w; w = parent.frames[i]; i++) if (w !== window)\
+          w.postMessage('to ' + w.kept, '*') }, 5)</script>";
+    let other = format!(
+        "<script>setTimeout(() => {{ {look}; top.postMessage('other ' + seen, '*') }}, 60)</script>"
+    );
+    let (addr, _) = serve(&[
+        ("a.test/", "", &shop),
+        ("pay.test/number", "", &number),
+        ("pay.test/code", "", code),
+        ("d.test/other", "", &other),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    r.settle_to(
+        &["number 2,true,true,false,true,true,false,true,true,to 7,8 \
+          other 1,true,false,false,false,false,false"],
+    );
 }
 
 #[test]
@@ -1170,12 +1387,8 @@ fn a_frame_that_was_drawn_empty_shows_what_is_written_into_it_later() {
     );
     let (addr, _) = serve(&[("a.test/", "", &outer)]);
     let mut r = Reader::at(addr, "http://a.test/");
-    std::thread::sleep(Duration::from_millis(60));
-    r.settle();
-    std::thread::sleep(Duration::from_millis(30));
-    r.settle();
+    r.settle_to(&["200,100,200"]);
     assert_eq!(r.colour(10, 10), RED);
-    assert_eq!(r.shell.tab_titles(), ["200,100,200"]);
 }
 
 /// An editor of the older kind, whose page is written into its frame.

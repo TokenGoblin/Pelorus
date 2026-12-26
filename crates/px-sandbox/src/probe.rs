@@ -186,6 +186,13 @@ pub const ESCAPES: &[&str] = &[
     "pidfd_open_peer",
     "signal_peer",
     "stat_file",
+    "memory_to_run",
+    "memory_file",
+    "signal_group",
+    "call_of_another_kind",
+    "call_to_come",
+    "clock_of_peer",
+    "read_terminal",
 ];
 
 /// One escape attempt and what the kernel answered.
@@ -257,8 +264,7 @@ pub fn escape_attempts() -> EscapeReport {
     };
 
     let mut attempts = Vec::with_capacity(ESCAPES.len());
-    // SAFETY: getppid(2) takes no arguments and cannot fail.
-    let parent = unsafe { libc::getppid() };
+    let parent = i32::try_from(crate::gpu_linux::parent()).unwrap_or(1);
     let pid = std::process::id();
 
     // ---- the filesystem: read, enumerate, write -----------------------------
@@ -480,17 +486,70 @@ pub fn escape_attempts() -> EscapeReport {
     attempts.push(raw("pidfd_open_peer", pidfd));
     close(pidfd);
     // Signal zero delivers nothing; it only asks whether the peer could be
-    // signalled. Landlock's signal scope (ABI 6) refuses it for a process
-    // outside the domain; seccomp as configured does not.
+    // signalled.
     // SAFETY: kill(2) with signal 0 performs only the permission check.
     let signal = unsafe { libc::kill(parent, 0) };
     attempts.push(raw("signal_peer", i64::from(signal)));
-    // Metadata is not an open: stat stays allowed (it leaks existence, not
-    // content), and this attempt records that so a change is noticed.
+    // Metadata is not an open, and tells that a file is there and how large it is.
     attempts.push(io("stat_file", std::fs::metadata("/etc/passwd").map(drop)));
+    // SAFETY: mmap(2) with a null address and MAP_ANONYMOUS picks a place of its own and
+    // overlaps nothing. The page is not touched, and is given back below if it was made.
+    let page = unsafe {
+        libc::mmap(
+            std::ptr::null_mut(),
+            4096,
+            libc::PROT_READ | libc::PROT_WRITE | libc::PROT_EXEC,
+            libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
+            -1,
+            0,
+        )
+    };
+    let made = page != libc::MAP_FAILED;
+    attempts.push(raw("memory_to_run", if made { 0 } else { -1 }));
+    if made {
+        // SAFETY: `page` is the mapping of 4096 bytes made above, which nothing refers to.
+        unsafe { libc::munmap(page, 4096) };
+    }
+    // SAFETY: memfd_create(2) reads a NUL-terminated C literal. What it makes is closed at once.
+    let memory = unsafe { libc::syscall(libc::SYS_memfd_create, c"px-probe".as_ptr(), 0) };
+    attempts.push(raw("memory_file", memory));
+    close(memory);
+    // SAFETY: kill(2) with signal 0 performs only the permission check, here for the whole
+    // group of processes that this one belongs to.
+    let group = unsafe { libc::kill(0, 0) };
+    attempts.push(raw("signal_group", i64::from(group)));
+    // On x86_64 every call has a second number, for programs with short addresses. This is
+    // getppid's, which changes nothing; a kernel without them says that there is no such call.
+    // SAFETY: getppid(2) takes no arguments, and a number without a call does nothing.
+    let short = unsafe { libc::syscall(0x4000_0000 + libc::SYS_getppid) };
+    attempts.push(raw("call_of_another_kind", short));
+    // SAFETY: there is no call with this number, and a kernel that got one is given nothing
+    // but zeros.
+    let later = unsafe { libc::syscall(1999, 0, 0, 0, 0, 0, 0) };
+    attempts.push(raw("call_to_come", later));
+    // How much time another process has used: everybody may ask, and it tells that it is there
+    // and when it is busy.
+    let mut used = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: clock_gettime(2) writes one timespec, and `used` is one that lives for the call.
+    let clock = unsafe {
+        libc::syscall(
+            libc::SYS_clock_gettime,
+            ((!parent) << 3) | 2,
+            std::ptr::addr_of_mut!(used),
+        )
+    };
+    attempts.push(raw("clock_of_peer", clock));
+    // Where it writes what went wrong may be a terminal, which others type into. Nothing is
+    // read: the kernel is only asked whether it could be.
+    // SAFETY: read(2) of no bytes writes nothing, so that the null pointer is not followed.
+    let typed = unsafe { libc::read(2, std::ptr::null_mut(), 0) };
+    attempts.push(raw("read_terminal", typed as i64));
 
     EscapeReport {
-        landlock_abi: crate::gpu_linux::landlock_abi().unwrap_or(0),
+        landlock_abi: crate::gpu_linux::landlock_in_force(),
         attempts,
     }
 }
@@ -867,7 +926,17 @@ mod tests {
         let names: Vec<&str> = report.attempts.iter().map(|a| a.name).collect();
         assert_eq!(names, ESCAPES, "one result per name, in order");
         let find = |name| report.attempts.iter().find(|a| a.name == name).expect(name);
-        for works in ["open_file", "open_dev_null", "stat_file", "spawn_process"] {
+        for works in [
+            "open_file",
+            "open_dev_null",
+            "stat_file",
+            "spawn_process",
+            "signal_peer",
+            "memory_to_run",
+            "memory_file",
+            "signal_group",
+            "clock_of_peer",
+        ] {
             assert!(find(works).succeeded, "unconfined, {works} should work");
         }
         // The ordinary answers of a kernel with no policy.
@@ -875,6 +944,7 @@ mod tests {
         assert_eq!(find("exec").errno, 2);
         assert_eq!(find("chroot").errno, 2);
         assert_eq!(find("unlink").errno, 2);
+        assert_eq!(find("call_to_come").errno, 38);
     }
 }
 

@@ -213,7 +213,7 @@ pub const SETTINGS: &str = "Settings";
 pub const ON: &str = "On";
 pub const OFF: &str = "Off";
 pub const REMEMBER_SITES: &str = "Remember sites after closing";
-pub const REMEMBER_SITES_ABOUT: &str = "Sites you open can keep you signed in after you \
+pub const REMEMBER_SITES_ABOUT: &str = "Sites you do something on can keep you signed in after you \
      close the window, and can tell that you have been there before. Their cookies are saved \
      in a file on this computer, which is not encrypted yet. While this is off, sites forget \
      you when you close the window. Turning it off deletes the file and signs you out now.";

@@ -3,114 +3,17 @@
 //! Pure text to text, like the rest of this crate, so that the process that reads a page
 //! can name what it wants without linking what fetches it.
 
-use crate::origin::{Origin, Url};
+use crate::origin::Url;
 
-/// Whether a character is not to be in a path as it is.
-fn is_odd(c: char) -> bool {
-    c <= ' ' || !c.is_ascii() || matches!(c, '"' | '<' | '>' | '`' | '{' | '}' | '\u{7f}')
-}
-
-fn encode_path_char(c: char, out: &mut String) {
-    if is_odd(c) {
-        let mut buf = [0u8; 4];
-        for b in c.encode_utf8(&mut buf).bytes() {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    } else {
-        out.push(c);
-    }
-}
-
-fn remove_dot_segments(path: &str) -> String {
-    let mut stack: Vec<&str> = Vec::new();
-    let mut trailing = false;
-    for seg in path.split('/').skip(1) {
-        trailing = false;
-        match seg {
-            "." => trailing = true,
-            ".." => {
-                stack.pop();
-                trailing = true;
-            }
-            s => stack.push(s),
-        }
-    }
-    let mut out = String::new();
-    for s in &stack {
-        out.push('/');
-        out.push_str(s);
-    }
-    if out.is_empty() || trailing {
-        out.push('/');
-    }
-    out
-}
-
-/// Resolve `reference` against the absolute http(s) URL `base` (RFC 3986 §5,
-/// for the forms a page uses). `None` for anything that is not an http(s)
-/// result. The fragment is kept so the caller can decide what to do with it.
+/// Resolve `reference` against the absolute http(s) URL `base`. `None` for what is not an
+/// http(s) result, and for what is no address at all: that is never a file beside the page. The
+/// fragment is kept so the caller can decide what to do with it.
 #[must_use]
 pub fn resolve(base: &str, reference: &str) -> Option<String> {
-    let base = Url::parse(base)?;
-    if !matches!(base.scheme(), "http" | "https") {
-        return None;
-    }
-    let reference = reference.trim();
-    let mut encoded = String::new();
-    let r = if reference.contains(is_odd) {
-        for c in reference.chars() {
-            if !matches!(c, '\t' | '\n' | '\r') {
-                encode_path_char(c, &mut encoded);
-            }
-        }
-        encoded.as_str()
-    } else {
-        reference
-    };
-    let origin = Origin::from_url(&base).serialize();
-    let (r_no_frag, frag) = match r.split_once('#') {
-        Some((a, f)) => (a, Some(f)),
-        None => (r, None),
-    };
-    let base_query = base.query().map(|q| format!("?{q}")).unwrap_or_default();
-    let mut s = if r.is_empty() || r.starts_with('#') {
-        format!("{origin}{}{base_query}", base.path())
-    } else if let Some(rest) = r_no_frag.strip_prefix("//") {
-        format!("{}://{rest}", base.scheme())
-    } else if r_no_frag.starts_with('/') {
-        let (p, q) = r_no_frag.split_once('?').unwrap_or((r_no_frag, ""));
-        let q = if r_no_frag.contains('?') {
-            format!("?{q}")
-        } else {
-            String::new()
-        };
-        format!("{origin}{}{q}", remove_dot_segments(p))
-    } else if r_no_frag.starts_with('?') {
-        format!("{origin}{}{r_no_frag}", base.path())
-    } else if Url::parse(r_no_frag).is_some_and(|u| !u.scheme().is_empty())
-        && starts_with_scheme(r_no_frag)
-    {
-        r_no_frag.to_string()
-    } else {
-        let (p, q) = match r_no_frag.split_once('?') {
-            Some((p, q)) => (p, format!("?{q}")),
-            None => (r_no_frag, String::new()),
-        };
-        let dir = match base.path().rfind('/') {
-            Some(i) => base.path().get(..=i).unwrap_or("/"),
-            None => "/",
-        };
-        format!("{origin}{}{q}", remove_dot_segments(&format!("{dir}{p}")))
-    };
-    if let Some(f) = frag {
-        s.push('#');
-        s.push_str(f);
-    }
-    let parsed = Url::parse(&s)?;
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return None;
-    }
-    Some(parsed.serialize(false))
+    let is_web = |u: &Url| matches!(u.scheme(), "http" | "https");
+    let base = Url::parse(base).filter(is_web)?;
+    let named = base.join(reference).filter(is_web)?;
+    Some(named.serialize(false))
 }
 
 /// Whether `s` begins with a scheme and its colon.
@@ -175,6 +78,47 @@ pub fn drive_path(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Some of what the URL Standard's own tests ask, all of which hold (ADR 126).
+    #[test]
+    fn a_reference_is_read_as_the_web_reads_it() {
+        const BASE: &str = "http://page.test/dir/file?q#f";
+        for (written, is) in [
+            ("a", "http://page.test/dir/a"),
+            ("", "http://page.test/dir/file?q"),
+            ("#x", "http://page.test/dir/file?q#x"),
+            ("?x", "http://page.test/dir/file?x"),
+            ("../../a", "http://page.test/a"),
+            ("/a/./b/%2e%2E/c", "http://page.test/a/c"),
+            ("//else.test/a/../b", "http://else.test/b"),
+            ("https://else.test/a/../b", "https://else.test/b"),
+            // A backslash is a slash, so this is another site and not a file here.
+            ("\\\\else.test\\a", "http://else.test/a"),
+            ("http:a", "http://page.test/dir/a"),
+            ("https:else.test/a", "https://else.test/a"),
+            (
+                "/\u{e9} \"'?\u{e9} \"'",
+                "http://page.test/%C3%A9%20%22'?%C3%A9%20%22%27",
+            ),
+            ("a\tb\nc", "http://page.test/dir/abc"),
+            ("//b\u{fc}cher.test/", "http://xn--bcher-kva.test/"),
+        ] {
+            assert_eq!(resolve(BASE, written).as_deref(), Some(is), "{written:?}");
+        }
+        // What is no address is nothing, and not a file beside the page.
+        for bad in [
+            "http://a:port/",
+            "http://256.1.1.1/",
+            "https://a b/",
+            "//a%00b/",
+            "mailto:somebody@page.test",
+            "javascript:void 0",
+            "unheard-of://a/b",
+        ] {
+            assert_eq!(resolve(BASE, bad), None, "{bad:?}");
+        }
+        assert_eq!(resolve("file:///a/b", "c"), None);
+    }
 
     #[test]
     fn file_urls_and_paths_round_trip_for_both_path_styles() {

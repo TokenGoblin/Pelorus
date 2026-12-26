@@ -16,7 +16,7 @@ use boa_engine::{Context, JsBigInt, JsResult, JsString, JsValue, js_string};
 use super::blob::Blob;
 use super::host::{self, rt};
 use super::things::Thing;
-use super::{H, Page, boa, canvas, clone, from_key, loose};
+use super::{H, Page, boa, canvas, clone, from_key, loose, subtle};
 use px_websec::parcel::{Item, KINDS, MOST, No, Units, to_bytes};
 
 // -- out of the page ----------------------------------------------------------
@@ -217,6 +217,9 @@ fn platform(ctx: &mut Context, page: &Rc<RefCell<Page>>, v: &JsValue) -> JsResul
         let file = b.file.as_ref().map(|(n, at)| (units(n), *at as f64));
         return Ok(Item::Blob(units(&b.kind), file, b.bytes.to_vec()));
     }
+    if let Some(key) = subtle::packed(ctx, page, v)? {
+        return Ok(Item::Key(Box::new(key)));
+    }
     if let Some((size, bytes)) = canvas::pixels_of(ctx, page, v)? {
         return Ok(Item::Pixels(size, bytes));
     }
@@ -342,6 +345,10 @@ fn alone(ctx: &mut Context, page: &Rc<RefCell<Page>>, item: &Item) -> JsResult<J
         }
         Item::Pixels(size, bytes) => canvas::picture(ctx, page, *size, Some(bytes.clone()))?,
         Item::Bitmap(size, bytes) => loose::bitmap_with(ctx, page, *size, bytes.clone())?,
+        Item::Key(key) => match subtle::unpacked(ctx, page, key)? {
+            Some(key) => key,
+            None => return Err(clone::cannot(ctx, "that is no key")),
+        },
         Item::Rect(changes, sides) => {
             let thing = Thing::Rect(*sides);
             let new: H<host::DOMRectReadOnly> = from_key(page.borrow_mut().things.add(thing));

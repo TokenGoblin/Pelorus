@@ -179,6 +179,7 @@ pub(crate) enum Join {
 pub(crate) fn list(all: Vec<String>, join: Join, long: Length, comma: bool) -> Vec<Part> {
     let word = match (join, long) {
         (Join::And, Length::Long) => "and",
+        (Join::And, Length::Short) if !comma => "and",
         (Join::And, Length::Short) => "&",
         (Join::Or, _) => "or",
         (Join::And, Length::Narrow) | (Join::Unit, _) => "",
@@ -268,6 +269,10 @@ fn plain(c: char) -> (char, u8) {
     (c, 0)
 }
 
+/// Where signs begin among all that is written, and digits.
+const SIGNS: u32 = 0x1000;
+const DIGITS: u32 = 0x40_0000;
+
 impl Collator {
     fn weigh(self, text: &str) -> Vec<Weight> {
         let mut out: Vec<Weight> = Vec::with_capacity(text.len());
@@ -287,7 +292,7 @@ impl Collator {
                     n = n.saturating_mul(10).saturating_add(d).min(u32::MAX / 4);
                     rest.next();
                 }
-                out.push((0x1_0000 + n, 0, 0));
+                out.push((DIGITS + n, 0, 0));
                 continue;
             }
             let small: Vec<char> = c.to_lowercase().collect();
@@ -314,21 +319,28 @@ impl Collator {
         out
     }
 
-    /// Spaces, then marks, then digits, then letters. 0 for what is passed over.
+    /// Spaces, then marks, signs and pictures, money, digits, and letters last. 0 for what is
+    /// passed over.
     fn place(self, c: char) -> u32 {
-        const MARKS: &str = "_-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$";
+        const MARKS: &str = "_-‐‑–—,;:!¡?¿.…·'‘’\"“”«»()[]{}@*/\\&#%‰•`´^°©®→+±÷×<=>|~";
+        const MONEY: &str = "¤¢$£¥€";
+        let at = |all: &str| {
+            let at = all.chars().position(|m| m == c);
+            at.and_then(|at| u32::try_from(at).ok())
+        };
         let code = u32::from(c);
         match c {
             c if c.is_whitespace() => u32::from(!self.skip_punctuation),
-            c if c.is_ascii_digit() => 0x1_0000 + code - 0x30,
-            c if c.is_ascii_punctuation() => {
+            c if c.is_ascii_digit() => DIGITS + code - 0x30,
+            c if c.is_ascii_control() => 0,
+            _ if at(MONEY).is_some() => SIGNS + 0x20_0000 + at(MONEY).unwrap_or(0),
+            _ if at(MARKS).is_some() || c.is_ascii_punctuation() => {
                 if self.skip_punctuation {
                     return 0;
                 }
-                let at = MARKS.chars().position(|m| m == c).unwrap_or(0);
-                u32::try_from(at).unwrap_or(0) + 2
+                at(MARKS).unwrap_or(0) + 2
             }
-            c if c.is_ascii_control() => 0,
+            c if !c.is_alphanumeric() => SIGNS + code,
             _ => (u32::MAX / 2).saturating_add(code),
         }
     }

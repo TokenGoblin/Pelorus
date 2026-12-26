@@ -111,6 +111,49 @@ pub fn fit(shaper: &dyn TextShaper, text: &str, size_px: i32, max_width_px: i32)
     kept.trim_end().to_string() + px_brand::ui::ELLIPSIS
 }
 
+/// How many whole pixels `text` takes.
+pub fn width_px(shaper: &dyn TextShaper, text: &str, size_px: i32) -> i32 {
+    let wide = shaper.shape(text, size_px).width;
+    wide.saturating_add(AU_PER_PX - 1) / AU_PER_PX
+}
+
+/// `text`, with as much of its beginning gone as does not fit, and an ellipsis for that.
+pub fn fit_end(shaper: &dyn TextShaper, text: &str, size_px: i32, max_width_px: i32) -> String {
+    let max = max_width_px.saturating_mul(AU_PER_PX);
+    if shaper.shape(text, size_px).width <= max {
+        return text.to_string();
+    }
+    let mut kept = "";
+    for (i, _) in text.char_indices().rev() {
+        let more = text.get(i..).unwrap_or_default();
+        let with = [px_brand::ui::ELLIPSIS, more].concat();
+        if shaper.shape(&with, size_px).width > max {
+            break;
+        }
+        kept = more;
+    }
+    [px_brand::ui::ELLIPSIS, kept].concat()
+}
+
+/// An address without its scheme, shortened. Whose it is stays: when the host by itself does not
+/// fit, the beginning goes, which may be another's name, and nothing of what is after it is left.
+pub fn fit_address(shaper: &dyn TextShaper, text: &str, size_px: i32, max_width_px: i32) -> String {
+    let end = text.find(['/', '?', '#']).unwrap_or(text.len());
+    let (host, _) = text.split_at(end);
+    let max = max_width_px.saturating_mul(AU_PER_PX);
+    let cut = [host, px_brand::ui::ELLIPSIS].concat();
+    if end == text.len() || shaper.shape(&cut, size_px).width > max {
+        let whole = shaper.shape(text, size_px).width <= max;
+        return fit_end(
+            shaper,
+            if whole { text } else { host },
+            size_px,
+            max_width_px,
+        );
+    }
+    fit(shaper, text, size_px, max_width_px)
+}
+
 /// `text` in lines no wider than `max_width_px`, broken between words. A word that is
 /// wider has a line of its own.
 pub fn wrap(shaper: &dyn TextShaper, text: &str, size_px: i32, max_width_px: i32) -> Vec<String> {
@@ -232,6 +275,23 @@ mod tests {
     fn sanitize_drops_controls_and_bidi_overrides_and_caps_length() {
         assert_eq!(sanitize("a\u{202E}b\nc\u{0}d\u{2066}e"), "abcde");
         assert_eq!(sanitize(&"x".repeat(1000)).chars().count(), MAX_TITLE_CHARS);
+    }
+
+    #[test]
+    fn a_short_address_says_whose_it_is() {
+        let m = Mono;
+        let one = width_px(&m, "a", 10);
+        let of = |text: &str, chars: i32| fit_address(&m, text, 10, chars * one);
+        let dot = px_brand::ui::ELLIPSIS;
+        assert_eq!(of("shop.example/a/b", 16), "shop.example/a/b");
+        assert_eq!(of("shop.example/a/b", 15), format!("shop.example/a{dot}"));
+        assert_eq!(of("shop.example/a/b", 13), format!("shop.example{dot}"));
+        assert_eq!(of("shop.example/a/b", 12), "shop.example");
+        assert_eq!(
+            of("bank.example.else.test/bank", 10),
+            format!("{dot}else.test")
+        );
+        assert_eq!(of("bank.example.else.test", 10), format!("{dot}else.test"));
     }
 
     #[test]

@@ -25,7 +25,7 @@ use super::blob::Blob;
 use super::host::{self, MessagePort, rt};
 use super::ports::Port;
 use super::things::Thing;
-use super::{H, Page, boa, canvas, from_key, loose};
+use super::{H, Page, boa, canvas, from_key, loose, subtle};
 
 /// What came out.
 pub(super) struct Sent {
@@ -346,6 +346,9 @@ fn platform(ctx: &mut Context, page: &Rc<RefCell<Page>>, v: &JsValue) -> JsResul
             let new: H<host::Blob> = page.borrow_mut().new_blob(b);
             return boa::wrap::<Page, _>(ctx, "Blob", new);
         }
+    }
+    if let Some(key) = subtle::copied(ctx, page, v)? {
+        return Ok(key);
     }
     if let Some((size, bytes)) = canvas::pixels_of(ctx, page, v)? {
         return canvas::picture(ctx, page, size, Some(bytes));

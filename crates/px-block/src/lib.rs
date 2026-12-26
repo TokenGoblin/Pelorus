@@ -114,6 +114,7 @@ pub mod known;
 pub mod matcher;
 pub mod params;
 pub mod referrer;
+pub mod standin;
 pub mod stats;
 
 #[cfg(test)]

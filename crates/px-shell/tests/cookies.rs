@@ -8,7 +8,12 @@ use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use px_shell::Target;
 use px_shell::web::Net;
+use px_ui::input::AppRequest;
+use px_ui::settings::Setting;
+
+mod common;
 
 /// The path and the `Cookie` header of every request so far.
 type Seen = Arc<Mutex<Vec<(String, String)>>>;
@@ -75,6 +80,9 @@ fn signing_in_on_one_host_lasts_on_the_next_and_in_the_next_window() {
     assert!(!first.load("http://login.site.test/in").unwrap().failed);
     assert_eq!(said(0), ("/in".into(), String::new()));
     assert_eq!(said(1), ("/home".into(), "sid=1; tmp=1".into()));
+
+    first.used("http://www.site.test/home");
+    first.finish();
 
     // A second window at the same time has no profile, and does no harm to it.
     let beside = window(addr, Some(&dir));
@@ -143,6 +151,45 @@ fn until_it_is_turned_on_nothing_outlives_the_window_and_nothing_is_written() {
     left.retain(|n| n != "lock");
     assert!(left.is_empty(), "{left:?}");
     drop(net);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// What only sends the reader on, or is only looked at, is as if they had never been there. What
+/// they do something on is remembered, and stays so without it.
+#[test]
+fn only_sites_that_the_reader_does_something_on_are_remembered() {
+    let (addr, seen) = serve();
+    let dir = temp_dir("bounce");
+    let last = || seen.lock().unwrap().last().unwrap().1.clone();
+    let window = |url: &str| common::window(window(addr, Some(&dir)), &[Target::web(url)]);
+    // By way of one that counts who comes along, to a page.
+    let (mut s, _) = window("http://count.test/in");
+    let remember = Setting::RememberSites;
+    s.apply(AppRequest::Set {
+        setting: remember,
+        on: true,
+    });
+    s.apply(AppRequest::Reload);
+    common::settle(&mut s);
+    assert_eq!(last(), "seen=1");
+    common::press(&mut s, 9, 9);
+    s.apply(AppRequest::Navigate("http://looked.test/".into()));
+    common::settle(&mut s);
+    s.close();
+    common::close(s, &dir);
+    for (url, kept) in [
+        ("http://www.count.test/", ""),
+        ("http://looked.test/", ""),
+        ("http://www.site.test/", "seen=1"),
+        // Nothing was done on it this time.
+        ("http://www.site.test/", "seen=1"),
+    ] {
+        let (mut s, _) = window(url);
+        common::settle(&mut s);
+        assert_eq!(last(), kept, "{url}");
+        s.close();
+        common::close(s, &dir);
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

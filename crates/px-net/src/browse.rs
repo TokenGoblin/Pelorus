@@ -55,17 +55,16 @@ use crate::secure::{
 use crate::sock::Mouth;
 use crate::talk::{Here, Wire};
 use crate::transport::{Cancel, Connections};
+pub use px_block::standin::stand_in;
 pub use px_websec::reference::resolve;
 use px_websec::reference::starts_with_scheme;
 
-const PSL_TEXT: &str = include_str!("../../../data/public_suffix_list.dat");
-
 /// The largest stylesheet the loader hands back.
-pub const MAX_STYLESHEET_BYTES: usize = 2 << 20;
+pub const MAX_STYLESHEET_BYTES: usize = 16 << 20;
 
 /// The largest image body the loader hands back (compressed bytes; the decoder
 /// has its own pixel and memory caps).
-pub const MAX_IMAGE_BYTES: usize = 8 << 20;
+pub const MAX_IMAGE_BYTES: usize = 32 << 20;
 
 /// The largest web font body the loader hands back (the container as sent,
 /// compressed for WOFF/WOFF2; the font reader has its own caps on what it
@@ -73,7 +72,7 @@ pub const MAX_IMAGE_BYTES: usize = 8 << 20;
 pub const MAX_FONT_BYTES: usize = 8 << 20;
 
 /// The largest script the loader hands back.
-pub const MAX_SCRIPT_BYTES: usize = 8 << 20;
+pub const MAX_SCRIPT_BYTES: usize = 32 << 20;
 
 /// What kind of picture a body is, by its first bytes (never by its name or by
 /// the server's say-so alone).
@@ -137,7 +136,7 @@ pub fn sniff_image(body: &[u8]) -> Option<ImageKind> {
 /// A browsing session: the lists every load needs, parsed once, and what the loads
 /// leave for each other (cookies and open connections, by partition, in memory).
 pub struct WebSession {
-    psl: PublicSuffixList,
+    psl: &'static PublicSuffixList,
     preload: PreloadList,
     state: Arc<State>,
 }
@@ -348,6 +347,18 @@ impl Source {
             return false;
         };
         !coop::needs_group_switch(&by, &of, true)
+    }
+
+    /// The empty document that its scripts have opened a window for. It is of this origin, with
+    /// the same rules, and keeps what it keeps where this one does.
+    #[must_use]
+    pub fn emptied(&self) -> Arc<Source> {
+        Arc::new(Source {
+            url: self.url.clone(),
+            facts: self.facts.clone(),
+            within: self.within.clone(),
+            said: Mutex::default(),
+        })
     }
 
     /// The address of the page at the top.
@@ -608,7 +619,7 @@ impl WebSession {
 
     /// As [`WebSession::new`], with what servers write read by `wire`.
     pub fn over(wire: Arc<dyn Wire>) -> Result<Self, LoadError> {
-        let psl = PublicSuffixList::parse(PSL_TEXT).map_err(|_| LoadError::Setup)?;
+        let psl = PublicSuffixList::shipped().ok_or(LoadError::Setup)?;
         let preload = PreloadList::shipped();
         let state = Arc::new(State::new(Connections::over(wire)));
         state.set_blocking(Some(Known::built_in()));
@@ -628,7 +639,7 @@ impl WebSession {
     /// The site of an address, by which [`WebSession::spare`] goes.
     fn site_of(&self, url: &str) -> Option<String> {
         let host = px_websec::origin::Url::parse(url)?.host()?.serialize();
-        Some(crate::secure::site_of(&self.psl, &host))
+        Some(crate::secure::site_of(self.psl, &host))
     }
 
     /// Let the site at `url` have everything until this session ends, or no longer.
@@ -644,10 +655,17 @@ impl WebSession {
         let key = px_websec::origin::Url::parse(url).and_then(|u| {
             let host = u.host()?.serialize();
             let origin = Origin::new(u.scheme(), &host, u.effective_port()?)?;
-            PartitionKey::new(&self.psl, &host, origin)
+            PartitionKey::new(self.psl, &host, origin)
         });
         if let Some(key) = key {
             self.state.let_in(&key, name, password);
+        }
+    }
+
+    /// The reader has done something on the site at `url` ([`State::used`]).
+    pub fn used(&self, url: &str) {
+        if let Some(site) = self.site_of(url) {
+            self.state.used(&site);
         }
     }
 
@@ -660,13 +678,13 @@ impl WebSession {
     /// Have cookies kept by `keep` from one session to the next, or by nobody (see
     /// [`State::set_keep`]).
     pub fn set_keep(&self, keep: Option<Arc<dyn Keep>>) {
-        self.state.set_keep(&self.psl, keep);
+        self.state.set_keep(self.psl, keep);
     }
 
     /// Have cookies that changed kept, if anything keeps them. A load does not: ask
     /// for it when one ends.
     pub fn save_cookies(&self) {
-        self.state.save_cookies(&self.psl);
+        self.state.save_cookies(self.psl);
     }
 
     /// A loader for one page.
@@ -674,7 +692,7 @@ impl WebSession {
     pub fn loader(&self) -> Loader<'_> {
         Loader {
             fetcher: SecureFetcher::with_state(
-                &self.psl,
+                self.psl,
                 Some(&self.preload),
                 Arc::clone(&self.state),
             ),

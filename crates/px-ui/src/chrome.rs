@@ -92,6 +92,12 @@ enum Capture {
     Panel,
 }
 
+/// What says where a link leads: how high it is, how wide at the most, and how far from the
+/// edges of the page.
+const LEADS_H: i32 = 26;
+const LEADS_MOST: i32 = 620;
+const LEADS_MARGIN: i32 = 10;
+
 #[derive(Clone, Debug)]
 pub struct Chrome {
     config: PlatformConfig,
@@ -132,6 +138,10 @@ pub struct Chrome {
     typed: Option<String>,
     /// What the find bar opens with.
     find_seed: Option<String>,
+    /// Where the link leads that the pointer is on.
+    leads: Option<UrlDisplay>,
+    /// Where the pointer is.
+    pointer: Option<Point>,
 }
 
 impl Chrome {
@@ -167,6 +177,8 @@ impl Chrome {
             offers: Offers::default(),
             typed: None,
             find_seed: None,
+            leads: None,
+            pointer: None,
         }
     }
 
@@ -701,6 +713,36 @@ impl Chrome {
     }
 
     /// Where the compositor may put the page surface.
+    /// Say where a link leads, or nothing any more. Whether that is something else than before.
+    pub fn set_leads(&mut self, to: Option<UrlDisplay>) -> bool {
+        let to = to.filter(|t| !t.is_empty());
+        std::mem::replace(&mut self.leads, to) != self.leads
+    }
+
+    #[must_use]
+    pub fn leads(&self) -> Option<&UrlDisplay> {
+        self.leads.as_ref()
+    }
+
+    /// Where that is said, at the most this wide: at the bottom of the page and to its left, or
+    /// to its right when the pointer is there.
+    #[must_use]
+    pub fn leads_rect(&self, wide: i32) -> Rect {
+        let page = self.page_rect();
+        let wide = wide.min(LEADS_MOST).min(page.w - 2 * LEADS_MARGIN).max(0);
+        let y = page.y + page.h - LEADS_MARGIN - LEADS_H;
+        let left = Rect::new(page.x + LEADS_MARGIN, y, wide, LEADS_H);
+        // With some room, so that nothing is under it that the reader is about to press.
+        let near = Rect::new(page.x, y - LEADS_H, wide + 3 * LEADS_MARGIN, 3 * LEADS_H);
+        match self.pointer {
+            Some(at) if near.contains(at) => {
+                let x = page.x + page.w - LEADS_MARGIN - wide;
+                Rect { x, ..left }
+            }
+            _ => left,
+        }
+    }
+
     pub fn page_rect(&self) -> Rect {
         self.layout().page
     }
@@ -796,6 +838,7 @@ impl Chrome {
                 }
             }
             Event::Pointer(p) => {
+                self.pointer = (p.kind != PointerKind::Leave).then_some(p.pos);
                 let peeked = self.peek(p);
                 let beside =
                     matches!(p.kind, PointerKind::Down(_)) && !self.page_rect().contains(p.pos);
@@ -1715,6 +1758,31 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn where_a_link_leads_gets_out_of_the_way_of_the_pointer() {
+        let mut c = Chrome::new(PlatformConfig::desktop(), Size::new(920, 568));
+        let page = c.page_rect();
+        let left = c.leads_rect(200);
+        assert_eq!((left.x, left.w), (page.x + 10, 200));
+        assert!(left.bottom() < page.bottom());
+        assert_eq!(c.leads_rect(5000).w, 620, "no more than a line");
+        let mut to = |x, y| {
+            let kind = PointerKind::Move;
+            c.event(Event::Pointer(PointerEvent::new(x, y, kind)), &Mono);
+            c.leads_rect(200)
+        };
+        assert_eq!(to(500, 300), left);
+        let right = to(left.x + 5, left.y + 5);
+        assert_eq!(right.right(), page.right() - 10);
+        assert_eq!(to(left.x + 5, left.y - 60), left);
+        // Something is said once.
+        let shown = UrlDisplay::from_parts("https://", "", "a.test", "/");
+        assert!(c.set_leads(Some(shown.clone())));
+        assert!(!c.set_leads(Some(shown)));
+        assert!(c.set_leads(None));
+        assert!(!c.set_leads(Some(UrlDisplay::default())), "nothing to say");
     }
 
     #[test]

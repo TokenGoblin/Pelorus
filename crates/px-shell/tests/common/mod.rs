@@ -1,7 +1,7 @@
 //! What the tests of the window share: a page as it is once all of it is here.
 #![allow(dead_code)]
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use px_page::Local;
@@ -11,7 +11,7 @@ use px_shell::web::Net;
 use px_shell::{Location, Shell, Target};
 use px_ui::PlatformConfig;
 use px_ui::geom::{Rect, Size};
-use px_ui::input::{CursorShape, WindowAction};
+use px_ui::input::{Button, CursorShape, Event, PointerEvent, PointerKind, WindowAction};
 use px_ui::platform::{PlatformError, PlatformWindow};
 use px_ui::theme::Theme;
 
@@ -57,6 +57,20 @@ pub fn window(net: Net, start: &[Target]) -> (Shell, Local) {
     (s, pages)
 }
 
+/// Press the page there, as a reader does.
+pub fn press(s: &mut Shell, x: i32, y: i32) {
+    let v = s.view();
+    let kinds = [
+        PointerKind::Move,
+        PointerKind::Down(Button::Primary),
+        PointerKind::Up(Button::Primary),
+    ];
+    for kind in kinds {
+        let at = PointerEvent::new(v.x + x, v.y + y, kind);
+        s.handle(&mut Nothing, Event::Pointer(at));
+    }
+}
+
 /// Look once at what is new.
 pub fn poll(s: &mut Shell) {
     s.poll(&mut Nothing);
@@ -95,4 +109,17 @@ pub fn file(path: PathBuf) -> Page {
 /// A page from the web.
 pub fn web(net: Net, url: &str) -> Page {
     load(net, Target::web(url))
+}
+
+/// Close a window, and wait until its profile is nobody's: a load that nobody wants any more has
+/// it until it is done.
+pub fn close(s: Shell, profile: &Path) {
+    drop(s);
+    let end = Instant::now() + Duration::from_secs(20);
+    while let Err(px_store::profile::ProfileError::InUse) =
+        px_store::profile::Profile::open(profile)
+    {
+        assert!(Instant::now() < end, "somebody keeps the profile");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }

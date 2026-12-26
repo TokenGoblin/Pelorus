@@ -283,14 +283,16 @@ impl Shell {
         self.chrome.set_picker(Some(view), &self.font);
     }
 
-    /// The site of a page, as the reader is told who asks for something.
+    /// The site of a page, as the reader is told who asks for something. What is before the
+    /// name that its owner registered may be somebody else's, and is left out.
     fn who_asks(&mut self, doc: DocId) -> String {
         let host = match self.place_of(doc).map(|t| t.loc) {
             Some(Location::Web(url)) => px_websec::origin::Url::parse(&url)
                 .and_then(|u| u.host().map(px_websec::origin::Host::serialize)),
             _ => None,
         };
-        host.unwrap_or_else(|| px_brand::ui::THIS_PAGE.to_string())
+        let own = host.map(|h| crate::nav::parts_of(&h).1.to_string());
+        own.unwrap_or_else(|| px_brand::ui::THIS_PAGE.to_string())
     }
 
     /// What the reader does in the panel.

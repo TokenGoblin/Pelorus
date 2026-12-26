@@ -24,20 +24,12 @@
 //!   followed up to that: a site that signs its reader in, or that sees whether cookies are
 //!   kept, sends them to the same address again, and there the answer is another one.
 //!
-//! # What it deliberately does not do yet
+//! # What it does not do
 //!
-//! It does not parse general URLs. It resolves a `Location` — absolute, absolute
-//! path, or relative path — and nothing else. `url` and `idna` are named in
-//! build-spec §3 and would do this properly, but they cost 29 crates, almost
-//! all of it ICU4X machinery reached through `idna`. That is the right price
-//! for a browser that parses hrefs out of a DOM, and the wrong one for
-//! resolving a header field. It comes with its first real consumer, which is
-//! the argument ADR 015 made for HTTP/2.
-//!
-//! The consequence is stated rather than hidden: a `Location` carrying a
-//! Unicode host is **refused**, not converted. That fails closed — a redirect
-//! that does not happen — and it will be wrong for real sites until the proper
-//! parser arrives.
+//! It does not read addresses as pages and servers write them: `secure` has done that before,
+//! with what does it for all of the browser (ADR 126), so that a host in letters of any script
+//! comes here in Punycode. What still has another letter than ASCII's was not read, and is
+//! refused.
 
 use crate::hsts::PreloadList;
 use crate::partition::{Origin, PartitionKey};
@@ -416,10 +408,9 @@ mod tests {
         }
     }
 
-    /// Stated in the module docs and asserted here so it cannot change
-    /// silently: a Unicode host is refused, not converted.
+    /// One is in Punycode by the time it is here.
     #[test]
-    fn a_unicode_host_is_refused_until_there_is_a_real_url_parser() {
+    fn a_unicode_host_is_refused() {
         let psl = psl().expect("list");
         let from = secure("a.example.com").expect("origin");
         let mut chain = Chain::new();
@@ -427,7 +418,7 @@ mod tests {
             chain
                 .follow(&psl, None, "a.example.com", &from, "https://exämple.net/")
                 .is_err(),
-            "refusing fails closed; converting needs idna, which is not here yet"
+            "nobody has read this address"
         );
     }
 

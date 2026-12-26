@@ -8,7 +8,7 @@
 use std::path::{Component, Path};
 use std::sync::Arc;
 
-use px_ipc::page::{Base, Home, Need, Opening, Shown, TitleText, UrlText, Work};
+use px_ipc::page::{Base, Home, Need, Opening, PageId, Shown, TitleText, UrlText, Work};
 use px_net::browse::{
     MAX_FONT_BYTES, MAX_IMAGE_BYTES, MAX_SCRIPT_BYTES, MAX_STYLESHEET_BYTES, Source,
 };
@@ -41,6 +41,16 @@ pub struct Arrived {
     pub asks: Option<Asks>,
     /// It is written in the page around it (`srcdoc`), so it has no address.
     pub written: bool,
+    /// It is in the window that this one opened, and of its origin.
+    pub near: Option<Near>,
+}
+
+/// Who has opened the window of a page: by which number, and of which tab its process is.
+#[derive(Clone, Copy, Debug)]
+pub struct Near {
+    pub by: PageId,
+    pub number: u32,
+    pub group: u64,
 }
 
 impl Arrived {
@@ -67,6 +77,7 @@ impl Arrived {
             posted: false,
             asks: None,
             written: false,
+            near: None,
         }
     }
 

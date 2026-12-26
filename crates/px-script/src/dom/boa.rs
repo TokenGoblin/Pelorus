@@ -1191,12 +1191,43 @@ fn over_get<H: ScriptHost>(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> 
     {
         return Ok(target.into());
     }
+    if there.is_none()
+        && let Some(frame) = frame_in::<H>(ctx, &target, &key)?
+    {
+        return Ok(frame);
+    }
     there.unwrap_or(target).get(key, ctx)
+}
+
+/// A frame of the page in a window of another page, by its number there or its name: see
+/// `ScriptHost::frame_there`.
+#[allow(dead_code)]
+fn frame_in<H: ScriptHost>(ctx: &mut Context, window: &JsObject, key: &PropertyKey) -> JsResult<Option<JsValue>> {
+    let at = match key {
+        PropertyKey::Index(i) => Ok(i.get()),
+        PropertyKey::String(s) if !window.has_property(key.clone(), ctx)? => Err(s.to_std_string_lossy()),
+        _ => return Ok(None),
+    };
+    let Some((index, generation, _, whose)) = window.downcast_ref::<Wrapped>().map(|d| *d) else {
+        return Ok(None);
+    };
+    let Some(host) = host_numbered::<H>(whose) else {
+        return Ok(None);
+    };
+    let frame = host.borrow_mut().frame_there(index, generation, at);
+    let Some((index, generation, interface)) = frame else {
+        return Ok(None);
+    };
+    let window = over_there(ctx, whose, |ctx| wrap::<H, ()>(ctx, interface, rt::Handle::new(index, generation)))?;
+    Ok(Some(window))
 }
 
 #[allow(dead_code)]
 fn over_has<H: ScriptHost>(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let (target, key, there) = over::<H>(ctx, args)?;
+    if there.is_none() && frame_in::<H>(ctx, &target, &key)?.is_some() {
+        return Ok(true.into());
+    }
     Ok(there.unwrap_or(target).has_property(key, ctx)?.into())
 }
 
@@ -2478,6 +2509,12 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     fn look_into(&mut self, index: u32, generation: u32) -> Option<u32> {
         self.stands_for(index, generation)
     }
+    /// The window of a frame that is in the page in this window, by its number or its name,
+    /// with the interface it has, as far as that is to be known.
+    fn frame_there(&mut self, index: u32, generation: u32, at: Result<u32, String>) -> Option<(u32, NonZeroU32, &'static str)> {
+        let _ = (index, generation, at);
+        None
+    }
     /// A node or an event of another host becomes one of this one, or is copied.
     fn take_in(ctx: &mut Context, from: (&Rc<RefCell<Self>>, &Glue), to: &Rc<RefCell<Self>>, which: (u32, NonZeroU32), copy: bool) -> JsResult<(u32, NonZeroU32)> {
         let _ = (ctx, from, to, which, copy);
@@ -2702,11 +2739,11 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     fn subtlecrypto_sign(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, algorithm: JsValue, key: rt::Handle<CryptoKey>, data: rt::Bytes) -> JsResult<JsValue>;
     fn subtlecrypto_verify(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, algorithm: JsValue, key: rt::Handle<CryptoKey>, signature: rt::Bytes, data: rt::Bytes) -> JsResult<JsValue>;
     fn subtlecrypto_derivebits(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, algorithm: JsValue, base_key: rt::Handle<CryptoKey>, length: ::std::option::Option<u32>) -> JsResult<JsValue>;
-    fn subtlecrypto_derivekey(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, algorithm: JsValue, base_key: JsValue, derived_key_type: JsValue, extractable: JsValue, key_usages: JsValue) -> JsResult<JsValue>;
-    fn subtlecrypto_encrypt(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, algorithm: JsValue, key: JsValue, data: JsValue) -> JsResult<JsValue>;
-    fn subtlecrypto_decrypt(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, algorithm: JsValue, key: JsValue, data: JsValue) -> JsResult<JsValue>;
-    fn subtlecrypto_wrapkey(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, format: JsValue, key: JsValue, wrapping_key: JsValue, wrap_algorithm: JsValue) -> JsResult<JsValue>;
-    fn subtlecrypto_unwrapkey(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, format: JsValue, wrapped_key: JsValue, unwrapping_key: JsValue, unwrap_algorithm: JsValue, unwrapped_key_algorithm: JsValue, extractable: JsValue, key_usages: JsValue) -> JsResult<JsValue>;
+    fn subtlecrypto_derivekey(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, algorithm: JsValue, base_key: rt::Handle<CryptoKey>, derived_key_type: JsValue, extractable: bool, key_usages: ::std::vec::Vec<DOMString>) -> JsResult<JsValue>;
+    fn subtlecrypto_encrypt(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, algorithm: JsValue, key: rt::Handle<CryptoKey>, data: rt::Bytes) -> JsResult<JsValue>;
+    fn subtlecrypto_decrypt(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, algorithm: JsValue, key: rt::Handle<CryptoKey>, data: rt::Bytes) -> JsResult<JsValue>;
+    fn subtlecrypto_wrapkey(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, format: DOMString, key: rt::Handle<CryptoKey>, wrapping_key: rt::Handle<CryptoKey>, wrap_algorithm: JsValue) -> JsResult<JsValue>;
+    fn subtlecrypto_unwrapkey(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, format: DOMString, wrapped_key: rt::Bytes, unwrapping_key: rt::Handle<CryptoKey>, unwrap_algorithm: JsValue, unwrapped_key_algorithm: JsValue, extractable: bool, key_usages: ::std::vec::Vec<DOMString>) -> JsResult<JsValue>;
     fn textdecoderstream_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, label: DOMString, options: TextDecoderOptions) -> JsResult<rt::Handle<TextDecoderStream>>;
     fn textdecoderstream_get_readable(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TextDecoderStream>) -> JsResult<JsValue>;
     fn textdecoderstream_get_writable(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TextDecoderStream>) -> JsResult<JsValue>;
@@ -2870,6 +2907,7 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     fn htmlfieldsetelement_reportvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLFieldSetElement>) -> JsResult<bool>;
     /// The supported property names of a `HTMLFormElement`.
     fn htmlformelement_supported_names(&mut self, this: rt::Handle<HTMLFormElement>) -> rt::HostResult<::std::vec::Vec<DOMString>>;
+    fn htmlformelement_submit(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLFormElement>) -> JsResult<()>;
     fn htmlformelement_requestsubmit(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLFormElement>, submitter: ::std::option::Option<rt::Handle<HTMLElement>>) -> JsResult<()>;
     fn htmlformelement_reset(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLFormElement>) -> JsResult<()>;
     fn htmlformelement_checkvalidity(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<HTMLFormElement>) -> JsResult<bool>;
@@ -7553,12 +7591,165 @@ fn framedlocation_set_href<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx:
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn framedlocation_get_origin<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_get_origin::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::origin(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn framedlocation_get_protocol<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_get_protocol::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::protocol(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn framedlocation_set_protocol<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_set_protocol::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::set_protocol(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn framedlocation_get_host<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_get_host::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::host(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn framedlocation_set_host<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_set_host::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::set_host(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn framedlocation_get_hostname<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_get_hostname::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::hostname(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn framedlocation_set_hostname<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_set_hostname::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::set_hostname(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn framedlocation_get_port<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_get_port::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::port(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn framedlocation_set_port<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_set_port::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::set_port(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn framedlocation_get_pathname<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_get_pathname::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::pathname(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn framedlocation_set_pathname<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_set_pathname::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::set_pathname(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn framedlocation_get_search<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_get_search::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::search(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn framedlocation_set_search<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_set_search::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::set_search(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn framedlocation_get_hash<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_get_hash::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::hash(h, this))?;
+    let r = JsValue::from(JsString::from(r.as_str()));
+    Ok(r)
+}
+fn framedlocation_set_hash<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_set_hash::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::set_hash(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn framedlocation_assign<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_assign::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::assign(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn framedlocation_replace<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     if args.len() < 1 { return Err(type_error("not enough arguments")); }
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_replace::<H>, this, args); }
     let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
     let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
     let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::replace(h, this, a0))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
+fn framedlocation_reload<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let _ = args;
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedlocation_reload::<H>, this, args); }
+    let this = this_handle::<H, FramedLocation>(ctx, this, FramedLocation::NAME)?;
+    let r = with_host::<H, _>(ctx, |h| <H as FramedLocationHost>::reload(h, this))?;
     let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
     Ok(r)
@@ -7608,7 +7799,7 @@ fn framedwindow_get_opener<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx:
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, framedwindow_get_opener::<H>, this, args); }
     let this = this_handle::<H, FramedWindow>(ctx, this, FramedWindow::NAME)?;
     let r = with_host::<H, _>(ctx, |h| <H as FramedWindowHost>::opener(h, this))?;
-    let r = match r { None => JsValue::null(), Some(x0) => wrap::<H, _>(ctx, FramedWindow::NAME, x0)? };
+    let r = match r { None => JsValue::null(), Some(x0) => match x0 { WindowOrFramedWindow::Window(x1) => wrap::<H, _>(ctx, Window::NAME, x1)?, WindowOrFramedWindow::FramedWindow(x1) => wrap::<H, _>(ctx, FramedWindow::NAME, x1)?, } };
     Ok(r)
 }
 fn framedwindow_get_closed<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
@@ -12023,10 +12214,10 @@ fn subtlecrypto_derivekey_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue],
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, subtlecrypto_derivekey_begin::<H>, this, args); }
     let this = this_handle::<H, SubtleCrypto>(ctx, this, SubtleCrypto::NAME)?;
     let a0 = args.get(0).cloned().unwrap_or_default();
-    let a1 = args.get(1).cloned().unwrap_or_default();
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, CryptoKey>(ctx, v, CryptoKey::NAME)? };
     let a2 = args.get(2).cloned().unwrap_or_default();
-    let a3 = args.get(3).cloned().unwrap_or_default();
-    let a4 = args.get(4).cloned().unwrap_or_default();
+    let a3 = { let v = args.get(3).cloned().unwrap_or_default(); let v = &v; v.to_boolean() };
+    let a4 = { let v = args.get(4).cloned().unwrap_or_default(); let v = &v; { let mut out = ::std::vec::Vec::new(); for item in iterate(ctx, v)? { out.push(conv_string((&item), ctx, false)?); } out } };
     let host = host_of::<H>(ctx)?;
     let r = <H as ScriptHost>::subtlecrypto_derivekey(ctx, &host, this, a0, a1, a2, a3, a4)?;
     let r = r;
@@ -12042,8 +12233,8 @@ fn subtlecrypto_encrypt_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], c
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, subtlecrypto_encrypt_begin::<H>, this, args); }
     let this = this_handle::<H, SubtleCrypto>(ctx, this, SubtleCrypto::NAME)?;
     let a0 = args.get(0).cloned().unwrap_or_default();
-    let a1 = args.get(1).cloned().unwrap_or_default();
-    let a2 = args.get(2).cloned().unwrap_or_default();
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, CryptoKey>(ctx, v, CryptoKey::NAME)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_bytes(ctx, v, "BufferSource")? };
     let host = host_of::<H>(ctx)?;
     let r = <H as ScriptHost>::subtlecrypto_encrypt(ctx, &host, this, a0, a1, a2)?;
     let r = r;
@@ -12059,8 +12250,8 @@ fn subtlecrypto_decrypt_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], c
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, subtlecrypto_decrypt_begin::<H>, this, args); }
     let this = this_handle::<H, SubtleCrypto>(ctx, this, SubtleCrypto::NAME)?;
     let a0 = args.get(0).cloned().unwrap_or_default();
-    let a1 = args.get(1).cloned().unwrap_or_default();
-    let a2 = args.get(2).cloned().unwrap_or_default();
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, CryptoKey>(ctx, v, CryptoKey::NAME)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_bytes(ctx, v, "BufferSource")? };
     let host = host_of::<H>(ctx)?;
     let r = <H as ScriptHost>::subtlecrypto_decrypt(ctx, &host, this, a0, a1, a2)?;
     let r = r;
@@ -12075,9 +12266,9 @@ fn subtlecrypto_wrapkey_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], c
     if args.len() < 4 { return Err(type_error("not enough arguments")); }
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, subtlecrypto_wrapkey_begin::<H>, this, args); }
     let this = this_handle::<H, SubtleCrypto>(ctx, this, SubtleCrypto::NAME)?;
-    let a0 = args.get(0).cloned().unwrap_or_default();
-    let a1 = args.get(1).cloned().unwrap_or_default();
-    let a2 = args.get(2).cloned().unwrap_or_default();
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, CryptoKey>(ctx, v, CryptoKey::NAME)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, CryptoKey>(ctx, v, CryptoKey::NAME)? };
     let a3 = args.get(3).cloned().unwrap_or_default();
     let host = host_of::<H>(ctx)?;
     let r = <H as ScriptHost>::subtlecrypto_wrapkey(ctx, &host, this, a0, a1, a2, a3)?;
@@ -12093,13 +12284,13 @@ fn subtlecrypto_unwrapkey_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue],
     if args.len() < 7 { return Err(type_error("not enough arguments")); }
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, subtlecrypto_unwrapkey_begin::<H>, this, args); }
     let this = this_handle::<H, SubtleCrypto>(ctx, this, SubtleCrypto::NAME)?;
-    let a0 = args.get(0).cloned().unwrap_or_default();
-    let a1 = args.get(1).cloned().unwrap_or_default();
-    let a2 = args.get(2).cloned().unwrap_or_default();
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_bytes(ctx, v, "BufferSource")? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, CryptoKey>(ctx, v, CryptoKey::NAME)? };
     let a3 = args.get(3).cloned().unwrap_or_default();
     let a4 = args.get(4).cloned().unwrap_or_default();
-    let a5 = args.get(5).cloned().unwrap_or_default();
-    let a6 = args.get(6).cloned().unwrap_or_default();
+    let a5 = { let v = args.get(5).cloned().unwrap_or_default(); let v = &v; v.to_boolean() };
+    let a6 = { let v = args.get(6).cloned().unwrap_or_default(); let v = &v; { let mut out = ::std::vec::Vec::new(); for item in iterate(ctx, v)? { out.push(conv_string((&item), ctx, false)?); } out } };
     let host = host_of::<H>(ctx)?;
     let r = <H as ScriptHost>::subtlecrypto_unwrapkey(ctx, &host, this, a0, a1, a2, a3, a4, a5, a6)?;
     let r = r;
@@ -23069,7 +23260,8 @@ fn htmlformelement_submit<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: 
     let _ = args;
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, htmlformelement_submit::<H>, this, args); }
     let this = this_handle::<H, HTMLFormElement>(ctx, this, HTMLFormElement::NAME)?;
-    let r = with_host::<H, _>(ctx, |h| <H as HTMLFormElementHost>::submit(h, this))?;
+    let host = host_of::<H>(ctx)?;
+    let r = <H as ScriptHost>::htmlformelement_submit(ctx, &host, this)?;
     let r = { let () = r; JsValue::undefined() };
     settle::<H>(ctx)?;
     Ok(r)
@@ -27023,7 +27215,18 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     protos.insert(FramedLocation::NAME, o_framedlocation.clone());
     ctors.insert(FramedLocation::NAME, o_framedlocation_ctor.clone());
     def_accessor(ctx, &o_framedlocation, "href", Some(native(framedlocation_get_href::<H>)), Some(native(framedlocation_set_href::<H>)))?;
+    def_method(ctx, &o_framedlocation, "toString", framedlocation_get_href::<H>, 0)?;
+    def_accessor(ctx, &o_framedlocation, "origin", Some(native(framedlocation_get_origin::<H>)), None)?;
+    def_accessor(ctx, &o_framedlocation, "protocol", Some(native(framedlocation_get_protocol::<H>)), Some(native(framedlocation_set_protocol::<H>)))?;
+    def_accessor(ctx, &o_framedlocation, "host", Some(native(framedlocation_get_host::<H>)), Some(native(framedlocation_set_host::<H>)))?;
+    def_accessor(ctx, &o_framedlocation, "hostname", Some(native(framedlocation_get_hostname::<H>)), Some(native(framedlocation_set_hostname::<H>)))?;
+    def_accessor(ctx, &o_framedlocation, "port", Some(native(framedlocation_get_port::<H>)), Some(native(framedlocation_set_port::<H>)))?;
+    def_accessor(ctx, &o_framedlocation, "pathname", Some(native(framedlocation_get_pathname::<H>)), Some(native(framedlocation_set_pathname::<H>)))?;
+    def_accessor(ctx, &o_framedlocation, "search", Some(native(framedlocation_get_search::<H>)), Some(native(framedlocation_set_search::<H>)))?;
+    def_accessor(ctx, &o_framedlocation, "hash", Some(native(framedlocation_get_hash::<H>)), Some(native(framedlocation_set_hash::<H>)))?;
+    def_method(ctx, &o_framedlocation, "assign", framedlocation_assign::<H>, 1)?;
     def_method(ctx, &o_framedlocation, "replace", framedlocation_replace::<H>, 1)?;
+    def_method(ctx, &o_framedlocation, "reload", framedlocation_reload::<H>, 0)?;
     // FramedWindow
     let o_framedwindow = make_proto(ctx, "FramedWindow", None)?;
     let o_framedwindow_ctor = make_constructor(ctx, "FramedWindow", illegal_constructor, 0, &o_framedwindow, None)?;

@@ -356,6 +356,14 @@ impl Net {
         }
     }
 
+    /// The reader has done something on the site at `url`, so that what it wants to be kept may
+    /// be, if anything is.
+    pub fn used(&self, url: &str) {
+        for s in self.sessions() {
+            s.used(url);
+        }
+    }
+
     /// Whether the site at `url` may have everything until the window closes.
     pub fn is_spared(&self, url: &str) -> bool {
         self.sessions().any(|s| s.is_spared(url))
@@ -746,7 +754,14 @@ impl Fetching<'_> {
             Ok((head, bytes)) => (head, Some(bytes)),
             Err(LoadError::Tracker) => {
                 (self.tell)(Step::Tracker);
-                (None, None)
+                // It was not asked for, and the page may wait for what it would do.
+                let ours = match what {
+                    Need::Script { url, read_as, .. } if *read_as == ReadAs::Script => {
+                        px_net::browse::stand_in(url.as_str())
+                    }
+                    _ => None,
+                };
+                (None, ours.map(|text| text.as_bytes().to_vec()))
             }
             Err(_) => (None, None),
         };

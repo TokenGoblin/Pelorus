@@ -817,6 +817,7 @@ dependencies = [
  "boa_engine",
  "boa_gc",
  "boa_parser",
+ "regress",
 ]
 
 [[package]]

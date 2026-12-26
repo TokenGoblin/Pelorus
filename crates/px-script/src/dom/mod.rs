@@ -92,7 +92,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use boa_engine::{Context, JsResult, JsValue};
-use px_dom::form::{Flaw, Picked, Sent};
+use px_dom::form::{Flaw, Picked, Sent, Submission};
 use px_dom::{Arena, HTML, MATHML, Node, NodeData, NodeId, SVG, TreeError};
 use px_websec::storage::{Change, Store};
 
@@ -110,6 +110,7 @@ pub use fetch::{Answer, AnswerKind, Asked, Cached, Redirect, Referrer};
 pub use framed::Whom;
 pub use host::{CanvasLineCap, CanvasLineJoin};
 pub use idb::Shelf;
+pub use kin::Beside;
 pub use locks::{There as LockThere, Wish as LockWish};
 pub use modules::{How, Import};
 pub(crate) use modules::{Loader, Modules};
@@ -546,6 +547,18 @@ pub trait Outside: Easel {
         let _ = (frame, around, early);
         None
     }
+    /// The number of the scripts of a page that the window said is beside this one.
+    fn scripts_of(&mut self, page: u64) -> Option<u32> {
+        let _ = page;
+        None
+    }
+    /// Put an empty page of the page's own origin into the window that its script has just
+    /// opened by this number, with this name. `by` is the number of that script's page, and
+    /// what comes back is that of the new one's.
+    fn blank_window(&mut self, number: u32, name: &str, by: u32) -> Option<u32> {
+        let _ = (number, name, by);
+        None
+    }
     /// What the page is now was read in this mode.
     fn reads_as(&mut self, quirks: bool) {
         let _ = quirks;
@@ -620,6 +633,21 @@ pub trait Outside: Easel {
     fn focus(&mut self, node: Option<NodeId>) -> bool;
     /// What a form would send if it went now, by this button.
     fn entries(&mut self, form: NodeId, by: Option<NodeId>) -> Vec<(String, Sent)>;
+    /// The form that a click on this button sends.
+    fn sent_by(&mut self, button: NodeId) -> Option<NodeId> {
+        let _ = button;
+        None
+    }
+    /// What sending a form with this in it amounts to, as the page is now.
+    fn submission(
+        &mut self,
+        form: NodeId,
+        by: Option<NodeId>,
+        sent: Vec<(String, Sent)>,
+    ) -> Option<Submission> {
+        let _ = (form, by, sent);
+        None
+    }
     /// Fill this with what nobody can guess. Whether there is any to be had.
     /// These bytes, of this kind, can be had at an address; or no longer, with `None`.
     fn made(&mut self, address: String, what: Option<(String, Arc<[u8]>)>);
@@ -783,11 +811,8 @@ pub enum Ask {
     },
     /// The page wrote after it was read, so it starts again with what it writes.
     Rewrite,
-    /// Send a form.
-    Submit {
-        form: NodeId,
-        by: Option<NodeId>,
-    },
+    /// Send what a form had in it when a script sent it. It may be gone by now.
+    Submit(Box<Submission>),
     /// Open what is picked from with a control, as the reader does by pressing on it.
     Show {
         node: NodeId,
@@ -883,6 +908,9 @@ pub(crate) struct Page {
     has_keys: bool,
     /// Those that its scripts opened, and the one that opened it.
     pub windows: framed::Windows,
+    /// What a form sends is being put together, so none is sent (HTML, "constructing entry
+    /// list").
+    pub gathering: bool,
     /// The pages of its origin around it and in it.
     pub kin: kin::Kin,
     pub referrer: String,
@@ -1055,6 +1083,7 @@ impl Page {
             has_keys: o.within.is_none(),
             within: o.within,
             windows: framed::Windows::new(o.opened.is_some()),
+            gathering: false,
             kin: kin::Kin::default(),
             referrer: o.referrer,
             charset: o.charset,
@@ -1364,6 +1393,15 @@ impl ScriptHost for Page {
         self.reach_by(index, generation)
     }
 
+    fn frame_there(
+        &mut self,
+        index: u32,
+        _: u32,
+        at: Result<u32, String>,
+    ) -> Option<(u32, NonZeroU32, &'static str)> {
+        self.frame_beside(index, at)
+    }
+
     fn take_in(
         ctx: &mut Context,
         from: (&Rc<RefCell<Self>>, &boa::Glue),
@@ -1542,7 +1580,7 @@ impl ScriptHost for Page {
         }
         let (left, does) = html::send_click(ctx, page, key(this), key(event), true)?;
         if let Some(node) = does {
-            page.borrow_mut().ask(Ask::Activate { node });
+            html::activate(ctx, page, node)?;
         }
         Ok(left)
     }
@@ -2466,6 +2504,14 @@ impl ScriptHost for Page {
         _: String,
     ) -> JsResult<JsValue> {
         fonts::load(ctx, page, &font)
+    }
+
+    fn htmlformelement_submit(
+        ctx: &mut Context,
+        page: &Rc<RefCell<Self>>,
+        this: H<host::HTMLFormElement>,
+    ) -> JsResult<()> {
+        html::submit(ctx, page, this)
     }
 
     fn htmlformelement_requestsubmit(
@@ -4012,64 +4058,65 @@ impl ScriptHost for Page {
 
     fn subtlecrypto_derivekey(
         ctx: &mut Context,
-        _: &Rc<RefCell<Self>>,
+        page: &Rc<RefCell<Self>>,
         _: H<host::SubtleCrypto>,
-        _: JsValue,
-        _: JsValue,
-        _: JsValue,
-        _: JsValue,
-        _: JsValue,
+        algorithm: JsValue,
+        key: H<host::CryptoKey>,
+        made: JsValue,
+        extractable: bool,
+        usages: Vec<String>,
     ) -> JsResult<JsValue> {
-        subtle::refuse(ctx)
+        subtle::derive_key(ctx, page, &algorithm, key, &made, extractable, &usages)
     }
 
     fn subtlecrypto_encrypt(
         ctx: &mut Context,
-        _: &Rc<RefCell<Self>>,
+        page: &Rc<RefCell<Self>>,
         _: H<host::SubtleCrypto>,
-        _: JsValue,
-        _: JsValue,
-        _: JsValue,
+        algorithm: JsValue,
+        key: H<host::CryptoKey>,
+        data: rt::Bytes,
     ) -> JsResult<JsValue> {
-        subtle::refuse(ctx)
+        subtle::encrypt(ctx, page, &algorithm, key, &data.0)
     }
 
     fn subtlecrypto_decrypt(
         ctx: &mut Context,
-        _: &Rc<RefCell<Self>>,
+        page: &Rc<RefCell<Self>>,
         _: H<host::SubtleCrypto>,
-        _: JsValue,
-        _: JsValue,
-        _: JsValue,
+        algorithm: JsValue,
+        key: H<host::CryptoKey>,
+        data: rt::Bytes,
     ) -> JsResult<JsValue> {
-        subtle::refuse(ctx)
+        subtle::decrypt(ctx, page, &algorithm, key, &data.0)
     }
 
     fn subtlecrypto_wrapkey(
         ctx: &mut Context,
-        _: &Rc<RefCell<Self>>,
+        page: &Rc<RefCell<Self>>,
         _: H<host::SubtleCrypto>,
-        _: JsValue,
-        _: JsValue,
-        _: JsValue,
-        _: JsValue,
+        format: String,
+        key: H<host::CryptoKey>,
+        with: H<host::CryptoKey>,
+        algorithm: JsValue,
     ) -> JsResult<JsValue> {
-        subtle::refuse(ctx)
+        subtle::wrap(ctx, page, &format, key, with, &algorithm)
     }
 
     fn subtlecrypto_unwrapkey(
         ctx: &mut Context,
-        _: &Rc<RefCell<Self>>,
+        page: &Rc<RefCell<Self>>,
         _: H<host::SubtleCrypto>,
-        _: JsValue,
-        _: JsValue,
-        _: JsValue,
-        _: JsValue,
-        _: JsValue,
-        _: JsValue,
-        _: JsValue,
+        format: String,
+        hidden: rt::Bytes,
+        with: H<host::CryptoKey>,
+        algorithm: JsValue,
+        of: JsValue,
+        extractable: bool,
+        usages: Vec<String>,
     ) -> JsResult<JsValue> {
-        subtle::refuse(ctx)
+        let of = (&of, extractable, usages.as_slice());
+        subtle::unwrap(ctx, page, &format, &hidden.0, (with, &algorithm), of)
     }
 
     fn textencoder_encodeinto(

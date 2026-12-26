@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use px_css::script::Declarations;
 use px_css::scripted::{Keyframe, Scripted};
-use px_dom::form::{Flaw, Kind, Sent};
+use px_dom::form::{Flaw, Kind, Sent, Submission};
 use px_dom::{Node, NodeId};
 use px_ipc::page::PageId;
 use px_layout::geom::{Au, LogicalSize, px};
@@ -91,6 +91,9 @@ pub struct Place<'a> {
     pub origin: Option<&'a String>,
     pub within: Option<&'a px_ipc::page::Within>,
     pub opened: Option<&'a str>,
+    /// Who opened its window, by which number, when the two may do with each other what they
+    /// like.
+    pub near: Option<(PageId, u32)>,
     pub is_worker: bool,
 }
 
@@ -144,6 +147,14 @@ impl Scripts {
             let of = place.within.and_then(|w| w.of);
             if let Some((around, frame)) = of.and_then(|of| kin::around(&means.kin, of)) {
                 host.is_within(around, Some(frame));
+            }
+            if !live.beside.is_empty() {
+                host.are_beside(live.beside.clone());
+            }
+            if let Some((by, window)) = place.near
+                && let Some(by) = kin::scripts_of(&means.kin, by)
+            {
+                host.is_opened_by(by, Some(window));
             }
             if let Some(page) = live.page {
                 kin::has_scripts(&means.kin, page, host.around());
@@ -1070,6 +1081,27 @@ impl Outside for Around {
         })
     }
 
+    fn sent_by(&mut self, button: NodeId) -> Option<NodeId> {
+        self.page(None, |p| {
+            let control = p.controls()?.forms().get(button)?;
+            control
+                .form
+                .filter(|_| !control.disabled && control.kind.submits())
+        })
+    }
+
+    fn submission(
+        &mut self,
+        form: NodeId,
+        by: Option<NodeId>,
+        sent: Vec<(String, Sent)>,
+    ) -> Option<Submission> {
+        self.page(None, |p| {
+            let forms = p.controls()?.forms();
+            forms.submission_with(form, by, (0, 0), |_| sent)
+        })
+    }
+
     fn made(&mut self, address: String, what: Option<(String, Arc<[u8]>)>) {
         self.page((), |p| {
             if let Some(what) = what {
@@ -1087,6 +1119,15 @@ impl Outside for Around {
     fn blank(&mut self, frame: NodeId, around: Vec<Option<u32>>, early: bool) -> Option<Blank> {
         let of = (frame, early);
         self.page(None, |p| kin::blank(p, &self.2, &self.1, of, around))
+    }
+
+    fn scripts_of(&mut self, page: u64) -> Option<u32> {
+        kin::scripts_of(&self.1.kin, PageId(page))
+    }
+
+    fn blank_window(&mut self, number: u32, name: &str, by: u32) -> Option<u32> {
+        let of = (number, name);
+        self.page(None, |p| kin::blank_window(p, &self.2, &self.1, of, by))
     }
 
     fn reads_as(&mut self, quirks: bool) {

@@ -69,6 +69,7 @@ lets one site see another's cookies (build-spec, Appendix A).
 5. **No cookie outlives 400 days** (RFC 6265bis 5.5), whatever it asks for. `Expires`
    is read by that document's one forgiving algorithm; a date it cannot read makes a
    session cookie, which is forgotten sooner than asked and never later.
+   Since ADR 128 also only when the reader has done something on that site.
 6. **One window owns the profile.** A lock on a file in it says so. A second one, a
    profile that cannot be opened and a profile from a newer version all run without
    one: nothing is remembered, and nothing of it is touched.
@@ -76,7 +77,13 @@ lets one site see another's cookies (build-spec, Appendix A).
    redirected through three sites reads and sets each one's cookies in that one's own
    partition, as it would had the reader gone there. `SameSite` still goes by who sent
    the reader: `Strict` only from the site itself or the address bar, `Lax` with a link
-   but not with another site's `POST`.
+   but not with another site's `POST`. A cookie of which its site said nothing counts as
+   `Lax`, and for its first two minutes goes along with such a form as well (since
+   2026-12-26): that is how a bank gives the reader back to a shop, and many shops do not
+   say what they would need. Chromium has the same exception and the same two minutes.
+   A cookie that is read from the disk has none. The price: for those two minutes another
+   site's form can act as the reader at a site that protects itself in no way at all.
+   Firefox and Safari have no such default and send these cookies always.
 8. **The directory is the user's alone**: mode 0700 on Linux; on Windows it is under
    the user's local application data, which the system keeps to that user.
 

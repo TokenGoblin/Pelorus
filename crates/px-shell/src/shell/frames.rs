@@ -17,8 +17,8 @@ use std::sync::Arc;
 
 use px_ipc::gpu::Bounded;
 use px_ipc::page::{
-    Focus, FrameNo, FrameSaid, Input, Inside, Keys, MAX_CHUNK_BYTES, PageId, Pixels, Placed, Raw,
-    Shown, ToPage, UrlText, Whom, Within, Work,
+    Beside, Focus, FrameNo, FrameSaid, Input, Inside, Keys, MAX_CHUNK_BYTES, PageId, Pixels,
+    Placed, Raw, ShortText, Shown, ToPage, UrlText, Whom, Within, Work,
 };
 use px_net::browse::{Ask, Frame, Source};
 use px_net::transport::Cancel;
@@ -684,7 +684,7 @@ impl Shell {
     fn arrive_in(&mut self, page: DocId, frame: FrameNo, arrived: Arrived) {
         let id = self.new_doc_id();
         let top = self.root_of(page);
-        let Some((home, tab)) = self.docs.get(&top).map(|t| {
+        let Some((home, tab, group)) = self.docs.get(&top).map(|t| {
             let of = |s: Option<&Arc<Source>>| s.and_then(|s| s.origin());
             let (own, whole) = (of(arrived.from.as_ref()), of(t.from.as_ref()));
             let works = matches!(arrived.opening.shown, Shown::Work { .. });
@@ -697,7 +697,7 @@ impl Shell {
                 // Of an origin that is nobody else's.
                 None => format!("{}|#{}", t.site, id.0),
             };
-            (site, t.tab)
+            (site, t.tab, t.group)
         }) else {
             return;
         };
@@ -749,14 +749,16 @@ impl Shell {
             fragment: fragment.clone(),
             ..Target::web(&u)
         });
-        let home = arrived.home(tab.0);
+        let home = arrived.home(group);
         let (body, more) = (arrived.body.clone(), arrived.more);
         let mut doc = Doc::new(tab, arrived, load);
         doc.inside = Some((page, frame));
+        doc.group = group;
         doc.at = at;
         doc.ended = None;
         self.docs.insert(id, doc);
         self.pages.open(id.page(), &home, opening);
+        self.tell_beside(page);
         self.tell_looks();
         self.place(id, None, fragment);
         self.send_body(id, &body, !more);
@@ -973,6 +975,68 @@ impl Shell {
             of: UrlText::truncated(own.unwrap_or_else(|| "null".to_owned())),
             data,
         });
+    }
+
+    /// Tell the pages in the frames of a tab which of their own origin are beside them. The
+    /// fields for a card's number are such: each is a frame of the company that takes the
+    /// payment, and they find each other by way of the shop's page.
+    pub(super) fn tell_beside(&mut self, page: DocId) {
+        let top = self.root_of(page);
+        for d in self.tree_of(top) {
+            let up = |d: &DocId| self.docs.get(d)?.inside.map(|(d, _)| d);
+            let around: Vec<DocId> = std::iter::successors(up(&d), up).collect();
+            for (n, of) in around.into_iter().enumerate() {
+                let Ok(n) = u8::try_from(n + 1) else { break };
+                let all = self.those_beside(d, of);
+                let told = self.docs.get(&d).and_then(|d| d.beside.get(&n));
+                if told.map_or(all.is_empty(), |t| *t == all) {
+                    continue;
+                }
+                let page = d.page();
+                if let Some(d) = self.docs.get_mut(&d) {
+                    d.beside.insert(n, all.clone());
+                }
+                let all = Bounded::truncated(all);
+                self.pages.tell(ToPage::Beside {
+                    page,
+                    around: n,
+                    all,
+                });
+            }
+        }
+    }
+
+    /// The pages in the frames of `of` that `to` may reach into, as it knows them.
+    fn those_beside(&mut self, to: DocId, of: DocId) -> Vec<Beside> {
+        let Some(d) = self.docs.get(&of) else {
+            return Vec::new();
+        };
+        let all: Vec<(DocId, ShortText)> = d
+            .frames
+            .values()
+            .filter(|n| !matches!(n.said.inside, Inside::Work(_)))
+            .filter_map(|n| {
+                let comes = n.coming.as_ref().and_then(|c| c.doc);
+                Some((n.shown.or(comes)?, n.said.name.clone()))
+            })
+            .collect();
+        let mut out = Vec::new();
+        for (d, name) in all {
+            if d != to && !self.are_near(d, to) {
+                continue;
+            }
+            let known = match self.known_as(d, to).filter(|_| d != to) {
+                None => None,
+                Some(Whom::Known(n)) => Some(n),
+                Some(_) => continue,
+            };
+            out.push(Beside {
+                page: d.page(),
+                known,
+                name,
+            });
+        }
+        out
     }
 
     /// How `to` knows the page `by`.

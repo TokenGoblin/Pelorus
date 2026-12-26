@@ -16,18 +16,12 @@
 //!
 //! # What the filter does, and what it deliberately does not
 //!
-//! Phase 2 is "permissive but real" (build-spec §9); Phase 17 tightens it. The
-//! filter installed here denies a small set of syscalls that a renderer has no
-//! business making and that are the classic escape and privilege-escalation
-//! primitives. It is an explicit deny-list, which is the *weaker* shape — a
-//! real sandbox is an allow-list, and Phase 17 owes one.
-//!
-//! Saying that plainly matters more than the filter does. A deny-list that
-//! reads as thorough is how a sandbox comes to be trusted for more than it
-//! delivers, and this crate's rule is that a mechanism is named for what it
-//! is. What this buys today is that the boundary exists, is applied on every
-//! launch, and fails closed — so Phase 17 tightens a filter that is already
-//! load-bearing rather than introducing one nothing was written against.
+//! It is there from the process's first instruction on, when the loader has files to open, so
+//! it is a list of what is refused, and a short one: the calls that a program that reads pages
+//! has no business making and that are the classic ways out and up. A list of that kind is the
+//! weaker shape. The real one is a list of what is allowed, which the process puts on top of
+//! this when it has started and before it reads a byte (`allow_linux`, ADR 129), and which the
+//! kernel is asked about from outside.
 
 use crate::{MemoryLimit, Policy, PolicyError, Rung};
 
@@ -45,25 +39,25 @@ const SECCOMP_MODE_FILTER: i32 = 2;
 // BPF instruction classes and operations, from `linux/bpf_common.h`. Declared
 // rather than imported: `libc` does not expose the BPF assembler constants,
 // and these are stable kernel ABI.
-const BPF_LD: u16 = 0x00;
-const BPF_W: u16 = 0x00;
-const BPF_ABS: u16 = 0x20;
-const BPF_JMP: u16 = 0x05;
-const BPF_JEQ: u16 = 0x10;
-const BPF_K: u16 = 0x00;
-const BPF_RET: u16 = 0x06;
+pub(crate) const BPF_LD: u16 = 0x00;
+pub(crate) const BPF_W: u16 = 0x00;
+pub(crate) const BPF_ABS: u16 = 0x20;
+pub(crate) const BPF_JMP: u16 = 0x05;
+pub(crate) const BPF_JEQ: u16 = 0x10;
+pub(crate) const BPF_K: u16 = 0x00;
+pub(crate) const BPF_RET: u16 = 0x06;
 
 /// `seccomp_data.nr` — the syscall number — is at offset 0.
-const SECCOMP_DATA_NR_OFFSET: u32 = 0;
+pub(crate) const SECCOMP_DATA_NR_OFFSET: u32 = 0;
 /// `seccomp_data.arch` is at offset 4.
-const SECCOMP_DATA_ARCH_OFFSET: u32 = 4;
+pub(crate) const SECCOMP_DATA_ARCH_OFFSET: u32 = 4;
 
 /// Return actions, from `linux/seccomp.h`.
-const SECCOMP_RET_KILL_PROCESS: u32 = 0x8000_0000;
-const SECCOMP_RET_ERRNO: u32 = 0x0005_0000;
-const SECCOMP_RET_ALLOW: u32 = 0x7fff_0000;
+pub(crate) const SECCOMP_RET_KILL_PROCESS: u32 = 0x8000_0000;
+pub(crate) const SECCOMP_RET_ERRNO: u32 = 0x0005_0000;
+pub(crate) const SECCOMP_RET_ALLOW: u32 = 0x7fff_0000;
 /// `EPERM`, returned to the denied caller rather than killing it.
-const EPERM: u32 = 1;
+pub(crate) const EPERM: u32 = 1;
 
 /// `AUDIT_ARCH_*` for the architectures this is built for.
 ///
@@ -73,9 +67,9 @@ const EPERM: u32 = 1;
 /// through a different ABI — the x32 and i386-on-x86_64 case — where the same
 /// number names a different call.
 #[cfg(target_arch = "x86_64")]
-const AUDIT_ARCH: u32 = 0xc000_003e;
+pub(crate) const AUDIT_ARCH: u32 = 0xc000_003e;
 #[cfg(target_arch = "aarch64")]
-const AUDIT_ARCH: u32 = 0xc000_00b7;
+pub(crate) const AUDIT_ARCH: u32 = 0xc000_00b7;
 
 /// Syscalls a content process must never make.
 ///
@@ -165,7 +159,7 @@ struct SockFprog {
     filter: *const SockFilter,
 }
 
-const fn stmt(code: u16, k: u32) -> SockFilter {
+pub(crate) const fn stmt(code: u16, k: u32) -> SockFilter {
     SockFilter {
         code,
         jt: 0,
@@ -174,7 +168,7 @@ const fn stmt(code: u16, k: u32) -> SockFilter {
     }
 }
 
-const fn jump(code: u16, k: u32, jt: u8, jf: u8) -> SockFilter {
+pub(crate) const fn jump(code: u16, k: u32, jt: u8, jf: u8) -> SockFilter {
     SockFilter { code, jt, jf, k }
 }
 

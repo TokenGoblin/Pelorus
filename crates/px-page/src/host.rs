@@ -31,6 +31,8 @@ pub struct Host {
     entropy: Option<Entropy>,
     asker: Option<Asker>,
     ahead: Ahead,
+    /// Who made the page that is opened next, which that is, and for which window.
+    near: Option<(PageId, PageId, u32)>,
     /// Whether the window is in another process, and what the reader does comes from there.
     apart: bool,
     /// When the pages began with a press that is not over yet.
@@ -158,12 +160,19 @@ impl Host {
             let means = self.means(page);
             let of = opening.within.as_ref().and_then(|w| w.of);
             let made = of.and_then(|of| crate::kin::taken(&self.kin, of));
+            let near = self.near.take().filter(|n| n.1 == page);
+            let near = near.map(|(by, _, number)| (by, number));
+            let made = made.or_else(|| {
+                let (by, number) = near?;
+                crate::kin::taken_window(&self.kin, by, number)
+            });
             if let Some(of) = of {
                 // One that has none needs its scripts now that somebody may ask for them.
                 together(&mut self.pages, of.0, &mut View::has_kin);
                 crate::kin::has_come(&self.kin, page, of);
             }
             let mut view = View::new(page, opening, primary, means);
+            view.is_near(near);
             if let Some(made) = made {
                 let mut made = Some(made);
                 self.pages.values_mut().for_each(View::lend);
@@ -207,6 +216,14 @@ impl Host {
             ToPage::Head { page, need, head } => on(page, &mut |v| v.head(need, *head.clone())),
             ToPage::Missing { page, need } => on(page, &mut |v| v.missing(need)),
             ToPage::Framed { page, frame } => on(page, &mut |v| v.frame_came(frame)),
+            ToPage::Near {
+                page,
+                opens,
+                number,
+            } => self.near = Some((page, opens, number)),
+            ToPage::Beside { page, around, all } => on(page, &mut |v| {
+                v.are_beside(around, all.as_slice());
+            }),
             ToPage::Closed { page, whom } => on(page, &mut |v| v.window_closed(whom)),
             ToPage::Posted {
                 page,

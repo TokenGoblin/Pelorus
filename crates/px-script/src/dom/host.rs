@@ -6234,8 +6234,6 @@ pub trait HTMLFormElementHost: HTMLElementHost {
     fn anonymous_getter(&mut self, this: rt::Handle<HTMLFormElement>, index: u32) -> rt::HostResult<rt::Handle<Element>>;
     /// Special operation: getter.
     fn anonymous_getter_2(&mut self, this: rt::Handle<HTMLFormElement>, name: DOMString) -> rt::HostResult<::std::option::Option<RadioNodeListOrElement>>;
-    /// Operation.
-    fn submit(&mut self, this: rt::Handle<HTMLFormElement>) -> rt::HostResult<()>;
 }
 
 /// Interface `HTMLLabelElement`, exposed in Window.
@@ -8671,7 +8669,7 @@ pub trait FramedWindowHost {
     /// Getter for `parent`.
     fn parent(&mut self, this: rt::Handle<FramedWindow>) -> rt::HostResult<::std::option::Option<WindowOrFramedWindow>>;
     /// Getter for `opener`.
-    fn opener(&mut self, this: rt::Handle<FramedWindow>) -> rt::HostResult<::std::option::Option<rt::Handle<FramedWindow>>>;
+    fn opener(&mut self, this: rt::Handle<FramedWindow>) -> rt::HostResult<::std::option::Option<WindowOrFramedWindow>>;
     /// Getter for `closed`.
     fn closed(&mut self, this: rt::Handle<FramedWindow>) -> rt::HostResult<bool>;
     /// Getter for `length`.
@@ -8702,8 +8700,42 @@ pub trait FramedLocationHost {
     fn href(&mut self, this: rt::Handle<FramedLocation>) -> rt::HostResult<USVString>;
     /// Setter for `href`.
     fn set_href(&mut self, this: rt::Handle<FramedLocation>, value: USVString) -> rt::HostResult<()>;
+    /// Getter for `origin`.
+    fn origin(&mut self, this: rt::Handle<FramedLocation>) -> rt::HostResult<USVString>;
+    /// Getter for `protocol`.
+    fn protocol(&mut self, this: rt::Handle<FramedLocation>) -> rt::HostResult<USVString>;
+    /// Setter for `protocol`.
+    fn set_protocol(&mut self, this: rt::Handle<FramedLocation>, value: USVString) -> rt::HostResult<()>;
+    /// Getter for `host`.
+    fn host(&mut self, this: rt::Handle<FramedLocation>) -> rt::HostResult<USVString>;
+    /// Setter for `host`.
+    fn set_host(&mut self, this: rt::Handle<FramedLocation>, value: USVString) -> rt::HostResult<()>;
+    /// Getter for `hostname`.
+    fn hostname(&mut self, this: rt::Handle<FramedLocation>) -> rt::HostResult<USVString>;
+    /// Setter for `hostname`.
+    fn set_hostname(&mut self, this: rt::Handle<FramedLocation>, value: USVString) -> rt::HostResult<()>;
+    /// Getter for `port`.
+    fn port(&mut self, this: rt::Handle<FramedLocation>) -> rt::HostResult<USVString>;
+    /// Setter for `port`.
+    fn set_port(&mut self, this: rt::Handle<FramedLocation>, value: USVString) -> rt::HostResult<()>;
+    /// Getter for `pathname`.
+    fn pathname(&mut self, this: rt::Handle<FramedLocation>) -> rt::HostResult<USVString>;
+    /// Setter for `pathname`.
+    fn set_pathname(&mut self, this: rt::Handle<FramedLocation>, value: USVString) -> rt::HostResult<()>;
+    /// Getter for `search`.
+    fn search(&mut self, this: rt::Handle<FramedLocation>) -> rt::HostResult<USVString>;
+    /// Setter for `search`.
+    fn set_search(&mut self, this: rt::Handle<FramedLocation>, value: USVString) -> rt::HostResult<()>;
+    /// Getter for `hash`.
+    fn hash(&mut self, this: rt::Handle<FramedLocation>) -> rt::HostResult<USVString>;
+    /// Setter for `hash`.
+    fn set_hash(&mut self, this: rt::Handle<FramedLocation>, value: USVString) -> rt::HostResult<()>;
+    /// Operation.
+    fn assign(&mut self, this: rt::Handle<FramedLocation>, url: USVString) -> rt::HostResult<()>;
     /// Operation.
     fn replace(&mut self, this: rt::Handle<FramedLocation>, url: USVString) -> rt::HostResult<()>;
+    /// Operation.
+    fn reload(&mut self, this: rt::Handle<FramedLocation>) -> rt::HostResult<()>;
 }
 
 /// Interface `Performance`, exposed in Window.

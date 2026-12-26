@@ -514,6 +514,51 @@ fn a_menu_says_what_can_be_done_with_what_is_pressed() {
     assert_eq!(p.chosen(), "aaaa bbbb");
 }
 
+/// Where a link goes is shown before the reader goes there, as the window would go: what a page
+/// writes on it, or does as it is pressed, is another matter.
+#[test]
+fn where_a_link_leads_is_seen_before() {
+    let mut p = open(
+        "leads",
+        "<p><a href='https://bank.example.else.test/a/../b'>bank.example</a></p>\
+         <p><a href='javascript:void 0'>aaaa</a> <a>bbbb</a></p>\
+         <p><a href=first.html>cccc</a></p>",
+    );
+    let said = |p: &Window| {
+        let shown = p.s.chrome().leads();
+        shown.map(|s| {
+            s.segments
+                .iter()
+                .map(|s| s.text.as_str())
+                .collect::<String>()
+        })
+    };
+    assert_eq!(said(&p), None);
+    p.pointer(20, 10, PointerKind::Move, false);
+    assert_eq!(said(&p).as_deref(), Some("bank.example.else.test/b"));
+    let own = &p.s.chrome().leads().expect("it").segments[1];
+    assert_eq!(own.text, "else.test");
+    // One that leads nowhere, and one that is none.
+    for y in 0..80 {
+        p.pointer(20, y, PointerKind::Move, false);
+        let said = said(&p).unwrap_or_default();
+        assert!(!said.contains("javascript"), "{said}");
+    }
+    p.pointer(300, 200, PointerKind::Move, false);
+    assert_eq!(said(&p), None);
+    // The keyboard comes to one.
+    p.key(Key::Tab, false, false);
+    assert_eq!(said(&p).as_deref(), Some("bank.example.else.test/b"));
+    p.key(Key::Tab, false, false);
+    assert_eq!(said(&p), None);
+    p.key(Key::Tab, false, false);
+    assert!(said(&p).is_some_and(|s| s.ends_with("/first.html")));
+    // Another page has none of it.
+    p.s.apply(px_ui::input::AppRequest::NewTab);
+    p.s.frame().unwrap();
+    assert_eq!(said(&p), None);
+}
+
 /// The key for a menu, and Shift with F10, have the menu of what has the keyboard, below it.
 #[test]
 fn a_menu_can_be_had_from_the_keyboard() {

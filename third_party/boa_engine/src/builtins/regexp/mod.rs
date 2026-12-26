@@ -65,6 +65,44 @@ impl RegExp {
     }
 }
 
+/// The units of a pattern without `u` and `v`, with `\uD83D` as the unit that it stands for.
+///
+/// `regress` makes one character of `\uD83D\uDE00` whatever the flags are. Without those two
+/// it is two, as the string that is searched is: the pattern would find nothing, and
+/// `[\uD83C\uDFFB-\uDFFF]` be a range from high to low. Names of groups are left alone, as
+/// there it is one character.
+fn high_surrogates_as_they_are(units: &[u32]) -> Vec<u32> {
+    let is = |at: &[u32], text: &str| {
+        text.chars().zip(at).filter(|(a, b)| u32::from(*a) == **b).count() == text.len()
+    };
+    let mut out = Vec::with_capacity(units.len());
+    let mut rest = units;
+    while let Some((&first, after)) = rest.split_first() {
+        let begins = |t: &str| is(rest, t);
+        let mut n = 1;
+        if (begins("(?<") && !begins("(?<=") && !begins("(?<!")) || begins("\\k<") {
+            let end = rest.iter().position(|&u| u == u32::from('>'));
+            n = end.map_or(rest.len(), |i| i + 1);
+        } else if first == u32::from('\\') {
+            n = 2.min(rest.len());
+            let hex = after.first().filter(|&&u| u == u32::from('u'));
+            let hex = hex.and_then(|_| after.get(1..5));
+            let value = hex.and_then(|h| {
+                let digit = |v: u32, &u: &u32| Some(v * 16 + char::from_u32(u)?.to_digit(16)?);
+                h.iter().try_fold(0, digit)
+            });
+            if let Some(high @ 0xD800..=0xDBFF) = value {
+                out.push(high);
+                rest = &rest[6..];
+                continue;
+            }
+        }
+        out.extend_from_slice(&rest[..n]);
+        rest = &rest[n..];
+    }
+    out
+}
+
 impl IntrinsicObject for RegExp {
     fn init(realm: &Realm) {
         let get_species = BuiltInBuilder::callable(realm, Self::get_species)
@@ -398,7 +436,8 @@ impl RegExp {
                     CodePoint::UnpairedSurrogate(s) => vec![u32::from(s)],
                 }
             });
-            Regex::from_unicode(utf16_units, Flags::from(flags)).map_err(|error| {
+            let utf16_units = high_surrogates_as_they_are(&utf16_units.collect::<Vec<_>>());
+            Regex::from_unicode(utf16_units.into_iter(), Flags::from(flags)).map_err(|error| {
                 JsNativeError::syntax()
                     .with_message(format!("failed to create matcher: {}", error.text))
             })?

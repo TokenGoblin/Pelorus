@@ -121,6 +121,7 @@ struct Told {
     title: String,
     scrolled: Scrolled,
     cursor: Option<Cursor>,
+    leads: Option<String>,
     typing: Option<(i32, i32, i32)>,
     selected: (bool, Option<String>),
     found: Option<px_ipc::page::Found>,
@@ -309,6 +310,23 @@ impl View {
             hearing: None,
             onward: None,
         }
+    }
+
+    /// These are in frames of the page so many around it.
+    pub(crate) fn are_beside(&mut self, around: u8, all: &[px_ipc::page::Beside]) {
+        let all = all.iter().map(|b| px_script::Beside {
+            page: b.page.0,
+            known: b.known,
+            name: b.name.as_str().to_owned(),
+        });
+        self.live.beside.insert(around, all.collect());
+        let all = self.live.beside.clone();
+        self.with_scripts(|h| h.are_beside(all));
+    }
+
+    /// It is in the window that a page of its origin opened by this number.
+    pub(crate) fn is_near(&mut self, to: Option<(PageId, u32)>) {
+        self.load.near = to;
     }
 
     /// The page that a script made in a frame of another before the window knew of it.
@@ -1137,7 +1155,10 @@ impl View {
         } else if within.is_some_and(|w| w.name.as_str() == name) {
             Whom::Own
         } else {
+            // A script that sends a form to one has often just made it.
+            self.see_to_frames();
             if let Some(frame) = self.live.frames.named(name) {
+                self.make_known(frame);
                 return Whom::Frame(frame);
             }
             // Shops open an empty one and send a form there.
@@ -1384,6 +1405,21 @@ impl View {
         if self.load.within.is_some() && !moved {
             self.out.push(FromPage::Unscrolled { page: self.id, by });
         }
+    }
+
+    /// Where the link goes that the pointer is on, or that the keyboard was brought to.
+    fn leads(&mut self) -> Option<String> {
+        let mut link = self.hover.as_ref();
+        let keyed;
+        if link.is_none() {
+            let has = self.fill(|f, _| f.focus()).flatten();
+            let node = has.filter(|f| f.visible)?.node;
+            keyed = self.live.laid.as_ref()?.link(node)?.clone();
+            link = Some(&keyed);
+        }
+        let to = link.map(|l| l.href.as_str());
+        to.filter(|to| !crate::load::is_script(to))
+            .map(str::to_string)
     }
 
     /// Whether anything can be scrolled from here.
@@ -1965,6 +2001,12 @@ impl View {
             self.told.cursor = Some(self.cursor);
             let cursor = self.cursor;
             self.out.push(FromPage::Cursor { page, cursor });
+        }
+        let leads = self.leads();
+        if self.told.leads != leads {
+            let to = leads.clone().and_then(|t| UrlText::new(t).ok());
+            self.told.leads = leads;
+            self.out.push(FromPage::Leads { page, to });
         }
         let caret = self.fill(|f, at| {
             // An input method is not to hear what nobody is to see.

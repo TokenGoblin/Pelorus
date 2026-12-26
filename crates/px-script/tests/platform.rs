@@ -251,11 +251,11 @@ fn a_page_puts_off_work() {
     p.run(
         "var log = []; let c = new AbortController, late = new AbortController; \
          scheduler.postTask(() => { log.push('a'); return 1 }).then(v => log.push(v)); \
-         scheduler.postTask(async () => 2, {delay: 20, priority: 'background'}).then(v => log.push(v)); \
+         scheduler.postTask(async () => 2, {delay: 400, priority: 'background'}).then(v => log.push(v)); \
          scheduler.postTask(() => { throw 3 }).catch(e => log.push(e)); \
          c.abort('no'); \
          scheduler.postTask(() => log.push('never'), {signal: c.signal}).catch(e => log.push(e)); \
-         scheduler.postTask(() => log.push('never'), {delay: 10, signal: late.signal}).catch(e => log.push(e.name)); \
+         scheduler.postTask(() => log.push('never'), {delay: 200, signal: late.signal}).catch(e => log.push(e.name)); \
          late.abort(); \
          (async () => { log.push('b'); await scheduler.yield(); log.push('c') })(); \
          scheduler.postTask(5).catch(e => log.push(e.name))",

@@ -13,6 +13,7 @@ use px_ui::tabs::TabId;
 
 use super::pages::DocId;
 use super::{Shell, Trip};
+use crate::arrive::{Arrived, Near};
 use crate::nav::Location;
 
 /// The most windows that one page has to do with at a time.
@@ -46,9 +47,14 @@ impl Shell {
             "about:blank" => Some(Location::blank().into()),
             address => self.link_target(by, address),
         };
-        let to = to
-            .filter(|_| may && room)
-            .and_then(|at| self.send_beside(by, Trip::from_page(at, by)));
+        let own = self.empty_for(by, number, address).map(Box::new);
+        let to = to.filter(|_| may && room).and_then(|at| {
+            let trip = Trip {
+                own,
+                ..Trip::from_page(at, by)
+            };
+            self.send_beside(by, trip)
+        });
         let tab = to.and_then(|id| self.tabs.iter_mut().find(|t| t.id == id));
         let Some(tab) = tab else {
             return self.tell_window_closed(by, Whom::Opened(number));
@@ -58,6 +64,37 @@ impl Shell {
         if let Some(d) = self.docs.get_mut(&by) {
             d.opened.extend(to.map(|id| (number, id)));
         }
+    }
+
+    /// The empty page that `by` made for the window that it opens: it is of its origin, goes into
+    /// its process, and keeps what it keeps where that one does.
+    fn empty_for(&self, by: DocId, number: u32, address: &str) -> Option<Arrived> {
+        let d = self.docs.get(&by).filter(|_| address == "about:blank")?;
+        let from = d.from.as_ref().filter(|f| f.origin().is_some())?;
+        let page = Arrived::written(from.emptied(), d.base.clone(), "");
+        Some(Arrived {
+            site: d.site.clone(),
+            near: Some(Near {
+                by: by.page(),
+                number,
+                group: d.group,
+            }),
+            ..page
+        })
+    }
+
+    /// Who has opened the window that a page comes into, when that is of its origin and keeps
+    /// what it keeps in the same place: then the two may reach into each other.
+    pub(super) fn near_in(&self, tab: usize, page: &Arrived) -> Option<Near> {
+        let opened = self.tabs.get(tab)?.opened.as_ref()?;
+        let d = self.docs.get(&opened.by)?;
+        let own = page.from.as_ref()?.origin()?;
+        let is_like = d.from.as_ref()?.origin()? == own && d.site == page.site;
+        (is_like && !page.failed).then(|| Near {
+            by: opened.by.page(),
+            number: opened.number,
+            group: d.group,
+        })
     }
 
     /// The pages that wait for each other: what one says the other is to hear at once.
@@ -76,7 +113,12 @@ impl Shell {
     /// closed by a page.
     pub(super) fn close_for(&mut self, by: DocId, whom: Whom) {
         let tab = match whom {
-            Whom::Own => self.tabs.iter().find(|t| t.doc == Some(by)).map(|t| t.id),
+            // Also one that has had enough before it could be seen.
+            Whom::Own => {
+                let comes = |t: &super::TabState| t.loading.as_ref()?.doc;
+                let is = |t: &&super::TabState| t.doc == Some(by) || comes(t) == Some(by);
+                self.tabs.iter().find(is).map(|t| t.id)
+            }
             Whom::Opened(n) => {
                 let d = self.docs.get(&by);
                 d.and_then(|d| d.opened.get(&n)).copied()

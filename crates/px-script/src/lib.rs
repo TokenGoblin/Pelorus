@@ -25,6 +25,7 @@ mod intl;
 pub mod pattern;
 pub mod queue;
 mod runtime;
+mod secret;
 pub mod watch;
 
 #[cfg(feature = "testing")]
@@ -51,10 +52,10 @@ pub mod canvas {
 }
 
 pub use dom::{
-    Animated, Answer, AnswerKind, Ask, Asked, Began, Blank, Boxed, Cached, Carried, Carry, Deleted,
-    Edit, Fired, Held, Holds, How, Import, Keyframe, LockThere, LockWish, Look, Member, Outside,
-    Pace, PageOptions, Parts, Pseudo, Redirect, Referrer, ScriptKind, SheetOf, SheetText, Shelf,
-    Sight, Stand, Stores, Stride, Target, Wants, Whom, Within, Word, Worked, Writing,
+    Animated, Answer, AnswerKind, Ask, Asked, Began, Beside, Blank, Boxed, Cached, Carried, Carry,
+    Deleted, Edit, Fired, Held, Holds, How, Import, Keyframe, LockThere, LockWish, Look, Member,
+    Outside, Pace, PageOptions, Parts, Pseudo, Redirect, Referrer, ScriptKind, SheetOf, SheetText,
+    Shelf, Sight, Stand, Stores, Stride, Target, Wants, Whom, Within, Word, Worked, Writing,
     kind_of_script,
 };
 pub use queue::TerminateReason;

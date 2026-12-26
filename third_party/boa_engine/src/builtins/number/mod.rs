@@ -339,93 +339,6 @@ impl Number {
         }
     }
 
-    /// `flt_str_to_exp` - used in `to_precision`
-    ///
-    /// This function traverses a string representing a number,
-    /// returning the floored log10 of this number.
-    fn flt_str_to_exp(flt: &str) -> i32 {
-        let mut non_zero_encountered = false;
-        let mut dot_encountered = false;
-        for (i, c) in flt.chars().enumerate() {
-            if c == '.' {
-                if non_zero_encountered {
-                    return (i as i32) - 1;
-                }
-                dot_encountered = true;
-            } else if c != '0' {
-                if dot_encountered {
-                    return 1 - (i as i32);
-                }
-                non_zero_encountered = true;
-            }
-        }
-        (flt.len() as i32) - 1
-    }
-
-    /// `round_to_precision` - used in `to_precision`
-    ///
-    /// This procedure has two roles:
-    /// - If there are enough or more than enough digits in the
-    ///   string to show the required precision, the number
-    ///   represented by these digits is rounded using string
-    ///   manipulation.
-    /// - Else, zeroes are appended to the string.
-    /// - Additionally, sometimes the exponent was wrongly computed and
-    ///   while up-rounding we find that we need an extra digit. When this
-    ///   happens, we return true so that the calling context can adjust
-    ///   the exponent. The string is kept at an exact length of `precision`.
-    ///
-    /// When this procedure returns, `digits` is exactly `precision` long.
-    fn round_to_precision(digits: &mut String, precision: usize) -> bool {
-        if digits.len() > precision {
-            let to_round = digits.split_off(precision);
-            let mut digit = digits
-                .pop()
-                .expect("already checked that length is bigger than precision")
-                as u8;
-            if let Some(first) = to_round.chars().next()
-                && first > '4'
-            {
-                digit += 1;
-            }
-
-            if digit as char == ':' {
-                // ':' is '9' + 1
-                // need to propagate the increment backward
-                let mut replacement = String::from("0");
-                let mut propagated = false;
-                for c in digits.chars().rev() {
-                    let d = match (c, propagated) {
-                        ('0'..='8', false) => (c as u8 + 1) as char,
-                        (_, false) => '0',
-                        (_, true) => c,
-                    };
-                    replacement.push(d);
-                    if d != '0' {
-                        propagated = true;
-                    }
-                }
-                digits.clear();
-                let replacement = if propagated {
-                    replacement.as_str()
-                } else {
-                    digits.push('1');
-                    &replacement.as_str()[1..]
-                };
-                for c in replacement.chars().rev() {
-                    digits.push(c);
-                }
-                !propagated
-            } else {
-                digits.push(digit as char);
-                false
-            }
-        } else {
-            digits.push_str(&"0".repeat(precision - digits.len()));
-            false
-        }
-    }
-
     /// `Number.prototype.toPrecision( [precision] )`
     ///
     /// The `toPrecision()` method returns a string representing the Number object to the specified precision.
@@ -473,7 +386,7 @@ impl Number {
         // 7
         let mut prefix = String::new(); // spec: 's'
         let mut suffix: String; // spec: 'm'
-        let mut exponent: i32; // spec: 'e'
+        let exponent: i32; // spec: 'e'
 
         // 8
         if this_num < 0.0 {
@@ -487,23 +400,11 @@ impl Number {
             exponent = 0;
         // 10
         } else {
-            // Due to f64 limitations, this part differs a bit from the spec,
-            // but has the same effect. It manipulates the string constructed
-            // by `format`: digits with an optional dot between two of them.
-            suffix = format!("{this_num:.100}");
-
-            // a: getting an exponent
-            exponent = Self::flt_str_to_exp(&suffix);
-            // b: getting relevant digits only
-            if exponent < 0 {
-                suffix = suffix.split_off((1 - exponent) as usize);
-            } else if let Some(n) = suffix.find('.') {
-                suffix.remove(n);
-            }
-            // impl: having exactly `precision` digits in `suffix`
-            if Self::round_to_precision(&mut suffix, precision) {
-                exponent += 1;
-            }
+            // a and b: the digits, and where the first one of them is.
+            let digits = rounded(this_num, precision - 1);
+            let (digits, e) = digits.split_once('e').unwrap_or((&digits, "0"));
+            exponent = e.parse().unwrap_or(0);
+            suffix = digits.replace('.', "");
 
             // c: switching to scientific notation
             let great_exp = exponent >= precision_i32;
@@ -949,12 +850,40 @@ fn f64_to_exponential(n: f64) -> JsString {
     }
 }
 
+/// `n` with `after` digits after the first one, like `2.50e-7`. Of two numbers that are as near
+/// the greater one is taken, where Rust takes the even one.
+fn rounded(n: f64, after: usize) -> String {
+    let near = format!("{n:.after$e}");
+    let more = format!("{n:.*e}", after + 1);
+    let Some((few, e)) = more.split_once('e') else {
+        return near;
+    };
+    let Some(below) = few.strip_suffix('5') else {
+        return near;
+    };
+    if more.parse() != Ok(n) {
+        return near;
+    }
+    let all = format!("{n:.780e}");
+    let is_between = all.split_once('e').is_some_and(|(many, exponent)| {
+        many.trim_end_matches('0') == few && exponent == e
+    });
+    let below = below.trim_end_matches('.');
+    if is_between && near.split_once('e').is_some_and(|(digits, _)| digits == below) {
+        // It went down because its last digit is even, so that one more needs no carrying.
+        let mut below = below.to_owned();
+        let last = below.pop().map_or('1', |c| char::from(c as u8 + 1));
+        return format!("{below}{last}e{e}");
+    }
+    near
+}
+
 /// Helper function that formats a float as a ES6-style exponential number string with a given precision.
 // We can't use the same approach as in `f64_to_exponential`
 // because in cases like (0.999).toExponential(0) the result will be 1e0.
 // Instead we get the index of 'e', and if the next character is not '-' we insert the plus sign
 fn f64_to_exponential_with_precision(n: f64, prec: usize) -> JsString {
-    let mut res = format!("{n:.prec$e}");
+    let mut res = rounded(n, prec);
     let idx = res.find('e').expect("'e' not found in exponential string");
     if res.as_bytes()[idx + 1] != b'-' {
         res.insert(idx + 1, '+');

@@ -11,7 +11,7 @@
 
 use crate::edit::{Did, TextEdit};
 use crate::input::{AppRequest, Effect, Key, KeyEvent, PlatformEffect, Preedit, PrimaryModifier};
-use crate::text;
+use crate::text::{self, TextShaper};
 
 /// Longest address text accepted, in characters. Input past it is cut.
 pub const MAX_CHARS: usize = 8192;
@@ -90,6 +90,49 @@ impl UrlDisplay {
 
     pub fn is_empty(&self) -> bool {
         self.segments.is_empty()
+    }
+
+    /// The parts as they are drawn in a field that is this wide. What is after the site's name
+    /// goes first when it does not fit, and then the beginning: the end of the name says whose
+    /// page it is, and what is before it may be another's.
+    #[must_use]
+    pub fn fitted(&self, shaper: &dyn TextShaper, size_px: i32, width_px: i32) -> Vec<Segment> {
+        let wide = |s: &Segment| text::width_px(shaper, &s.text, size_px);
+        let dots = text::width_px(shaper, px_brand::ui::ELLIPSIS, size_px);
+        let mut out = self.segments.clone();
+        let own = out.iter().position(|s| s.emphasis == Emphasis::Strong);
+        let mut left = width_px;
+        if let Some(own) = own {
+            left -= out.get(own).map_or(0, wide);
+            let before: i32 = out.iter().take(own).map(wide).sum();
+            if before <= left {
+                left -= before;
+            } else {
+                for (i, s) in out.iter_mut().enumerate().take(own + 1) {
+                    let room = if i == own { width_px } else { left.max(0) };
+                    s.text = text::fit_end(shaper, &s.text, size_px, room);
+                }
+                // Where not even a dot has room there is nothing before it, and nothing behind
+                // it in any case.
+                out.truncate(own + 1);
+                if left < dots {
+                    out.drain(..own);
+                }
+                return out;
+            }
+        }
+        for s in out.iter_mut().skip(own.map_or(0, |i| i + 1)) {
+            if wide(s) > left {
+                s.text = if left < dots {
+                    String::new()
+                } else {
+                    text::fit(shaper, &s.text, size_px, left)
+                };
+            }
+            left -= wide(s);
+        }
+        out.retain(|s| !s.text.is_empty());
+        out
     }
 }
 
@@ -340,6 +383,44 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_long_address_loses_its_beginning_and_never_whose_it_is() {
+        use crate::text::testing::Mono;
+        let shown = UrlDisplay::from_parts(
+            "https://",
+            "www.bank.example.sign-in.",
+            "account-check.test",
+            "/bank.example",
+        );
+        let texts = |wide: i32| -> Vec<String> {
+            let parts = shown.fitted(&Mono, 10, wide);
+            parts.into_iter().map(|s| s.text).collect()
+        };
+        let dot = px_brand::ui::ELLIPSIS;
+        let one = text::width_px(&Mono, "a", 10);
+        let own = 18 * one;
+        assert_eq!(texts(1000)[0], "www.bank.example.sign-in.");
+        assert_eq!(texts(own + 25 * one)[0], "www.bank.example.sign-in.");
+        let cut = texts(own + 9 * one);
+        assert_eq!(cut[0], format!("{dot}sign-in."));
+        assert_eq!(cut[1..], ["account-check.test"]);
+        assert_eq!(texts(own + 31 * one)[2], format!("/bank{dot}"));
+        assert_eq!(texts(own + one)[0], dot);
+        assert_eq!(texts(own)[0], "account-check.test");
+        assert_eq!(texts(own - 8 * one)[0], format!("{dot}heck.test"));
+        assert_eq!(texts(0)[0], dot);
+        for wide in 0..300 {
+            let parts = shown.fitted(&Mono, 10, wide);
+            let strong = parts.iter().position(|s| s.emphasis == Emphasis::Strong);
+            let to = strong.expect("whose it is") + 1;
+            let all: i32 = parts[..to]
+                .iter()
+                .map(|s| text::width_px(&Mono, &s.text, 10))
+                .sum();
+            assert!(all <= wide.max(one), "{wide}: {all}");
+        }
     }
 
     #[test]

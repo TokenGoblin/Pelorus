@@ -99,6 +99,22 @@ pub(crate) fn currency_name(code: &str, one: bool) -> String {
     .to_owned()
 }
 
+/// Its name by itself, which is a title: `US Dollar`.
+pub(crate) fn currency_title(code: &str) -> Option<String> {
+    if code == "AED" {
+        return Some("United Arab Emirates Dirham".to_owned());
+    }
+    let mut out = String::new();
+    for c in currency(code)?.one.chars() {
+        if out.is_empty() || out.ends_with([' ', '(']) {
+            out.extend(c.to_uppercase());
+        } else {
+            out.push(c);
+        }
+    }
+    Some(out)
+}
+
 /// How many digits its small change has (ISO 4217).
 pub(crate) fn minor_digits(code: &str) -> u32 {
     match code {

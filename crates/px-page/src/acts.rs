@@ -365,7 +365,11 @@ impl View {
     pub(crate) fn window_closed(&mut self, whom: Whom) {
         use px_script::Whom as W;
         let whom = match whom {
-            Whom::Opened(n) => W::Opened(n),
+            Whom::Opened(n) => {
+                // One that the window never opened has its page here still.
+                drop(crate::kin::taken_window(&self.means.kin, self.id, n));
+                W::Opened(n)
+            }
             Whom::Opener => W::Opener,
             _ => return,
         };
@@ -594,10 +598,7 @@ impl View {
                 self.scripts = None;
                 self.loading(|l, cx| l.begin_again(text.unwrap_or_default(), cx));
             }
-            Ask::Submit { form, by } => {
-                self.live.controls();
-                self.send_form(form, by, (0, 0));
-            }
+            Ask::Submit(sending) => self.send(*sending),
             Ask::Activate { node } => self.activate(node, None),
             Ask::Show { node } => {
                 if !self.choose(node) {

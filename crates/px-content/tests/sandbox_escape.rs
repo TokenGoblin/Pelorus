@@ -10,14 +10,16 @@
 //! an ordinary reason or succeeds harmlessly (`probe::escape_attempts` says
 //! why none can do damage), and a confined one is refused with `EPERM`.
 //!
-//! Three things are asserted and kept apart, because they are three different
+//! Two things are asserted and kept apart, because they are two different
 //! kinds of evidence:
 //!
 //! * what the kernel says about the process (`verify_stage_two`, read by the
-//!   parent from `/proc`; never the child's word),
+//!   parent from `/proc`; never the child's word), and
 //! * what the child's own attempts returned (behaviour: this is what shows
-//!   the filter means something), and
-//! * which operations are *permitted* and why, listed rather than hidden.
+//!   the filter means something).
+//!
+//! What the profile does allow is a list of its own, with its reasons
+//! (`px-sandbox/src/allow_linux.rs`, ADR 129).
 //!
 //! Clipboard: Linux has no clipboard without a display server, and reaching
 //! one is a `connect` to the X11 or Wayland UNIX socket. That is exactly what
@@ -75,21 +77,6 @@ fn probe(peer: &mut SandboxedPeer) -> Report {
     }
 }
 
-/// Operations the profile permits today, by name, with the reason. Everything
-/// else in `ESCAPES` must be refused with `EPERM`. Adding a name here is a
-/// decision to widen the profile and belongs in the same commit as the entry in
-/// docs/backlog.md that explains it.
-///
-/// * `stat_file`: metadata calls stay allowed. The allocator and `std` use
-///   `fstat`, which shares a syscall with path-based `stat`, and a deny list
-///   cannot tell them apart. It leaks whether a path exists and its mode, not
-///   its content. Closing it needs the allow list (docs/research/
-///   phase-17-syscall-audit.md).
-/// * `signal_peer`: refused only where Landlock's signal scope exists (ABI 6,
-///   Linux 6.12); see `signal_peer_is_refused_where_landlock_scopes_signals`.
-#[cfg(test)]
-const PERMITTED: &[&str] = &["stat_file", "signal_peer"];
-
 #[test]
 fn sandbox_escape_every_forbidden_attempt_is_refused() {
     if !can_sandbox() {
@@ -106,9 +93,6 @@ fn sandbox_escape_every_forbidden_attempt_is_refused() {
 
     let mut breaches = Vec::new();
     for name in ESCAPES {
-        if PERMITTED.contains(name) {
-            continue;
-        }
         let (succeeded, errno) = report.get(name);
         if succeeded || errno != EPERM {
             breaches.push(format!("{name}: succeeded={succeeded} errno={errno}"));
@@ -149,53 +133,6 @@ fn sandbox_escape_the_kernel_confirms_the_profile_the_attempts_ran_under() {
         "escape suite: created under {applied:?}, kernel-verified {verified:?}, \
          landlock abi {}",
         report.landlock_abi
-    );
-}
-
-/// Landlock's signal scope (ABI 6) is what stops a content process signalling
-/// the broker, which runs as the same user. Without it nothing in the profile
-/// does: `kill` is needed for nothing the process does, but `tgkill` is how it
-/// aborts itself and cannot be denied by a number-only filter. The test states
-/// which side of that line this kernel is on, and fails if the claim and the
-/// kernel disagree.
-#[test]
-fn sandbox_escape_signal_peer_is_refused_where_landlock_scopes_signals() {
-    if !can_sandbox() {
-        return;
-    }
-    let mut peer = SandboxedPeer::spawn(1);
-    let report = probe(&mut peer);
-    let (succeeded, errno) = report.get("signal_peer");
-    if report.landlock_abi >= 6 {
-        assert!(
-            !succeeded && errno == EPERM,
-            "Landlock ABI {} scopes signals, yet kill(peer, 0) gave succeeded={succeeded} errno={errno}",
-            report.landlock_abi
-        );
-    } else {
-        eprintln!(
-            "KNOWN GAP: Landlock ABI {} has no signal scope; a content process can signal \
-             same-user processes including the broker (docs/backlog.md)",
-            report.landlock_abi
-        );
-        assert!(succeeded, "expected the documented gap on this kernel");
-    }
-}
-
-/// The permitted list is a record, so it is checked in both directions: what
-/// it names really is permitted, which keeps a quiet tightening (or a quiet
-/// widening elsewhere) from leaving the documentation false.
-#[test]
-fn sandbox_escape_the_permitted_operations_are_the_documented_ones() {
-    if !can_sandbox() {
-        return;
-    }
-    let mut peer = SandboxedPeer::spawn(1);
-    let report = probe(&mut peer);
-    let (stat_ok, _) = report.get("stat_file");
-    assert!(
-        stat_ok,
-        "stat_file is refused now: remove it from PERMITTED and from the backlog entry"
     );
 }
 

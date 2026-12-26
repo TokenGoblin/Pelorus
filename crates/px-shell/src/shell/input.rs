@@ -11,6 +11,7 @@ use px_ui::platform::{PlatformWindow, pump};
 use super::Shell;
 use super::frames::Turning;
 use super::pages::{DocId, Errand, Grants, Side};
+use crate::Location;
 
 fn mods_of(m: Modifiers) -> Mods {
     Mods {
@@ -149,6 +150,21 @@ impl Shell {
         }
     }
 
+    /// The reader has done something in this page, or a program has for them.
+    pub(super) fn acted_in(&mut self, doc: DocId) {
+        let Some(d) = self.docs.get_mut(&doc) else {
+            return;
+        };
+        if std::mem::replace(&mut d.touched, true) {
+            return;
+        }
+        // In a frame it is on the site that has the frame: what is kept is that site's.
+        let tab = self.tab_of(doc).and_then(|t| self.tabs.get(t));
+        if let Some(Location::Web(url)) = tab.and_then(|t| t.loc()) {
+            self.net.used(url);
+        }
+    }
+
     pub(super) fn tell_input(&mut self, doc: DocId, input: Input) {
         let page = doc.page();
         let acts = !matches!(
@@ -162,8 +178,8 @@ impl Shell {
                 | Input::Notch(..)
                 | Input::Elsewhere
         );
-        if let Some(d) = self.docs.get_mut(&doc).filter(|_| acts) {
-            d.touched = true;
+        if acts {
+            self.acted_in(doc);
         }
         self.pages.tell(ToPage::Input { page, input });
     }

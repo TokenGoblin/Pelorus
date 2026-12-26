@@ -49,6 +49,11 @@ fn simple(arena: &Arena, id: NodeId, one: &str) -> bool {
     one == "*" || node.element_name().is_some_and(|n| *n.local == *one)
 }
 
+thread_local! {
+    /// What a page gets for chance goes on from here, or is always the same with nothing.
+    pub static CHANCE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// Canvases with nothing to be seen on them: what is drawn is written down.
 impl Easel for Around {
     fn new_board(&mut self, node: NodeId, size: (u32, u32), opaque: bool) {
@@ -395,7 +400,16 @@ impl Outside for Around {
 
     fn random(&mut self, bytes: &mut [u8]) -> bool {
         // Not at all: a test has to know what comes.
-        bytes.fill(0xAB);
+        CHANCE.with(|at| match at.get() {
+            0 => bytes.fill(0xAB),
+            mut n => {
+                for b in bytes {
+                    n = n.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(1);
+                    *b = (n >> 56) as u8;
+                }
+                at.set(n);
+            }
+        });
         true
     }
     fn ask_reader(&mut self, wants: Wants, text: &str, given: &str) -> Option<String> {

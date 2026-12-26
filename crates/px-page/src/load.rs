@@ -56,15 +56,15 @@ use crate::policy::Rules;
 use crate::run::{Means, Place, Scripts};
 
 /// The longest stylesheet.
-pub const MAX_SHEET_BYTES: usize = 2 << 20;
+pub const MAX_SHEET_BYTES: usize = 16 << 20;
 /// The longest picture, as it is sent.
-pub const MAX_PICTURE_BYTES: usize = 8 << 20;
+pub const MAX_PICTURE_BYTES: usize = 32 << 20;
 /// The longest font file.
 pub const MAX_FONT_BYTES: usize = 8 << 20;
 /// The longest answer to a script.
 pub const MAX_DATA_BYTES: usize = 32 << 20;
 /// The longest script.
-pub const MAX_SCRIPT_BYTES: usize = 8 << 20;
+pub const MAX_SCRIPT_BYTES: usize = 32 << 20;
 /// The longest page.
 pub const MAX_PAGE_BYTES: usize = 64 << 20;
 /// The most stylesheets of one page, imported ones included.
@@ -277,6 +277,9 @@ pub struct Load {
     pub(crate) within: Option<Within>,
     /// The name of its window, when a script of another page opened that.
     opened: Option<String>,
+    /// That page and the number it gave the window, when the two are of one origin and in one
+    /// process.
+    pub(crate) near: Option<(PageId, u32)>,
     /// What has come of it and has not been read.
     body: Vec<u8>,
     /// How much has come, and since when.
@@ -623,6 +626,7 @@ impl Load {
             origin: opening.scripts_of.map(|o| o.into_string()),
             within: opening.within,
             opened: opening.opened.map(ShortText::into_string),
+            near: None,
             body: Vec::new(),
             got: 0,
             since: None,
@@ -835,7 +839,7 @@ impl Load {
 
     /// One that others may look into is there for their scripts, if it has none.
     fn is_near(&self) -> bool {
-        self.within.as_ref().is_some_and(|w| w.of.is_some())
+        self.near.is_some() || self.within.as_ref().is_some_and(|w| w.of.is_some())
     }
 
     /// All of it is here: it was empty.
@@ -1796,6 +1800,7 @@ impl Load {
                 origin: self.origin.as_ref(),
                 within: self.within.as_ref(),
                 opened: self.opened.as_deref(),
+                near: self.near,
                 is_worker: self.is_work(),
             };
             *cx.scripts = Scripts::new(cx.live, &place, "UTF-8", cx.means);

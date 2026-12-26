@@ -10,7 +10,7 @@
 //! of them runs.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::NonZeroU32;
 use std::rc::Rc;
 
@@ -41,6 +41,17 @@ pub(super) fn as_its_own<A>(page: &This, f: impl FnOnce() -> A) -> A {
     out
 }
 
+/// A page beside another: in a frame of one that both are in, and of the same origin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Beside {
+    /// The number that whoever holds the pages has for it.
+    pub page: u64,
+    /// The number of its window ([`Whom::Known`]); `None` for the page itself.
+    pub known: Option<u32>,
+    /// The name of its frame.
+    pub name: String,
+}
+
 /// Who of a page's own origin is around it and in it, by the numbers of their scripts.
 #[derive(Default)]
 pub(crate) struct Kin {
@@ -50,6 +61,12 @@ pub(crate) struct Kin {
     frames: HashMap<NodeId, u32>,
     /// Those of them with a page that is there only until another comes.
     early: HashSet<NodeId>,
+    /// The pages in the windows that this one opened, by the numbers of those.
+    opened: HashMap<u32, u32>,
+    /// The page that opened the window of this one.
+    opener: Option<u32>,
+    /// The pages of this one's origin in the frames of those around it, by how far around.
+    beside: BTreeMap<u8, Vec<Beside>>,
     /// Reads what scripts write into the page once that is there.
     writer: Option<Reader>,
     /// No more is written.
@@ -108,8 +125,48 @@ impl Page {
                 let node = super::node_id(index, NonZeroU32::new(generation)?)?;
                 self.reach(node, true)
             }
+            // Whoever holds one of these goes on with whatever is in it later, so it is not the
+            // window of the page that is there now.
+            Kind::OpenedWindow => self.kin.opened.get(&(index & NUMBER)).copied(),
+            Kind::OpenerWindow => self.kin.opener,
+            Kind::KnownWindow => {
+                let is = |b: &&Beside| b.known == Some(index & NUMBER);
+                let page = self.kin.beside.values().flatten().find(is)?.page;
+                self.outside.scripts_of(page)
+            }
             _ => self.stands_in(index, generation),
         }
+    }
+
+    /// How many frames this page knows of in the one so many around it.
+    pub(super) fn frames_around(&self, around: u8) -> usize {
+        self.kin.beside.get(&around).map_or(0, Vec::len)
+    }
+
+    /// The window of one of them, by its number or its name.
+    pub(super) fn frame_beside(
+        &self,
+        window: u32,
+        at: Result<u32, String>,
+    ) -> Option<(u32, NonZeroU32, &'static str)> {
+        if Kind::of(window) != Some(Kind::AroundWindow) {
+            return None;
+        }
+        let all = self.kin.beside.get(&u8::try_from(window & NUMBER).ok()?)?;
+        let one = match at {
+            Ok(i) => all.get(usize::try_from(i).ok()?),
+            Err(name) => all.iter().find(|b| b.name == name && !name.is_empty()),
+        }?;
+        Some(match one.known {
+            Some(n) => {
+                let window = Kind::KnownWindow.only::<host::FramedWindow>().index() | (n & NUMBER);
+                (window, NonZeroU32::MIN, "FramedWindow")
+            }
+            None => {
+                let own = key(Kind::Window.only::<Window>());
+                (own.0, own.1, "Window")
+            }
+        })
     }
 
     /// The page in a frame, if this one may look into it. An empty frame gets one now, and,
@@ -144,10 +201,24 @@ impl Page {
         Some(made.number)
     }
 
+    /// A script has opened a window with nothing in it: there is a page in it at once, as in
+    /// an empty frame, for whoever writes "please wait" there.
+    pub(super) fn fill_window(&mut self, number: u32, name: &str) {
+        let own = self.kin.number;
+        let Some(made) = self.outside.blank_window(number, name, own) else {
+            return;
+        };
+        self.kin.opened.insert(number, made);
+        if let Some(inner) = boa::host_numbered::<Page>(made) {
+            inner.borrow_mut().stores.clone_from(&self.stores);
+        }
+        boa::let_reach();
+    }
+
     /// Whether what is written into the page is read here and now, and not as a new page: a
     /// script of the page around it goes on with it in the next line.
     pub(super) fn is_written_into(&self) -> bool {
-        matches!(self.kin.around.first(), Some(Some(_)))
+        self.kin.opener.is_some() || matches!(self.kin.around.first(), Some(Some(_)))
     }
 
     /// `document.open`: nothing of what is there stays.
@@ -530,6 +601,28 @@ impl crate::Host {
             let mut p = p.borrow_mut();
             p.reading = false;
             p.ready = host::DocumentReadyState::Complete;
+        }
+    }
+
+    /// This page is in a window that a script of that one has opened, and is of its origin.
+    /// `window` is the number of that window there, if that one is to know.
+    pub fn is_opened_by(&mut self, by: u32, window: Option<u32>) {
+        let Some(p) = self.page() else { return };
+        let own = p.borrow().kin.number;
+        p.borrow_mut().kin.opener = Some(by);
+        if let (Some(window), Some(by)) = (window, boa::host_numbered::<Page>(by)) {
+            by.borrow_mut().kin.opened.insert(window, own);
+        }
+        boa::let_reach();
+    }
+
+    /// These are in the frames of the pages around this one, by how far around those are.
+    pub fn are_beside(&mut self, all: BTreeMap<u8, Vec<Beside>>) {
+        if let Some(p) = self.page() {
+            if !all.is_empty() {
+                boa::let_reach();
+            }
+            p.borrow_mut().kin.beside = all;
         }
     }
 

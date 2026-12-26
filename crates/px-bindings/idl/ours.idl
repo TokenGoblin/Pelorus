@@ -370,11 +370,11 @@ interface SubtleCrypto {
   [PxEngine] Promise<any> sign(any algorithm, CryptoKey key, BufferSource data);
   [PxEngine] Promise<any> verify(any algorithm, CryptoKey key, BufferSource signature, BufferSource data);
   [PxEngine] Promise<any> deriveBits(any algorithm, CryptoKey baseKey, optional unsigned long? length = null);
-  [PxEngine] Promise<any> deriveKey(any algorithm, any baseKey, any derivedKeyType, any extractable, any keyUsages);
-  [PxEngine] Promise<any> encrypt(any algorithm, any key, any data);
-  [PxEngine] Promise<any> decrypt(any algorithm, any key, any data);
-  [PxEngine] Promise<any> wrapKey(any format, any key, any wrappingKey, any wrapAlgorithm);
-  [PxEngine] Promise<any> unwrapKey(any format, any wrappedKey, any unwrappingKey, any unwrapAlgorithm, any unwrappedKeyAlgorithm, any extractable, any keyUsages);
+  [PxEngine] Promise<any> deriveKey(any algorithm, CryptoKey baseKey, any derivedKeyType, boolean extractable, sequence<DOMString> keyUsages);
+  [PxEngine] Promise<any> encrypt(any algorithm, CryptoKey key, BufferSource data);
+  [PxEngine] Promise<any> decrypt(any algorithm, CryptoKey key, BufferSource data);
+  [PxEngine] Promise<any> wrapKey(DOMString format, CryptoKey key, CryptoKey wrappingKey, any wrapAlgorithm);
+  [PxEngine] Promise<any> unwrapKey(DOMString format, BufferSource wrappedKey, CryptoKey unwrappingKey, any unwrapAlgorithm, any unwrappedKeyAlgorithm, boolean extractable, sequence<DOMString> keyUsages);
 };
 
 partial interface Window {
@@ -492,7 +492,7 @@ interface FramedWindow {
   readonly attribute FramedWindow frames;
   readonly attribute (Window or FramedWindow)? top;
   readonly attribute (Window or FramedWindow)? parent;
-  readonly attribute FramedWindow? opener;
+  readonly attribute (Window or FramedWindow)? opener;
   readonly attribute boolean closed;
   readonly attribute unsigned long length;
   [PutForwards=href] readonly attribute FramedLocation location;
@@ -504,8 +504,18 @@ interface FramedWindow {
 
 [Exposed=Window, LegacyNoInterfaceObject]
 interface FramedLocation {
-  attribute USVString href;
+  stringifier attribute USVString href;
+  readonly attribute USVString origin;
+  attribute USVString protocol;
+  attribute USVString host;
+  attribute USVString hostname;
+  attribute USVString port;
+  attribute USVString pathname;
+  attribute USVString search;
+  attribute USVString hash;
+  undefined assign(USVString url);
   undefined replace(USVString url);
+  undefined reload();
 };
 
 // Performance Timeline, User Timing, Navigation Timing and High Resolution Time
