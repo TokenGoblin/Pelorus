@@ -14,7 +14,7 @@ use crate::{
     Error,
     lexer::{Error as LexError, InputElement, TokenKind},
     parser::{
-        AllowAwait, AllowYield, Cursor, OrAbrupt, ParseResult, TokenParser,
+        AllowAwait, AllowYield, Cursor, ParseResult, TokenParser,
         expression::{BindingIdentifier, Initializer},
         statement::{ArrayBindingPattern, ObjectBindingPattern, StatementList},
     },
@@ -311,6 +311,22 @@ where
     }
 }
 
+/// Nothing may come after what was parsed.
+pub(in crate::parser) fn expect_end<R: ReadChar>(
+    cursor: &mut Cursor<R>,
+    interner: &mut Interner,
+    context: &'static str,
+) -> ParseResult<()> {
+    match cursor.next(interner)? {
+        Some(tok) => Err(Error::unexpected(
+            tok.to_string(interner),
+            tok.span(),
+            context,
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Formal parameter parsing.
 ///
 /// More information:
@@ -351,8 +367,9 @@ where
                 TokenKind::Punctuator(Punctuator::OpenBlock) => {
                     let bindings = ObjectBindingPattern::new(self.allow_yield, self.allow_await)
                         .parse(cursor, interner)?;
-                    let init = if *cursor.peek(0, interner).or_abrupt()?.kind()
-                        == TokenKind::Punctuator(Punctuator::Assign)
+                    let init = if cursor
+                        .peek(0, interner)?
+                        .is_some_and(|tok| tok.kind() == &TokenKind::Punctuator(Punctuator::Assign))
                     {
                         Some(
                             Initializer::new(true, self.allow_yield, self.allow_await)
@@ -367,8 +384,9 @@ where
                 TokenKind::Punctuator(Punctuator::OpenBracket) => {
                     let bindings = ArrayBindingPattern::new(self.allow_yield, self.allow_await)
                         .parse(cursor, interner)?;
-                    let init = if *cursor.peek(0, interner).or_abrupt()?.kind()
-                        == TokenKind::Punctuator(Punctuator::Assign)
+                    let init = if cursor
+                        .peek(0, interner)?
+                        .is_some_and(|tok| tok.kind() == &TokenKind::Punctuator(Punctuator::Assign))
                     {
                         Some(
                             Initializer::new(true, self.allow_yield, self.allow_await)
@@ -505,6 +523,7 @@ where
         }
 
         let end = if self.parse_full_input {
+            expect_end(cursor, interner, self.context)?;
             end.unwrap_or(start)
         } else {
             cursor

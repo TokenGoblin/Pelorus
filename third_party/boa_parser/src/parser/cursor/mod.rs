@@ -337,6 +337,10 @@ where
         self.buffered_lexer.linear_pos()
     }
 
+    pub(super) fn start_after(&mut self, before: boa_ast::SourceText) {
+        self.buffered_lexer.start_after(before);
+    }
+
     pub(super) fn take_source(&mut self) -> boa_ast::SourceText {
         self.buffered_lexer.take_source()
     }

@@ -34,6 +34,11 @@ impl<R> Cursor<R> {
         self.source_collector.cur_linear_position()
     }
 
+    /// Go on as if this had been read already.
+    pub(super) fn start_after(&mut self, before: SourceText) {
+        self.source_collector = before;
+    }
+
     pub(super) fn take_source(&mut self) -> SourceText {
         let replace_with = SourceText::with_capacity(0);
         std::mem::replace(&mut self.source_collector, replace_with)

@@ -263,7 +263,10 @@ impl<'a, R: ReadChar> Parser<'a, R> {
         allow_yield: bool,
         allow_await: bool,
     ) -> ParseResult<FormalParameterList> {
-        FormalParameters::new(allow_yield, allow_await).parse(&mut self.cursor, interner)
+        let parameters =
+            FormalParameters::new(allow_yield, allow_await).parse(&mut self.cursor, interner)?;
+        function::expect_end(&mut self.cursor, interner, "formal parameters")?;
+        Ok(parameters)
     }
 }
 
@@ -282,6 +285,14 @@ impl<R> Parser<'_, R> {
         R: ReadChar,
     {
         self.cursor.set_json_parse(true);
+    }
+
+    /// What is parsed comes after this in a longer text, and where things are is said for that.
+    pub fn start_after(&mut self, before: boa_ast::SourceText)
+    where
+        R: ReadChar,
+    {
+        self.cursor.start_after(before);
     }
 
     /// Set the unique identifier for the parser.

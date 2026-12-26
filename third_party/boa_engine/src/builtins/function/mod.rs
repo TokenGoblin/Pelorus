@@ -37,7 +37,7 @@ use crate::{
     vm::{ActiveRunnable, CallFrame, CallFrameFlags, CodeBlock},
 };
 use boa_ast::{
-    Position, Span, Spanned, StatementList,
+    LinearPosition, LinearSpan, Position, Span, Spanned, StatementList,
     function::{FormalParameterList, FunctionBody},
     operations::{
         ContainsSymbol, all_private_identifiers_valid, bound_names, contains,
@@ -474,6 +474,22 @@ impl BuiltInFunctionObject {
             context,
         )?;
 
+        // The text that the function is said to be made of. What is in it is found by where it
+        // is there.
+        let mut source_text = boa_ast::SourceText::with_capacity(body.len() + 64);
+        let write = |text: &mut boa_ast::SourceText, units: &mut dyn Iterator<Item = u16>| {
+            for unit in units {
+                text.collect_code_point(u32::from(unit));
+            }
+        };
+        let head = match (r#async, generator) {
+            (false, false) => "function anonymous(",
+            (false, true) => "function* anonymous(",
+            (true, false) => "async function anonymous(",
+            (true, true) => "async function* anonymous(",
+        };
+        write(&mut source_text, &mut head.encode_utf16());
+
         let parameters = if param_list.is_empty() {
             FormalParameterList::default()
         } else {
@@ -496,6 +512,8 @@ impl BuiltInFunctionObject {
             .collect::<Vec<_>>();
             let mut parser = Parser::new(Source::from_utf16(&parameters));
             parser.set_identifier(context.next_parser_identifier());
+            parser.start_after(source_text.clone());
+            write(&mut source_text, &mut parameters.iter().copied());
 
             // 17. Let parameters be ParseText(StringToCodePoints(P), parameterSym).
             // 18. If parameters is a List of errors, throw a SyntaxError exception.
@@ -532,7 +550,10 @@ impl BuiltInFunctionObject {
             parameters
         };
 
+        write(&mut source_text, &mut "\n) {".encode_utf16());
+
         let body = if body.is_empty() {
+            write(&mut source_text, &mut "\n\n".encode_utf16());
             FunctionBody::new(StatementList::default(), Span::new((1, 1), (1, 1)))
         } else {
             // 14. Let bodyParseString be the string-concatenation of 0x000A (LINE FEED), bodyString, and 0x000A (LINE FEED).
@@ -545,6 +566,8 @@ impl BuiltInFunctionObject {
             // 20. If body is a List of errors, throw a SyntaxError exception.
             let mut parser = Parser::new(Source::from_utf16(&body_parse));
             parser.set_identifier(context.next_parser_identifier());
+            parser.start_after(source_text.clone());
+            write(&mut source_text, &mut body_parse.iter().copied());
 
             // 19. Let body be ParseText(StringToCodePoints(bodyParseString), bodySym).
             // 20. If body is a List of errors, throw a SyntaxError exception.
@@ -575,9 +598,12 @@ impl BuiltInFunctionObject {
             // it is a Syntax Error if the StringValue of BindingIdentifier is "eval" or "arguments".
             if body.strict() {
                 for name in bound_names(&parameters) {
-                    if name == Sym::ARGUMENTS || name == Sym::EVAL {
+                    if name == Sym::ARGUMENTS
+                        || name == Sym::EVAL
+                        || name.is_strict_reserved_identifier()
+                    {
                         return Err(JsNativeError::syntax()
-                            .with_message("Unexpected 'eval' or 'arguments' in strict mode")
+                            .with_message("Unexpected name of a parameter in strict mode")
                             .into());
                     }
                 }
@@ -635,7 +661,7 @@ impl BuiltInFunctionObject {
             body
         };
 
-        // TODO: create SourceText : "anonymous(" parameters \n ") {" body_parse "}"
+        write(&mut source_text, &mut "}".encode_utf16());
 
         let function_span_start = Position::new(1, 1);
         let function_span_end = body.span().end();
@@ -654,7 +680,9 @@ impl BuiltInFunctionObject {
         }
 
         let in_with = context.vm.frame().environments.has_object_environment();
-        let spanned_source_text = SpannedSourceText::new_empty();
+        let whole = LinearSpan::new(LinearPosition::new(0), source_text.cur_linear_position());
+        let source_text = crate::spanned_source_text::SourceText::new(source_text);
+        let spanned_source_text = SpannedSourceText::new(source_text, Some(whole));
 
         let code = FunctionCompiler::new(spanned_source_text)
             .name(js_string!("anonymous"))

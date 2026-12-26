@@ -1207,3 +1207,41 @@ fn numbers_come_out_as_they_do_elsewhere() {
         "1577836800000",
     );
 }
+
+/// `new Function`: what it is made of, what may be in it, and what it says of itself. Programs
+/// that make a page's parts out of texts use it, some with a pattern for what they are given.
+#[test]
+fn a_function_made_of_texts_is_one_of_any_other_kind() {
+    check(
+        r"[new Function('{a}', '[b]', '...c', 'return a + b + c.length')({a: 1}, [2], 3, 4),
+           new Function('a = () => 1', 'b', 'return [a, function  q( x ) { }, class { z( ) {} }]')().join('|'),
+           String(new Function('a', 'b', 'return a')), String(new Function),
+           String(Object.getPrototypeOf(async function* () {}).constructor('await 1'))].join('~')",
+        "5~() => 1|function  q( x ) { }|class { z( ) {} }~function anonymous(a,b\n) {\nreturn a\n}~\
+         function anonymous(\n) {\n\n}~async function* anonymous(\n) {\nawait 1\n}",
+    );
+    // The texts are looked at one by one: none of them ends the function.
+    for bad in [
+        "'a){ }, function(b', ''",
+        "'}); (function(){'",
+        "'', '} {'",
+        "'/*', '*/) {'",
+        "'a', ')', '1'",
+        "'', '//x\\n}//'",
+        "'yield', '\"use strict\"'",
+    ] {
+        let js = format!(
+            "(() => {{ try {{ return String(new Function({bad})) }} catch (e) {{ return e.name }} }})()"
+        );
+        check(&js, "SyntaxError");
+    }
+}
+
+/// The text of a function ends where it does, also when that is a template or a pattern.
+#[test]
+fn a_function_says_all_of_its_text() {
+    check(
+        r"[x=>`a${1}`, x=>x`a${1}b`, x=>/a/g, x=>x=>`${x}`].join(' ')",
+        "x=>`a${1}` x=>x`a${1}b` x=>/a/g x=>x=>`${x}`",
+    );
+}
