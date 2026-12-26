@@ -1839,6 +1839,14 @@ pub enum FromPage {
         /// As a page writes it, or nothing.
         to: Option<UrlText>,
     },
+    /// A script puts text on the clipboard, for a button of the page that copies something.
+    /// It takes something that the reader pressed, and they are told.
+    Clip {
+        /// The page.
+        page: PageId,
+        /// The text.
+        text: LongText,
+    },
 }
 
 /// How a page would have a lock ([`FromPage::Lock`]).
@@ -1950,6 +1958,7 @@ impl FromPage {
             | Self::Tabbed { page, .. }
             | Self::Print { page }
             | Self::Printed { page, .. }
+            | Self::Clip { page, .. }
             | Self::Keep { page, .. }
             | Self::SetCookie { page, .. } => Some(*page),
             Self::Tock(_) | Self::FindFace { .. } | Self::ReadFace(_) => None,

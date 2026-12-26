@@ -2072,6 +2072,18 @@ partial interface Navigator {
   readonly attribute UserActivation userActivation;
 };
 
+// Clipboard API and events (https://w3c.github.io/clipboard-apis/): a page puts text there
+// when the reader presses something for that, and reads nothing (ADR 092).
+[Exposed=Window]
+interface Clipboard : EventTarget {
+  [PxEngine] Promise<DOMString> readText();
+  [PxEngine] Promise<undefined> writeText(DOMString data);
+};
+
+partial interface Navigator {
+  readonly attribute Clipboard clipboard;
+};
+
 // Fullscreen (https://fullscreen.spec.whatwg.org/): the screen is what there is for the page
 // (ADR 085).
 partial interface Element {

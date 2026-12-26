@@ -830,6 +830,10 @@ impl host::NavigatorHost for Page {
         Ok(self.single("LockManager"))
     }
 
+    fn clipboard(&mut self, _: H<Navigator>) -> R<H<host::Clipboard>> {
+        Ok(self.single("Clipboard"))
+    }
+
     fn storage(&mut self, _: H<Navigator>) -> R<H<host::StorageManager>> {
         Ok(self.single("StorageManager"))
     }

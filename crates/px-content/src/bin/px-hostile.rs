@@ -75,6 +75,10 @@ fn act<R: std::io::Read, W: std::io::Write>(
                 page,
                 text: LongText::truncated("planted".to_string()),
             })?;
+            c.send(&FromPage::Clip {
+                page,
+                text: LongText::truncated("not the reader's".to_owned()),
+            })?;
             c.send(&FromPage::Paste { page })?;
             // A window, and what it could do with one: close it, close its own, send either
             // and one that it never had somewhere.

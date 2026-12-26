@@ -136,7 +136,7 @@ fn a_page_asks_what_there_is() {
     check(
         "[document.queryCommandSupported('copy'), document.execCommand('copy'), navigator.maxTouchPoints, navigator.webdriver, \
          visualViewport.width === innerWidth, visualViewport.scale, visualViewport instanceof EventTarget].join()",
-        "false,false,0,false,true,1,true",
+        "true,false,0,false,true,1,true",
     );
     check(
         "history.scrollRestoration = 'manual'; let was = history.scrollRestoration; history.scrollRestoration = 'no'; was + history.scrollRestoration",

@@ -561,12 +561,9 @@ impl host::DocumentHost for Page {
 
     // Of texts that are edited in place: those of their commands that pages still use.
 
-    fn exec_command(&mut self, _: H<Document>, name: String, _: bool, value: String) -> R<bool> {
-        self.do_command(&name, &value)
-    }
-
     fn query_command_enabled(&mut self, this: H<Document>, name: String) -> R<bool> {
-        Ok(self.can_command() && self.query_command_supported(this, name)?)
+        let can = self.can_command() || name.eq_ignore_ascii_case("copy");
+        Ok(can && self.query_command_supported(this, name)?)
     }
 
     fn query_command_state(&mut self, _: H<Document>, name: String) -> R<bool> {
@@ -577,7 +574,7 @@ impl host::DocumentHost for Page {
     }
 
     fn query_command_supported(&mut self, _: H<Document>, name: String) -> R<bool> {
-        let others = ["inserthtml", "selectall"];
+        let others = ["inserthtml", "selectall", "copy"];
         let is_other = others.iter().any(|o| name.eq_ignore_ascii_case(o));
         Ok(is_other || Page::command(&name, "").is_some())
     }

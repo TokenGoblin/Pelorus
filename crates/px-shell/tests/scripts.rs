@@ -27,6 +27,11 @@ use px_ui::theme::Theme;
 struct Mock;
 
 thread_local! {
+    /// What was put on the clipboard.
+    static CLIPPED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+thread_local! {
     /// The window would close.
     static CLOSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -44,7 +49,9 @@ impl PlatformWindow for Mock {
     fn set_cursor(&mut self, _: CursorShape) {}
     fn set_ime_allowed(&mut self, _: bool) {}
     fn set_ime_cursor_area(&mut self, _: Rect) {}
-    fn clipboard_write(&mut self, _: &str) {}
+    fn clipboard_write(&mut self, text: &str) {
+        CLIPPED.with(|c| c.borrow_mut().push(text.to_owned()));
+    }
     fn clipboard_request_read(&mut self) {}
     fn window_action(&mut self, action: px_ui::input::WindowAction) {
         if action == px_ui::input::WindowAction::Close {
@@ -3465,4 +3472,45 @@ fn what_is_behind_the_hash_goes_along_to_where_a_page_ends() {
     );
     p.go("/around");
     assert_eq!(p.title(), "#key=20,#token=10");
+}
+
+/// A page's button for copying something puts it on the clipboard and the reader is told what
+/// is there. A page does not do that by itself, and does not hear what is on it (ADR 092).
+#[test]
+fn a_button_copies_and_the_reader_is_told() {
+    let mut w = open(
+        &[(
+            "/",
+            "",
+            "<!doctype html><title></title><style>body { margin: 0 }\
+             button, textarea { display: block; width: 200px; height: 30px; margin: 0 }</style>\
+             <button id=a>a</button><button id=b>b</button><button id=c>c</button><script>\
+             const told = [], say = (x) => { told.push(x); document.title = told.join(' ') };\
+             const put = (t) => navigator.clipboard.writeText(t).then(() => say('yes'), (e) => say(e.name));\
+             put('nobody asked'); say(document.execCommand('copy'));\
+             navigator.clipboard.readText().catch((e) => say(e.name));\
+             a.onclick = () => { put('SAVE10'); put('something else') };\
+             b.onclick = () => { const t = document.createElement('textarea'); t.value = 'one\\ntwo';\
+               document.body.append(t); t.select(); say(document.execCommand('copy')); t.remove() };\
+             c.onclick = () => { addEventListener('copy', (e) => { say(e.target.nodeName);\
+               e.clipboardData.setData('text/plain', 'given'); e.preventDefault() }, { once: true });\
+               say(document.execCommand('copy')) }</script>",
+        )],
+        "/",
+    );
+    let clipped = || CLIPPED.with(std::cell::RefCell::take);
+    assert_eq!(w.title(), "false NotAllowedError NotAllowedError");
+    assert!(clipped().is_empty());
+    let words = |w: &Window| w.s.words().unwrap().to_owned();
+    w.click(20, 10);
+    assert!(w.title().ends_with(" yes yes"), "{}", w.title());
+    assert_eq!(clipped(), ["SAVE10"], "one press is one copy");
+    assert!(words(&w).ends_with(" put this on your clipboard: SAVE10"));
+    w.click(20, 40);
+    assert!(w.title().ends_with(" true"), "{}", w.title());
+    assert_eq!(clipped(), ["one\ntwo"]);
+    assert!(words(&w).ends_with(" put 2 lines on your clipboard: one two\u{2026}"));
+    w.click(20, 70);
+    assert!(w.title().ends_with(" BUTTON true"), "{}", w.title());
+    assert_eq!(clipped(), ["given"]);
 }

@@ -483,6 +483,10 @@ impl View {
                 self.refers(Some(px_websec::referrer::ReferrerPolicy::NoReferrer));
             }
             Ask::Reload => self.out.push(FromPage::Reload { page }),
+            Ask::Clip(text) => self.out.push(FromPage::Clip {
+                page,
+                text: px_ipc::page::LongText::truncated(text),
+            }),
             Ask::Travel(by) => self.out.push(FromPage::Travel { page, by }),
             Ask::Moved {
                 address,

@@ -623,7 +623,8 @@ pub(crate) fn fire(
     }
     let event = make(page, fired);
     let done = dispatch(ctx, page, at, event, from_script);
-    if matches!(fired.interface, "ClipboardEvent" | "InputEvent") {
+    // What is told of a copy is the page's own, and is asked for afterwards.
+    if matches!(fired.interface, "ClipboardEvent" | "InputEvent") && fired.kind != "copy" {
         page.borrow_mut().put_away(event);
     }
     done

@@ -407,7 +407,7 @@ impl Page {
         }
     }
 
-    fn selection(&mut self, id: NodeId) -> (usize, usize) {
+    pub(super) fn selection(&mut self, id: NodeId) -> (usize, usize) {
         match self.held(id, Holds::Selected) {
             Some(Held::Selected(a, b)) => (a, b),
             // At the beginning of what the page came with, and at the end of what a script
@@ -436,6 +436,18 @@ impl Page {
         };
         let now = self.selection(id);
         self.ways.insert(id, (now, way));
+    }
+
+    /// The field that this is, if text can be selected in it.
+    fn text_field<T>(&mut self, this: H<T>) -> R<Option<NodeId>> {
+        let id = self.node(this)?;
+        let kind = self.input_type(id);
+        let has = self.is_html(id, "textarea")
+            || matches!(
+                kind.as_str(),
+                "text" | "search" | "tel" | "url" | "password"
+            );
+        Ok(has.then_some(id))
     }
 
     fn select_text(&mut self, id: NodeId, start: usize, end: usize) {
@@ -731,6 +743,17 @@ pub(crate) fn activate(ctx: &mut Context, page: &Rc<RefCell<Page>>, node: NodeId
             Ok(())
         }
     }
+}
+
+/// `select()` of a field, which gets the keyboard as well: buttons that copy something with
+/// `execCommand` go by that.
+pub(super) fn select<T>(ctx: &mut Context, page: &Rc<RefCell<Page>>, this: H<T>) -> JsResult<()> {
+    let field = page.borrow_mut().text_field(this);
+    if let Some(id) = field.map_err(|e| boa::host_error(ctx, e))? {
+        focus(ctx, page, key(this), Some(super::Keyboard::default()))?;
+        page.borrow_mut().select_text(id, 0, usize::MAX);
+    }
+    Ok(())
 }
 
 /// Give the keyboard to an element, or take it away, and tell both.
@@ -2796,13 +2819,6 @@ impl host::HTMLInputElementHost for Page {
         self.step(this, n.saturating_neg())
     }
 
-    fn select(&mut self, this: H<Input>) -> R<()> {
-        if let Some(id) = self.selectable(this)? {
-            self.select_text(id, 0, usize::MAX);
-        }
-        Ok(())
-    }
-
     fn set_selection_range(
         &mut self,
         this: H<Input>,
@@ -3252,12 +3268,6 @@ impl host::HTMLTextAreaElementHost for Page {
         let id = self.node(this)?;
         let (from, to) = self.selection(id);
         self.select_text_so(id, from, to, Some(way));
-        Ok(())
-    }
-
-    fn select(&mut self, this: H<Area>) -> R<()> {
-        let id = self.node(this)?;
-        self.select_text(id, 0, usize::MAX);
         Ok(())
     }
 
