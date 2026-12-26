@@ -1803,6 +1803,14 @@ pub enum FromPage {
         /// What is there.
         what: Box<Beneath>,
     },
+    /// The pointer or the keyboard is on another link than before, or on none: this is where it
+    /// leads, for the reader to see before they go.
+    Leads {
+        /// The page.
+        page: PageId,
+        /// As a page writes it, or nothing.
+        to: Option<UrlText>,
+    },
 }
 
 /// How a page would have a lock ([`FromPage::Lock`]).
@@ -1906,6 +1914,7 @@ impl FromPage {
             | Self::Shows { page, .. }
             | Self::Adrift { page }
             | Self::MenuAt { page, .. }
+            | Self::Leads { page, .. }
             | Self::Holds { page, .. }
             | Self::Stays { page, .. }
             | Self::Takes { page, .. }

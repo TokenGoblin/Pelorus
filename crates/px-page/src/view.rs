@@ -121,6 +121,7 @@ struct Told {
     title: String,
     scrolled: Scrolled,
     cursor: Option<Cursor>,
+    leads: Option<String>,
     typing: Option<(i32, i32, i32)>,
     selected: (bool, Option<String>),
     found: Option<px_ipc::page::Found>,
@@ -1386,6 +1387,21 @@ impl View {
         }
     }
 
+    /// Where the link goes that the pointer is on, or that the keyboard was brought to.
+    fn leads(&mut self) -> Option<String> {
+        let mut link = self.hover.as_ref();
+        let keyed;
+        if link.is_none() {
+            let has = self.fill(|f, _| f.focus()).flatten();
+            let node = has.filter(|f| f.visible)?.node;
+            keyed = self.live.laid.as_ref()?.link(node)?.clone();
+            link = Some(&keyed);
+        }
+        let to = link.map(|l| l.href.as_str());
+        to.filter(|to| !crate::load::is_script(to))
+            .map(str::to_string)
+    }
+
     /// Whether anything can be scrolled from here.
     pub(crate) fn can_drift(&self, point: P) -> bool {
         let Some(laid) = self.live.laid.as_ref() else {
@@ -1965,6 +1981,12 @@ impl View {
             self.told.cursor = Some(self.cursor);
             let cursor = self.cursor;
             self.out.push(FromPage::Cursor { page, cursor });
+        }
+        let leads = self.leads();
+        if self.told.leads != leads {
+            let to = leads.clone().and_then(|t| UrlText::new(t).ok());
+            self.told.leads = leads;
+            self.out.push(FromPage::Leads { page, to });
         }
         let caret = self.fill(|f, at| {
             // An input method is not to hear what nobody is to see.

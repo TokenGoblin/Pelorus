@@ -21,7 +21,7 @@ use px_brand::palette::Rgb;
 use px_layout::geom::px;
 use px_paint::{Color, DisplayList, Item, Rect as PaintRect};
 
-use crate::address::Emphasis;
+use crate::address::{Emphasis, UrlDisplay};
 use crate::asking::AskingPart;
 use crate::chrome::{Chrome, ControlDots, Stop};
 use crate::downloads::{DownloadAct, DownloadPart, DownloadState};
@@ -245,6 +245,9 @@ pub fn paint_panels(
         c: theme.colors(),
         shaper,
     };
+    if let Some(shown) = chrome.leads() {
+        paint_leads(&mut p, chrome, shown);
+    }
     if chrome.find().is_open() {
         paint_find(&mut p, chrome);
     }
@@ -1257,37 +1260,64 @@ fn paint_address(p: &mut Painter, chrome: &Chrome, layout: &Layout) {
             rgb(c.muted, 255),
         );
     } else {
-        // Segments abut in physical pixels; track the pen in 1/60 px so no
-        // sub-pixel remainder is lost between them.
-        let mut pen_au = layout.text_x * k * AU_PER_PX;
-        let base = text::baseline_in(p.shaper, lay::TEXT_ADDRESS * k, f.y * k, f.h * k);
-        let shown = a.display();
-        let note = (!shown.note.is_empty()).then(|| (format!("{}  ", shown.note), c.muted));
-        let noted = note.as_ref().map_or(0, |(words, _)| {
-            text::width_px(p.shaper, words, lay::TEXT_ADDRESS * k)
-        });
-        let room = band.w * k - noted;
-        let parts = shown.fitted(p.shaper, lay::TEXT_ADDRESS * k, room);
-        let parts = parts.iter().map(|seg| {
-            let col = match seg.emphasis {
-                Emphasis::Strong => c.text,
-                Emphasis::Muted => c.muted,
-            };
-            (seg.text.clone(), col)
-        });
-        for (words, col) in note.into_iter().chain(parts) {
-            let shaped = p.shaper.shape(&words, lay::TEXT_ADDRESS * k);
-            let glyph_x = pen_au / AU_PER_PX;
-            text::push(
-                p.list,
-                &shaped,
-                glyph_x + p.origin.x,
-                base + p.origin.y,
-                rgb(col, 255),
-            );
-            pen_au += shaped.width;
-        }
+        paint_parts(p, a.display(), lay::TEXT_ADDRESS, layout.text_x, band.w, f);
     }
+    p.pop();
+}
+
+/// The parts of an address from `x` on, whose site is within `wide` whatever else is.
+fn paint_parts(p: &mut Painter, shown: &UrlDisplay, size: i32, x: i32, wide: i32, band: Rect) {
+    let (c, k) = (p.c, p.s);
+    let size = size * k;
+    // Segments abut in physical pixels; track the pen in 1/60 px so no
+    // sub-pixel remainder is lost between them.
+    let mut pen_au = x * k * AU_PER_PX;
+    let base = text::baseline_in(p.shaper, size, band.y * k, band.h * k);
+    let note = (!shown.note.is_empty()).then(|| (format!("{}  ", shown.note), c.muted));
+    let noted = note.as_ref();
+    let noted = noted.map_or(0, |(words, _)| text::width_px(p.shaper, words, size));
+    let parts = shown.fitted(p.shaper, size, wide * k - noted);
+    let parts = parts.into_iter().map(|seg| {
+        let col = match seg.emphasis {
+            Emphasis::Strong => c.text,
+            Emphasis::Muted => c.muted,
+        };
+        (seg.text, col)
+    });
+    for (words, col) in note.into_iter().chain(parts) {
+        let shaped = p.shaper.shape(&words, size);
+        let glyph_x = pen_au / AU_PER_PX;
+        text::push(
+            p.list,
+            &shaped,
+            glyph_x + p.origin.x,
+            base + p.origin.y,
+            rgb(col, 255),
+        );
+        pen_au += shaped.width;
+    }
+}
+
+/// Where the link leads that the pointer is on, in the look that the address bar has.
+fn paint_leads(p: &mut Painter, chrome: &Chrome, shown: &UrlDisplay) {
+    const INSET: i32 = 11;
+    let (k, size) = (p.s, crate::places::TEXT_SMALL);
+    let mut all = String::new();
+    if !shown.note.is_empty() {
+        all = format!("{}  ", shown.note);
+    }
+    all.extend(shown.segments.iter().map(|s| s.text.as_str()));
+    // A logical pixel more than it takes, so that nothing is cut for a rounded width.
+    let wide = k.back(text::width_px(p.shaper, &all, size * k)) + 1;
+    let r = chrome.leads_rect(wide + 2 * INSET);
+    if r.w <= 2 * INSET {
+        return;
+    }
+    p.squircle(r, r.h / 2, rgb(p.c.surfaces.raised, 255));
+    p.stroke(r, r.h / 2, 1, rgb(p.c.surfaces.hairline, 255));
+    let within = Rect::new(r.x + INSET, r.y, r.w - 2 * INSET, r.h);
+    p.clip(within);
+    paint_parts(p, shown, size, within.x, within.w, within);
     p.pop();
 }
 

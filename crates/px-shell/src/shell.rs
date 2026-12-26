@@ -656,6 +656,7 @@ impl Shell {
             let effects = self.chrome.leave_address();
             self.take_effects(effects);
         }
+        self.say_where();
         if let Some(t) = self.tabs.get(self.active) {
             self.chrome.set_url(
                 t.shown_address()

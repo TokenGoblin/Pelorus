@@ -192,6 +192,8 @@ pub(super) struct Doc {
     rows: (Vec<Piece>, usize),
     pub canvas: Option<Canvas>,
     cursor: Cursor,
+    /// Where the link leads that the reader has their pointer on.
+    leads: Option<Target>,
     pub typing: Option<(i32, i32, i32)>,
     pub selected: (bool, Option<String>),
     pub grants: Grants,
@@ -799,6 +801,13 @@ impl Shell {
                     self.point(cursor);
                 }
             }
+            FromPage::Leads { to, .. } => {
+                let to = to.and_then(|to| self.pressed_target(id, to.as_str()));
+                if let Some(d) = self.docs.get_mut(&id) {
+                    d.leads = to;
+                }
+                self.say_where();
+            }
             FromPage::Typing { caret, .. } => d.typing = caret,
             FromPage::Selected { any, text, .. } => {
                 d.selected = (any, text.map(|t| t.into_string()));
@@ -1219,6 +1228,19 @@ impl Shell {
         if let Some(cursor) = over.and_then(|d| self.docs.get(&d)).map(|d| d.cursor) {
             self.point(cursor);
         }
+        self.say_where();
+    }
+
+    /// Show where the link leads that the pointer is on, or that has the keyboard. The address is
+    /// one that the window has read and would go to, and not what the page has to say of it.
+    pub(super) fn say_where(&mut self) {
+        let has = [self.pointed, self.focused_id(), self.active_doc_id()];
+        let mut has = has.into_iter().flatten().filter(|d| self.is_in_active(*d));
+        let to = has.find_map(|d| self.docs.get(&d)?.leads.as_ref());
+        let shown = to.map(Target::display);
+        if self.chrome.set_leads(shown) {
+            self.errands.push(Errand::Redraw);
+        }
     }
 
     pub(super) fn run_errands(&mut self, window: &mut dyn PlatformWindow) {
@@ -1308,6 +1330,7 @@ impl Doc {
             rows: Default::default(),
             canvas: None,
             cursor: Cursor::Default,
+            leads: None,
             typing: None,
             selected: (false, None),
             grants: Grants::default(),
