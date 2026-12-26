@@ -32,6 +32,8 @@ pub(crate) struct Event {
     pub canceled: bool,
     pub passive: bool,
     pub dispatching: bool,
+    /// Made by `createEvent()` and not told yet what it is.
+    pub blank: bool,
     pub at_ms: f64,
     pub path: Vec<Key>,
 }
@@ -59,6 +61,7 @@ impl Event {
             canceled: false,
             passive: false,
             dispatching: false,
+            blank: false,
             at_ms,
             path: Vec::new(),
         }
@@ -174,7 +177,7 @@ impl Listener {
     fn handler(event: &str) -> Listener {
         Listener {
             id: 0,
-            kind: event.to_owned(),
+            kind: kind_of(event).to_owned(),
             callee: Callee::Handler,
             capture: false,
             once: false,
@@ -242,6 +245,44 @@ const OF_THE_WINDOW: &[&str] = &[
     "unload",
 ];
 
+/// Events that had another name while they were new, and the name of the handler for that
+/// (DOM, "inner invoke"; Compatibility Standard).
+const RENAMED: &[(&str, &str, &str)] = &[
+    ("animationend", "webkitAnimationEnd", "webkitanimationend"),
+    (
+        "animationiteration",
+        "webkitAnimationIteration",
+        "webkitanimationiteration",
+    ),
+    (
+        "animationstart",
+        "webkitAnimationStart",
+        "webkitanimationstart",
+    ),
+    (
+        "transitionend",
+        "webkitTransitionEnd",
+        "webkittransitionend",
+    ),
+];
+
+/// The event that a handler of this name is for.
+fn kind_of(handler: &str) -> &str {
+    let old = RENAMED.iter().find(|r| r.2 == handler);
+    old.map_or(handler, |r| r.1)
+}
+
+/// The name of the handler for an event.
+fn handler_for(kind: &str) -> &str {
+    let old = RENAMED.iter().find(|r| r.1 == kind);
+    old.map_or(kind, |r| r.2)
+}
+
+/// What an event was called when it was new.
+fn old_name(kind: &str) -> Option<&'static str> {
+    RENAMED.iter().find(|r| r.0 == kind).map(|r| r.1)
+}
+
 impl Listening {
     fn add(&mut self, at: Key, mut listener: Listener) {
         self.next += 1;
@@ -288,7 +329,7 @@ impl Listening {
     fn listen_with_handler(&mut self, at: Key, event: &str) {
         let known = self.by.get(&at).is_some_and(|l| {
             l.iter()
-                .any(|l| l.callee == Callee::Handler && l.kind == event)
+                .any(|l| l.callee == Callee::Handler && l.kind == kind_of(event))
         });
         if !known {
             self.add(at, Listener::handler(event));
@@ -390,9 +431,10 @@ impl Page {
             .cloned()
             .collect();
         // An attribute that was there when the page was read has not been put down.
-        if !all.iter().any(|l| l.callee == Callee::Handler) && self.handler_text(at, kind).is_some()
+        if !all.iter().any(|l| l.callee == Callee::Handler)
+            && self.handler_text(at, handler_for(kind)).is_some()
         {
-            all.insert(0, Listener::handler(kind));
+            all.insert(0, Listener::handler(handler_for(kind)));
         }
         all
     }
@@ -429,9 +471,11 @@ impl Page {
 
     /// Whether anybody would hear an event.
     pub fn heard(&self, at: Key, kind: &str) -> bool {
-        self.path_from(at, kind, true, None)
-            .into_iter()
-            .any(|k| !self.listeners(k.at, kind).is_empty())
+        self.path_from(at, kind, true, None).into_iter().any(|k| {
+            let old = old_name(kind);
+            !self.listeners(k.at, kind).is_empty()
+                || old.is_some_and(|o| !self.listeners(k.at, o).is_empty())
+        })
     }
 }
 
@@ -649,6 +693,13 @@ pub(crate) fn dispatch(
         }
         path
     };
+    // Whoever still has the event afterwards is told of nothing in a shadow tree.
+    let inside = path.last().is_none_or(|s| {
+        let p = page.borrow();
+        p.is_under_shadow(s.target)
+            || s.related
+                .is_some_and(|r| p.is_under_shadow(Page::target_of(r)))
+    });
     let bubbles = page.borrow_mut().event(handle).is_ok_and(|e| e.bubbles);
     let way_down = path.iter().rev().map(|s| (*s, true));
     let way_up = path.iter().filter(|s| bubbles || s.is_target());
@@ -660,21 +711,36 @@ pub(crate) fn dispatch(
             e.target = Some(step.target);
             e.set_related(step.related);
         }
-        invoke(
-            ctx,
-            page,
-            step.at,
-            handle,
-            &object,
-            capture,
-            step.is_target(),
-            from_script,
-        )?;
+        let mut tell = || {
+            invoke(
+                ctx,
+                page,
+                step.at,
+                handle,
+                &object,
+                capture,
+                step.is_target(),
+                from_script,
+            )
+        };
+        if tell()? {
+            continue;
+        }
+        // Whoever only listens to the name from when it was new is told by that.
+        let rename = |to: &str| match page.borrow_mut().event(handle) {
+            Ok(e) if e.trusted => Some(std::mem::replace(&mut e.kind, to.to_owned())),
+            _ => None,
+        };
+        let kind = page.borrow_mut().event(handle).map(|e| e.kind.clone());
+        if let Some(old) = kind.ok().and_then(|k| old_name(&k))
+            && let Some(now) = rename(old)
+        {
+            let told = tell();
+            rename(&now);
+            told?;
+        }
     }
     let mut p = page.borrow_mut();
-    // Whoever still has the event is told of nothing in a shadow tree.
-    let last = path.last().map(|s| s.target);
-    let inside = last.is_some_and(|t| p.is_under_shadow(t));
     let Ok(e) = p.event(handle) else {
         return Ok(true);
     };
@@ -695,6 +761,7 @@ pub(crate) fn dispatch(
     clippy::too_many_arguments,
     reason = "the parts of one step of dispatch"
 )]
+/// Tell those who listen here. Returns whether there was anybody.
 fn invoke(
     ctx: &mut Context,
     page: &Rc<RefCell<Page>>,
@@ -704,11 +771,11 @@ fn invoke(
     capture: bool,
     at_target: bool,
     from_script: bool,
-) -> JsResult<()> {
+) -> JsResult<bool> {
     let listeners: Vec<Listener> = {
         let mut p = page.borrow_mut();
         let Ok(e) = p.event(event) else {
-            return Ok(());
+            return Ok(false);
         };
         let kind = e.kind.clone();
         e.current = Some(here);
@@ -722,7 +789,7 @@ fn invoke(
         all
     };
     if listeners.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let this = wrap_target(ctx, here)?;
     for l in listeners {
@@ -776,7 +843,7 @@ fn invoke(
             break;
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 pub(crate) fn wrap_target(ctx: &mut Context, at: Key) -> JsResult<JsValue> {
@@ -895,7 +962,7 @@ fn call_handler(
     this: &JsValue,
     object: &JsValue,
 ) -> JsResult<JsValue> {
-    let f = handler_of(ctx, page, here, kind)?;
+    let f = handler_of(ctx, page, here, handler_for(kind))?;
     let Some(f) = f.as_object().filter(JsObject::is_callable) else {
         return Ok(JsValue::undefined());
     };
@@ -1238,6 +1305,10 @@ impl host::EventHost for Page {
             e.bubbles = bubbles;
             e.cancelable = cancelable;
             e.canceled = false;
+            e.stop = false;
+            e.stop_now = false;
+            e.trusted = false;
+            e.blank = false;
             e.target = None;
         }
         Ok(())

@@ -1250,7 +1250,7 @@ impl View {
         if !field && self.fill(|f, _| f.field().is_some()) == Some(true) {
             // What the menu does with text is then for the page.
             self.fill_in(|f, _| {
-                f.give_focus(None);
+                f.give_focus(None, None);
                 Did::Restyle
             });
         }

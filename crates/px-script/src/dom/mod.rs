@@ -54,6 +54,7 @@ mod kin;
 mod locks;
 mod loose;
 mod modules;
+mod names;
 mod node;
 mod observe;
 mod over;
@@ -494,6 +495,24 @@ pub enum Parts {
     Sentences,
 }
 
+/// How a script gives something the keyboard (HTML, `FocusOptions`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Keyboard {
+    /// The page stays where it is, wherever the thing is.
+    pub still: bool,
+    /// Whether to show what has it. `None` when the script does not say.
+    pub shown: Option<bool>,
+}
+
+impl Keyboard {
+    fn said(how: &host::FocusOptions) -> Keyboard {
+        Keyboard {
+            still: how.prevent_scroll,
+            shown: how.focus_visible,
+        }
+    }
+}
+
 pub trait Outside: Easel {
     /// The elements in `root` a selector matches, in order; the first only where one is
     /// enough. `None` when it is no selector.
@@ -517,7 +536,11 @@ pub trait Outside: Easel {
     fn style(&mut self, text: &str) -> Vec<(String, String, bool)>;
     /// The value of a property in it, a shorthand's included.
     fn style_value(&mut self, text: &str, property: &str) -> (String, bool);
-    /// The text with a property set. `None` when the property or the value is none.
+    /// The declarations in a text as they are written out (CSSOM, "serialize a CSS declaration
+    /// block").
+    fn style_tidy(&mut self, text: &str) -> String;
+    /// The text with a property set, the same text when that is what it has already. `None`
+    /// when the property or the value is none.
     fn style_with(
         &mut self,
         text: &str,
@@ -525,6 +548,7 @@ pub trait Outside: Easel {
         value: &str,
         important: bool,
     ) -> Option<String>;
+    /// The text without a property, the same text when it has it not.
     fn style_without(&mut self, text: &str, property: &str) -> String;
     /// The declarations of a rule that has no properties, like `@font-face`.
     fn descriptors(&mut self, text: &str) -> Vec<(String, String, bool)>;
@@ -539,6 +563,11 @@ pub trait Outside: Easel {
     fn edit_sheet(&mut self, of: SheetOf, edit: Edit);
     /// The sheets that script made and put after those of the tree with this root.
     fn adopt(&mut self, root: NodeId, sheets: Vec<u32>);
+    /// Whether a frame that has come into the page has nothing in it and is to hear at once that
+    /// it has loaded. It is not told by anybody else then.
+    fn is_at_once(&mut self, _frame: NodeId) -> bool {
+        false
+    }
     /// Put an empty page of the page's own origin into a frame that has nothing in it, with
     /// these around it, and return the number of its scripts ([`crate::Host::number`]).
     /// `None` when something else is in it or, unless `early` says that this will do, is on
@@ -572,6 +601,10 @@ pub trait Outside: Easel {
     }
     /// The names of all properties.
     fn properties(&mut self) -> Vec<String>;
+    /// The properties of a page's own (`--x`) that an element has a value of.
+    fn own_properties(&mut self, _node: NodeId) -> Vec<String> {
+        Vec::new()
+    }
     /// The computed value of a property, of an element or of its `::before` or `::after`.
     fn computed(&mut self, node: NodeId, part: Option<Pseudo>, property: &str) -> String;
     /// Whether an element is displayed: neither it nor what is around it says otherwise.
@@ -621,7 +654,7 @@ pub trait Outside: Easel {
     fn hold(&mut self, node: NodeId, held: Held);
     /// What is wrong with what a control holds, and what to say of it. `None` when it is
     /// none, or nobody checks it.
-    fn flaws(&mut self, node: NodeId) -> Option<(Vec<Flaw>, String)>;
+    fn flaws(&mut self, node: NodeId, anyway: bool) -> Option<(Vec<Flaw>, String)>;
     /// The controls that keep a form from going, by this button.
     fn unready(&mut self, form: NodeId, by: Option<NodeId>) -> Vec<NodeId>;
     /// Tell the reader what is wrong with a control, at it.
@@ -630,7 +663,7 @@ pub trait Outside: Easel {
     fn reset(&mut self, form: NodeId);
     /// What has the keyboard, and giving it to something else.
     fn focused(&mut self) -> Option<NodeId>;
-    fn focus(&mut self, node: Option<NodeId>) -> bool;
+    fn focus(&mut self, node: Option<NodeId>, how: Keyboard) -> bool;
     /// What a form would send if it went now, by this button.
     fn entries(&mut self, form: NodeId, by: Option<NodeId>) -> Vec<(String, Sent)>;
     /// The form that a click on this button sends.
@@ -876,6 +909,8 @@ enum Due {
     React(NodeId, custom::Reaction),
     /// Read what was written into the page.
     Written,
+    /// Give the document the names of what has come into it.
+    Names,
     /// Tell of a frame that it has loaded, which is empty.
     Empty(NodeId),
     /// Tell of what the page has timed.
@@ -911,6 +946,19 @@ pub(crate) struct Page {
     /// What a form sends is being put together, so none is sent (HTML, "constructing entry
     /// list").
     pub gathering: bool,
+    /// What an `<output>` shows when its form is put back, where a script has given it another
+    /// value.
+    pub outputs: HashMap<NodeId, String>,
+    /// Which way a script has chosen text in a field, and where that was.
+    pub ways: HashMap<NodeId, ((usize, usize), &'static str)>,
+    /// The reader of the page, while a script runs that it has met.
+    pub lent: Option<kin::Lent>,
+    /// Elements that the document is to have by their names and does not have yet, and all the
+    /// names that it has been given.
+    pub new_names: Vec<NodeId>,
+    pub names_given: HashSet<String>,
+    /// The forms that are being told that they are about to go.
+    pub sending: Vec<NodeId>,
     /// The pages of its origin around it and in it.
     pub kin: kin::Kin,
     pub referrer: String,
@@ -934,8 +982,11 @@ pub(crate) struct Page {
     pub history_length: u32,
     /// The states of the places in the history that are this page, by their marks.
     pub states: Vec<rt::ScriptValue>,
-    /// Documents that are not the page's own, and whether each is HTML.
-    pub others: HashMap<NodeId, bool>,
+    /// Documents that are not the page's own.
+    pub others: HashMap<NodeId, document::Other>,
+    /// The outermost nodes of what is in no document, and which of those it is for. What is for
+    /// the page's own is not here.
+    pub made_for: HashMap<NodeId, NodeId>,
     pub observers: observe::Observers,
     pub frames: Vec<(u32, u64)>,
     /// What the page sent itself and has not got yet.
@@ -1084,6 +1135,12 @@ impl Page {
             within: o.within,
             windows: framed::Windows::new(o.opened.is_some()),
             gathering: false,
+            outputs: HashMap::new(),
+            ways: HashMap::new(),
+            lent: None,
+            new_names: Vec::new(),
+            names_given: HashSet::new(),
+            sending: Vec::new(),
             kin: kin::Kin::default(),
             referrer: o.referrer,
             charset: o.charset,
@@ -1102,6 +1159,7 @@ impl Page {
             history_length: 1,
             states: Vec::new(),
             others: HashMap::new(),
+            made_for: HashMap::new(),
             observers: observe::Observers::default(),
             frames: Vec::new(),
             messages: std::collections::VecDeque::new(),
@@ -1201,11 +1259,24 @@ impl Page {
     /// The document a node is in or was made for.
     pub fn document_of(&self, id: NodeId) -> NodeId {
         let arena = self.arena.borrow();
+        if self.others.is_empty() {
+            return arena.document();
+        }
         let top = arena.outermost_of(id);
         if self.others.contains_key(&top) {
-            top
+            return top;
+        }
+        let of = self.made_for.get(&top).copied();
+        of.filter(|d| self.others.contains_key(d))
+            .unwrap_or_else(|| arena.document())
+    }
+
+    /// A node that is in no document is for this one from here on.
+    pub fn belongs_to(&mut self, id: NodeId, document: NodeId) {
+        if self.others.contains_key(&document) {
+            self.made_for.insert(id, document);
         } else {
-            arena.document()
+            self.made_for.remove(&id);
         }
     }
 
@@ -1227,7 +1298,7 @@ impl Page {
 
     /// The interface of an element.
     fn interface_of(&self, id: NodeId) -> Option<&'static str> {
-        match self.others.get(&id) {
+        match self.others.get(&id).map(|o| o.html) {
             Some(true) => return Some("Document"),
             Some(false) => return Some("XMLDocument"),
             None => {}
@@ -1468,6 +1539,7 @@ impl ScriptHost for Page {
                         Ok(())
                     }),
                     Due::React(node, what) => custom::react(ctx, page, node, what),
+                    Due::Names => names::give(ctx, page)?,
                     Due::Written => kin::read_on(ctx, page)?,
                     Due::Empty(frame) => kin::is_loaded(ctx, page, frame)?,
                     Due::Timings => crate::runtime::as_a_task(ctx, page, timing::tell),
@@ -1484,7 +1556,7 @@ impl ScriptHost for Page {
     fn reflected_url(&mut self, this: H<Element>, name: &'static str) -> R<String> {
         let id = self.node(this)?;
         Ok(match self.attribute_of(id, name) {
-            Some(v) => self.resolve(&v).unwrap_or(v),
+            Some(v) => self.resolve_in(id, &v).unwrap_or(v),
             None => String::new(),
         })
     }
@@ -1554,7 +1626,7 @@ impl ScriptHost for Page {
         {
             let mut p = page.borrow_mut();
             let busy = match p.event(event) {
-                Ok(e) => e.dispatching || e.kind.is_empty(),
+                Ok(e) => e.dispatching || e.blank,
                 Err(e) => {
                     drop(p);
                     return Err(boa::host_error(ctx, e));
@@ -1565,7 +1637,7 @@ impl ScriptHost for Page {
                 return Err(boa::dom_exception(
                     ctx,
                     "InvalidStateError",
-                    "the event is being dispatched or has no type",
+                    "the event is on its way or has not been given a type",
                 ));
             }
             if let Ok(e) = p.event(event) {
@@ -1672,9 +1744,9 @@ impl ScriptHost for Page {
         ctx: &mut Context,
         page: &Rc<RefCell<Self>>,
         this: H<host::HTMLElement>,
-        _: host::FocusOptions,
+        how: host::FocusOptions,
     ) -> JsResult<()> {
-        html::focus(ctx, page, key(this), true)
+        html::focus(ctx, page, key(this), Some(Keyboard::said(&how)))
     }
 
     fn htmlelement_blur(
@@ -1682,7 +1754,7 @@ impl ScriptHost for Page {
         page: &Rc<RefCell<Self>>,
         this: H<host::HTMLElement>,
     ) -> JsResult<()> {
-        html::focus(ctx, page, key(this), false)
+        html::focus(ctx, page, key(this), None)
     }
 
     fn htmlelement_showpopover(
@@ -1777,9 +1849,9 @@ impl ScriptHost for Page {
         ctx: &mut Context,
         page: &Rc<RefCell<Self>>,
         this: H<host::SVGElement>,
-        _: host::FocusOptions,
+        how: host::FocusOptions,
     ) -> JsResult<()> {
-        html::focus(ctx, page, key(this), true)
+        html::focus(ctx, page, key(this), Some(Keyboard::said(&how)))
     }
 
     fn svgelement_blur(
@@ -1787,16 +1859,16 @@ impl ScriptHost for Page {
         page: &Rc<RefCell<Self>>,
         this: H<host::SVGElement>,
     ) -> JsResult<()> {
-        html::focus(ctx, page, key(this), false)
+        html::focus(ctx, page, key(this), None)
     }
 
     fn mathmlelement_focus(
         ctx: &mut Context,
         page: &Rc<RefCell<Self>>,
         this: H<host::MathMLElement>,
-        _: host::FocusOptions,
+        how: host::FocusOptions,
     ) -> JsResult<()> {
-        html::focus(ctx, page, key(this), true)
+        html::focus(ctx, page, key(this), Some(Keyboard::said(&how)))
     }
 
     fn mathmlelement_blur(
@@ -1804,7 +1876,7 @@ impl ScriptHost for Page {
         page: &Rc<RefCell<Self>>,
         this: H<host::MathMLElement>,
     ) -> JsResult<()> {
-        html::focus(ctx, page, key(this), false)
+        html::focus(ctx, page, key(this), None)
     }
 
     fn datatransferitem_getasstring(

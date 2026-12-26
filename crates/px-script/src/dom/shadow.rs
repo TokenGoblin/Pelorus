@@ -39,6 +39,7 @@ impl Page {
     ) -> Vec<Step> {
         let Ok(id) = self.node::<EventTarget>(from_key(at)) else {
             let target = at;
+            let related = related.map(|r| self.retarget(r, self.document_node()));
             let step = |at| Step {
                 at,
                 target,
@@ -61,7 +62,7 @@ impl Page {
                     target = n;
                 }
                 // Both ends of it are inside: it is nobody else's affair.
-                if n != id && beside == Some(target) {
+                if beside == Some(target) && related != Some(id) {
                     return path;
                 }
             }

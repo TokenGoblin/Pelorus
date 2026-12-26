@@ -48,12 +48,19 @@ pub(crate) struct Frames {
     /// Those that a script has looked into while they were empty, so that there is a page in
     /// them.
     own: HashSet<NodeId>,
+    /// Those with nothing in them that have been told so already.
+    told: HashSet<NodeId>,
 }
 
 impl Frames {
     /// There is an empty page in this one, which was made here.
     pub fn holds(&mut self, node: NodeId) {
         self.own.insert(node);
+    }
+
+    /// Whether an empty one has been told that it is there.
+    pub fn has_heard(&self, node: NodeId) -> bool {
+        self.told.contains(&node) || self.number_of(node).is_some()
     }
 
     pub fn is_own(&self, node: NodeId) -> bool {
@@ -148,6 +155,18 @@ fn said_of(arena: &Arena, node: NodeId, res: &Resources) -> FrameSaid {
 }
 
 impl Live {
+    /// Whether a frame that has come into the page has nothing in it and has not heard yet that
+    /// it has loaded, which it has at once (HTML, "process the iframe attributes"). It counts
+    /// as told then.
+    pub fn is_at_once(&mut self, node: NodeId) -> bool {
+        let new = crate::kin::is_empty(self, node) && !self.frames.has_heard(node);
+        if new {
+            self.frames.told.insert(node);
+            self.frames_old = true;
+        }
+        new
+    }
+
     /// See which frames there are now, and say what is another than before. Those that have
     /// nothing in them are there at once: they are returned, to be told so.
     pub fn renew_frames(&mut self, page: PageId, out: &mut Vec<FromPage>) -> Vec<NodeId> {
@@ -176,6 +195,7 @@ impl Live {
             stays
         });
         frames.own.retain(|n| now.contains(n));
+        frames.told.retain(|n| now.contains(n));
         let mut told = Vec::new();
         for node in now {
             let mut said = said_of(&arena, node, &self.res);
@@ -208,7 +228,8 @@ impl Live {
             }
             let had_fresh = had.is_none_or(|h| h.fresh);
             // An empty one is not told again once there is a page in it.
-            if said.inside == Inside::Nothing && !had.is_some_and(had_nothing) {
+            let hears = frames.told.remove(&node);
+            if said.inside == Inside::Nothing && !had.is_some_and(had_nothing) && !hears {
                 told.push(node);
             }
             let ask = if said.inside == Inside::Nothing {

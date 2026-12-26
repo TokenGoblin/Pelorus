@@ -20627,6 +20627,25 @@ fn keyboardevent_getmodifierstate<H: ScriptHost>(this: &JsValue, args: &[JsValue
     settle::<H>(ctx)?;
     Ok(r)
 }
+fn keyboardevent_initkeyboardevent<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    if args.len() < 1 { return Err(type_error("not enough arguments")); }
+    if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, keyboardevent_initkeyboardevent::<H>, this, args); }
+    let this = this_handle::<H, KeyboardEvent>(ctx, this, KeyboardEvent::NAME)?;
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = match args.get(1) { Some(v) if !v.is_undefined() => v.to_boolean(), _ => false };
+    let a2 = match args.get(2) { Some(v) if !v.is_undefined() => v.to_boolean(), _ => false };
+    let a3 = match args.get(3) { Some(v) if !v.is_undefined() => if v.is_null_or_undefined() { None } else { Some(arg_handle::<H, Window>(ctx, v, Window::NAME)?) }, _ => ::std::option::Option::None };
+    let a4 = match args.get(4) { Some(v) if !v.is_undefined() => conv_string(v, ctx, false)?, _ => ::std::string::String::from("") };
+    let a5 = match args.get(5) { Some(v) if !v.is_undefined() => conv_int(v, ctx, 32, false, ConvMode::Wrap)? as u32, _ => 0 };
+    let a6 = match args.get(6) { Some(v) if !v.is_undefined() => v.to_boolean(), _ => false };
+    let a7 = match args.get(7) { Some(v) if !v.is_undefined() => v.to_boolean(), _ => false };
+    let a8 = match args.get(8) { Some(v) if !v.is_undefined() => v.to_boolean(), _ => false };
+    let a9 = match args.get(9) { Some(v) if !v.is_undefined() => v.to_boolean(), _ => false };
+    let r = with_host::<H, _>(ctx, |h| <H as KeyboardEventHost>::init_keyboard_event(h, this, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9))?;
+    let r = { let () = r; JsValue::undefined() };
+    settle::<H>(ctx)?;
+    Ok(r)
+}
 fn mouseevent_construct<H: ScriptHost>(this: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     must_be_new(this)?;
     let Some(kind) = args.first() else { return Err(type_error("not enough arguments")); };
@@ -29995,6 +30014,7 @@ pub fn install<H: ScriptHost>(ctx: &mut Context, host: Rc<RefCell<H>>) -> JsResu
     def_accessor(ctx, &o_keyboardevent, "charCode", Some(native(keyboardevent_get_charcode::<H>)), None)?;
     def_accessor(ctx, &o_keyboardevent, "keyCode", Some(native(keyboardevent_get_keycode::<H>)), None)?;
     def_method(ctx, &o_keyboardevent, "getModifierState", keyboardevent_getmodifierstate::<H>, 1)?;
+    def_method(ctx, &o_keyboardevent, "initKeyboardEvent", keyboardevent_initkeyboardevent::<H>, 1)?;
     ctx.register_global_property(js_string!("KeyboardEvent"), o_keyboardevent_ctor.clone(), Attribute::WRITABLE | Attribute::CONFIGURABLE)?;
     // MouseEvent
     let o_mouseevent = make_proto(ctx, "MouseEvent", protos.get("UIEvent").cloned())?;

@@ -253,8 +253,89 @@ impl Page {
     }
 }
 
+/// The reader of the page itself, while a script runs that it has met.
+pub(crate) struct Lent {
+    reader: Reader,
+    /// A script in what was written that has to come from somewhere first: nothing after it is
+    /// read before that.
+    met: Option<NodeId>,
+}
+
+/// The most scripts that write one another.
+const MOST_DEEP: usize = 20;
+
+impl Page {
+    /// See [`crate::Host::lend_reader`].
+    pub(super) fn lend(&mut self, reader: Reader) {
+        self.lent = Some(Lent { reader, met: None });
+    }
+
+    pub(super) fn take_lent(&mut self) -> Option<(Reader, Option<NodeId>)> {
+        self.lent.take().map(|l| (l.reader, l.met))
+    }
+
+    /// `document.write` by a script that the reader of the page has met. Returns whether it is
+    /// such a one.
+    pub(super) fn write_here(&mut self, text: &str) -> bool {
+        let Some(lent) = &mut self.lent else {
+            return false;
+        };
+        if lent.reader.depth() <= MOST_DEEP {
+            lent.reader.put(text);
+            if lent.met.is_none() {
+                self.later(Due::Written);
+            }
+        }
+        true
+    }
+
+    /// Read what was written, to the next script in it that is to run here and now.
+    fn read_written(&mut self) -> Option<NodeId> {
+        let lent = self.lent.as_mut().filter(|l| l.met.is_none())?;
+        let node = lent.reader.read_put();
+        let quirks = lent.reader.is_quirks();
+        self.changed();
+        self.quirks = quirks;
+        self.outside.reads_as(quirks);
+        let node = node?;
+        let plain = {
+            let arena = self.arena.borrow();
+            arena.attribute(node, "src").is_none()
+                && crate::kind_of_script(&arena, node) == crate::ScriptKind::Classic
+        };
+        let lent = self.lent.as_mut()?;
+        if plain {
+            lent.reader.begin_script();
+            return Some(node);
+        }
+        lent.met = Some(node);
+        None
+    }
+}
+
+/// Read what a script has written into the page that it is read with.
+fn read_here(ctx: &mut Context, page: &This) -> JsResult<()> {
+    loop {
+        let node = page.borrow_mut().read_written();
+        super::names::give(ctx, page)?;
+        let Some(node) = node else { break };
+        let done = super::scripts::inserted(ctx, page, node);
+        if let Some(lent) = &mut page.borrow_mut().lent {
+            lent.reader.end_script();
+        }
+        done?;
+    }
+    let mut p = page.borrow_mut();
+    let document = p.document_node();
+    p.may_upgrade_all(document);
+    Ok(())
+}
+
 /// Read what was written, with every script in it run where it is.
 pub(super) fn read_on(ctx: &mut Context, page: &This) -> JsResult<()> {
+    if page.borrow().lent.is_some() {
+        return read_here(ctx, page);
+    }
     loop {
         let pause = {
             let mut p = page.borrow_mut();

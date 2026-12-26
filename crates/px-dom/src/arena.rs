@@ -214,6 +214,13 @@ pub struct Arena {
     pub(crate) shadows: crate::shadow::Shadows,
     /// See [`crate::top`].
     pub(crate) top: Vec<(NodeId, crate::top::Top)>,
+    /// The frames that the parser has made and nobody has asked for yet
+    /// ([`Arena::take_frames`]).
+    pub(crate) frames: Vec<NodeId>,
+    /// And the elements that a document has by name ([`Arena::take_named`]).
+    pub(crate) by_name: Vec<NodeId>,
+    /// The form the parser gave each control ([`Arena::given_form`]).
+    pub(crate) given_forms: std::collections::BTreeMap<NodeId, NodeId>,
     /// See [`crate::own`].
     pub(crate) own: std::collections::BTreeMap<NodeId, crate::own::Own>,
     /// See [`crate::named`].
@@ -246,6 +253,9 @@ impl Arena {
             had_base: false,
             shadows: crate::shadow::Shadows::default(),
             top: Vec::new(),
+            frames: Vec::new(),
+            by_name: Vec::new(),
+            given_forms: std::collections::BTreeMap::new(),
             own: std::collections::BTreeMap::new(),
             named: crate::named::Named::default(),
         };
@@ -561,6 +571,7 @@ impl Arena {
         // inside its subtree, and neither question survives the unlink.
         self.ranges_before_remove(id);
         self.lower_within(id);
+        self.given_forms.remove(&id);
 
         match previous {
             Some(previous) => {

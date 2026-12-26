@@ -18,7 +18,7 @@ const UA: &str = "html, body, div, p, h2 { display: block } body { margin: 0 } \
 fn boxes(html: &str, ids: &[&str]) -> Vec<(i32, i32, i32, i32)> {
     px_layout::text::set_web_fallback(true);
     let dom = px_dom::parse(html);
-    let forms = Forms::read(&dom.arena, &dom.form_owners);
+    let forms = Forms::read(&dom.arena);
     let quirks = px_css::engine::quirks_mode_of(&dom);
     let mut arena = dom.arena;
     let mut engine = StyleEngine::new(400.0, 300.0, quirks);

@@ -540,6 +540,13 @@ impl Said {
         let known = self.0.iter().rev().find(|(p, _)| p == prefix);
         known.map_or(if prefix == "xml" { XML } else { "" }, |(_, ns)| ns)
     }
+
+    /// The prefix that says this namespace here, the nearest one.
+    fn prefix_for(&self, ns: &str) -> Option<String> {
+        let mut all = self.0.iter().rev();
+        let known = all.find(|(p, n)| !p.is_empty() && n == ns && self.stands_for(p) == ns);
+        known.map(|(p, _)| p.clone())
+    }
 }
 
 /// The XML of a node, or of a document. Every element says which namespace it is in where
@@ -578,12 +585,16 @@ pub fn xml_of(arena: &Arena, id: NodeId) -> String {
                     if prefix == own && *a.value != *name.ns {
                         continue;
                     }
+                    // Nor is there a need for one that is so already.
+                    if prefix.is_empty() && *a.value == *said.stands_for("") {
+                        continue;
+                    }
                     out.push_str(&format!(" {}=\"", qualified(&a.name)));
                     escape(&a.value, true, &mut out);
                     out.push('"');
                     said.0.push((prefix, a.value.to_string()));
                 }
-                let mut say = |out: &mut String, prefix: &str, ns: &str| {
+                let say = |said: &mut Said, out: &mut String, prefix: &str, ns: &str| {
                     if said.stands_for(prefix) != ns {
                         out.push_str(" xmlns");
                         if !prefix.is_empty() {
@@ -596,15 +607,18 @@ pub fn xml_of(arena: &Arena, id: NodeId) -> String {
                         said.0.push((prefix.to_owned(), ns.to_owned()));
                     }
                 };
-                say(&mut out, own, &name.ns);
+                say(&mut said, &mut out, own, &name.ns);
                 for (i, a) in attrs.iter().enumerate().filter(|(_, a)| !is_xmlns(a)) {
                     let mut written = qualified(&a.name);
                     if !a.name.ns.is_empty() {
                         let prefix = match a.name.prefix.as_deref() {
                             Some(p) if !p.is_empty() => p.to_owned(),
-                            _ => format!("ns{}", i + 1),
+                            _ => {
+                                let known = said.prefix_for(&a.name.ns);
+                                known.unwrap_or_else(|| format!("ns{}", i + 1))
+                            }
                         };
-                        say(&mut out, &prefix, &a.name.ns);
+                        say(&mut said, &mut out, &prefix, &a.name.ns);
                         written = format!("{prefix}:{}", a.name.local);
                     }
                     out.push_str(&format!(" {written}=\""));

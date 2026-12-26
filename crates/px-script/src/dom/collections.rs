@@ -13,7 +13,7 @@ use super::things::{Thing, Which};
 use super::{H, Key, Kind, Page, R, dom, from_key, key, on};
 
 /// What a name on a window can be of.
-type Named = host::FramedWindowOrElementOrHTMLCollection;
+pub(super) type Named = host::FramedWindowOrElementOrHTMLCollection;
 
 impl Which {
     pub fn classes(names: &str) -> Which {
@@ -42,6 +42,7 @@ impl Which {
                         .any(|c| c == w || (quirks && c.eq_ignore_ascii_case(w)))
                 })
             }
+            Which::OnDocument(wanted) => super::names::has_name(n, wanted),
             Which::OnWindow(wanted) => {
                 let wanted = Some(wanted.as_str());
                 n.attribute("id") == wanted
@@ -64,15 +65,20 @@ fn is(n: &Node, names: &[&str]) -> bool {
 /// The options of a select, which can be in groups.
 fn options(arena: &Arena, select: NodeId) -> Vec<NodeId> {
     let mut out = Vec::new();
-    for c in arena.child_ids(select) {
+    let mut todo: Vec<NodeId> = arena.child_ids(select).collect();
+    todo.reverse();
+    while let Some(c) = todo.pop() {
         let Some(n) = arena.get(c) else {
             continue;
         };
         if is(n, &["option"]) {
             out.push(c);
-        } else if is(n, &["optgroup"]) {
-            let inner = arena.child_ids(c);
-            out.extend(inner.filter(|i| arena.get(*i).is_some_and(|n| is(n, &["option"]))));
+        } else if !is(n, &["select", "datalist", "hr"]) {
+            let at = todo.len();
+            todo.extend(arena.child_ids(c));
+            if let Some(new) = todo.get_mut(at..) {
+                new.reverse();
+            }
         }
     }
     out

@@ -430,7 +430,7 @@ impl Live {
         if (self.unread || self.filling.is_none())
             && let Some(doc) = &self.doc
         {
-            let mut forms = Forms::read(&doc.arena.borrow(), &doc.owners);
+            let mut forms = Forms::read(&doc.arena.borrow());
             forms.check_patterns(px_script::pattern::fits);
             self.unread = false;
             self.renew(forms);
@@ -797,10 +797,11 @@ impl Live {
         let view = self.sight_size();
         let Some(laid) = &self.laid else { return };
         if let Some(to) = self.place.take() {
-            self.scroll = Positions {
-                document: to.document,
-                ..Positions::default()
-            };
+            // Where a script has put things meanwhile they stay, unless they were elsewhere when
+            // the reader left.
+            if to.document != (0, 0) {
+                self.scroll.document = to.document;
+            }
             for (number, x, y) in to.boxes.as_slice() {
                 laid.put_box(*number, (*x, *y), &mut self.scroll);
             }

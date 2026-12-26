@@ -248,6 +248,7 @@ impl Page {
         arena
             .ancestors(id)
             .find(|a| *a != id && arena.get(*a).is_some_and(|n| n.is_html("form")))
+            .or_else(|| arena.given_form(id))
     }
 
     fn form_handle<T>(&self, this: H<T>) -> R<Option<H<HTMLFormElement>>> {
@@ -332,6 +333,9 @@ impl Page {
             self.loose.remove(&(id, what));
             self.outside.hold(id, held);
         } else {
+            if matches!(&held, Held::Text(new) if *new != self.text_held(id)) {
+                self.loose.remove(&(id, Holds::Selected));
+            }
             self.loose.insert((id, what), held);
         }
         self.changed();
@@ -406,11 +410,32 @@ impl Page {
     fn selection(&mut self, id: NodeId) -> (usize, usize) {
         match self.held(id, Holds::Selected) {
             Some(Held::Selected(a, b)) => (a, b),
-            _ => {
+            // At the beginning of what the page came with, and at the end of what a script
+            // put there.
+            _ if self.loose.contains_key(&(id, Holds::Text)) => {
                 let end = self.text_held(id).encode_utf16().count();
                 (end, end)
             }
+            _ => (0, 0),
         }
+    }
+
+    /// Which way the text in a field was chosen, as far as a script has said.
+    fn way(&mut self, id: NodeId) -> &'static str {
+        let now = self.selection(id);
+        let known = self.ways.get(&id).filter(|(at, _)| *at == now);
+        known.map_or("none", |(_, way)| way)
+    }
+
+    fn select_text_so(&mut self, id: NodeId, start: usize, end: usize, way: Option<String>) {
+        self.select_text(id, start, end);
+        let way = match way.as_deref() {
+            Some("forward") => "forward",
+            Some("backward") => "backward",
+            _ => "none",
+        };
+        let now = self.selection(id);
+        self.ways.insert(id, (now, way));
     }
 
     fn select_text(&mut self, id: NodeId, start: usize, end: usize) {
@@ -462,7 +487,7 @@ impl Page {
             let mut all = arena.descendants(root);
             return all
                 .find(|n| arena.attribute(*n, "id") == Some(wanted))
-                .filter(can);
+                .filter(|n| !wanted.is_empty() && can(n));
         }
         let mut inside = arena.descendants(label);
         inside.find(can)
@@ -474,7 +499,7 @@ impl Page {
         if value.is_empty() {
             return Ok(self.address.clone());
         }
-        Ok(self.resolve(&value).unwrap_or(value))
+        Ok(self.resolve_in(id, &value).unwrap_or(value))
     }
 
     fn number_attribute<T>(&self, this: H<T>, name: &str, missing: u32) -> R<u32> {
@@ -549,14 +574,15 @@ fn tell_changed(ctx: &mut Context, page: &Rc<RefCell<Page>>, at: Key) -> JsResul
 /// The element that does something when `at` is clicked: itself, or the nearest it is in.
 fn doer(p: &Page, at: NodeId) -> Option<NodeId> {
     let arena = p.arena.borrow();
-    let does = |id: &NodeId| {
-        arena.get(*id).is_some_and(|n| match html_name(n) {
-            Some("a" | "area") => n.attribute("href").is_some(),
-            Some("button" | "input" | "label" | "summary") => true,
-            _ => false,
-        })
+    let does = |id: NodeId| match arena.get(id).and_then(html_name) {
+        Some("a" | "area") => arena.attribute(id, "href").map(|_| true),
+        Some("button" | "input" | "label" | "summary") => Some(true),
+        // A click there is not for a label around it.
+        Some("select" | "textarea" | "iframe") => Some(false),
+        _ => None,
     };
-    std::iter::once(at).chain(arena.on_the_way(at)).find(does)
+    let mut all = std::iter::once(at).chain(arena.on_the_way(at));
+    all.find_map(|id| does(id).map(|d| d.then_some(id)))?
 }
 
 /// Send a click on its way, and turn a box or a button that can be on or off. Returns the
@@ -569,14 +595,22 @@ pub(crate) fn send_click(
     from_script: bool,
 ) -> JsResult<(bool, Option<NodeId>)> {
     let does = {
+        let bubbles = page
+            .borrow_mut()
+            .event::<host::Event>(from_key(event))
+            .is_ok_and(|e| e.bubbles);
         let p = page.borrow();
         let id = p.node::<host::Node>(from_key(at)).ok();
-        id.and_then(|id| doer(&p, id))
+        let does = id.and_then(|id| doer(&p, id));
+        // What does not come by an element is not for it to do anything about.
+        does.filter(|d| bubbles || Some(*d) == id)
     };
     // It is turned before anybody is told, and turned back if somebody says no.
     let before = does.and_then(|d| {
         let mut p = page.borrow_mut();
-        if !p.is_html(d, "input") || p.attribute_of(d, "disabled").is_some() {
+        // A script that makes the event itself is heard also there.
+        let is_off = !from_script && p.attribute_of(d, "disabled").is_some();
+        if !p.is_html(d, "input") || is_off {
             return None;
         }
         let radio = match p.input_type(d).as_str() {
@@ -670,6 +704,25 @@ pub(crate) fn click(ctx: &mut Context, page: &Rc<RefCell<Page>>, at: Key) -> JsR
 /// Do what an element does that a script has clicked. A form goes at once, as it is now: the
 /// next thing the script does may be to take it away.
 pub(crate) fn activate(ctx: &mut Context, page: &Rc<RefCell<Page>>, node: NodeId) -> JsResult<()> {
+    let (label, resets) = {
+        let p = page.borrow();
+        let is = |name: &str| p.is_html(node, name);
+        let resets = is("button") && p.button_type(node) == "reset"
+            || is("input") && p.input_type(node) == "reset";
+        let resets = resets && p.attribute_of(node, "disabled").is_none();
+        let resets = resets.then(|| p.form_of(node)).flatten();
+        (is("label"), resets)
+    };
+    if label {
+        let control = page.borrow().labelled(node);
+        return match control {
+            Some(c) => click(ctx, page, Page::target_of(c)),
+            None => Ok(()),
+        };
+    }
+    if let Some(form) = resets {
+        return reset(ctx, page, on(form));
+    }
     let form = page.borrow_mut().outside.sent_by(node);
     match form {
         Some(form) => send_filled_in(ctx, page, form, Some(node)),
@@ -685,7 +738,7 @@ pub(crate) fn focus(
     ctx: &mut Context,
     page: &Rc<RefCell<Page>>,
     at: Key,
-    to: bool,
+    to: Option<super::Keyboard>,
 ) -> JsResult<()> {
     let (old, new) = {
         let mut p = page.borrow_mut();
@@ -696,16 +749,16 @@ pub(crate) fn focus(
             return Ok(());
         }
         let old = p.outside.focused();
-        if to {
+        if let Some(how) = to {
             let is_frame = p.arena.borrow().get(id).is_some_and(|n| n.is_frame());
             let frame = is_frame.then_some(id);
             p.ask(super::Ask::Focus { frame });
             let all = p.takes_focus_for(id, old);
-            let Some(new) = all.into_iter().find(|n| p.outside.focus(Some(*n))) else {
+            let Some(new) = all.into_iter().find(|n| p.outside.focus(Some(*n), how)) else {
                 return Ok(());
             };
             (old, Some(new))
-        } else if old == Some(id) && p.outside.focus(None) {
+        } else if old == Some(id) && p.outside.focus(None, super::Keyboard::default()) {
             (old, None)
         } else {
             return Ok(());
@@ -818,7 +871,15 @@ fn send_filled_in(
         }
         return Ok(());
     }
-    if tell_submit(ctx, page, form, by)? {
+    // One that is told of a sending is not sent because of that (HTML, "firing submission
+    // events").
+    if page.borrow().sending.contains(&form) {
+        return Ok(());
+    }
+    page.borrow_mut().sending.push(form);
+    let may = tell_submit(ctx, page, form, by);
+    page.borrow_mut().sending.retain(|f| *f != form);
+    if may? {
         send_form(ctx, page, form, by)?;
     }
     Ok(())
@@ -933,6 +994,12 @@ pub(crate) fn reset(
     }
     for id in p.own_for(form) {
         p.tell_of_reset(id);
+    }
+    for c in p.controls_of(form) {
+        if let Some(usual) = p.outputs.remove(&c) {
+            // It is there, and takes text.
+            let _ = p.set_text_of(c, &usual);
+        }
     }
     if p.is_shown(form) {
         p.outside.reset(form);
@@ -1555,7 +1622,7 @@ impl Page {
         let Some(href) = self.attribute_of(id, "href") else {
             return Ok(String::new());
         };
-        Ok(self.resolve(&href).unwrap_or(href))
+        Ok(self.resolve_in(id, &href).unwrap_or(href))
     }
 
     fn picture_size<T>(&mut self, this: H<T>) -> R<(u32, u32)> {
@@ -1622,7 +1689,7 @@ impl host::HTMLImageElementHost for Page {
         if src.is_empty() {
             return Ok(src);
         }
-        Ok(self.resolve(&src).unwrap_or(src))
+        Ok(self.resolve_in(node, &src).unwrap_or(src))
     }
 
     fn loading(&mut self, this: H<host::HTMLImageElement>) -> R<String> {
@@ -2258,6 +2325,49 @@ fn value_mode(kind: &str) -> ValueMode {
     }
 }
 
+/// What was in an `<input>` before its `type` became another: how it held its value, and the
+/// text where that was not its attribute.
+pub(super) struct Typed(ValueMode, String);
+
+impl Page {
+    /// See [`Typed`]. Nothing for any other change.
+    pub(super) fn typed_before(&mut self, id: NodeId, name: &px_dom::QualName) -> Option<Typed> {
+        if &*name.local != "type" || !name.ns.is_empty() || !self.is_html(id, "input") {
+            return None;
+        }
+        let mode = value_mode(&self.input_type(id));
+        let text = if mode == ValueMode::Value {
+            self.text_held(id)
+        } else {
+            String::new()
+        };
+        Some(Typed(mode, text))
+    }
+
+    /// HTML, the type change steps of an input.
+    pub(super) fn another_type(&mut self, id: NodeId, was: Typed) -> R<()> {
+        let now = value_mode(&self.input_type(id));
+        let given = self.attribute_of(id, "value").unwrap_or_default();
+        match (was.0, now) {
+            (ValueMode::Value, ValueMode::Default | ValueMode::On) if !was.1.is_empty() => {
+                self.put_attribute(id, px_dom::name_of("", None, "value"), &was.1)
+            }
+            (ValueMode::Value, ValueMode::Value) | (_, ValueMode::Default | ValueMode::On) => {
+                Ok(())
+            }
+            (_, ValueMode::Value) => {
+                let text = self.cleaned(id, given);
+                self.hold(id, Holds::Text, Held::Text(text));
+                Ok(())
+            }
+            (_, ValueMode::Files) => {
+                self.hold(id, Holds::Files, Held::Files(Vec::new()));
+                Ok(())
+            }
+        }
+    }
+}
+
 type Input = host::HTMLInputElement;
 
 impl Page {
@@ -2667,11 +2777,15 @@ impl host::HTMLInputElementHost for Page {
     }
 
     fn selection_direction(&mut self, this: H<Input>) -> R<Option<String>> {
-        Ok(self.selectable(this)?.map(|_| "none".to_owned()))
+        let id = self.selectable(this)?;
+        Ok(id.map(|id| self.way(id).to_owned()))
     }
 
-    fn set_selection_direction(&mut self, this: H<Input>, _: Option<String>) -> R<()> {
-        self.must_select(this).map(|_| ())
+    fn set_selection_direction(&mut self, this: H<Input>, way: Option<String>) -> R<()> {
+        let id = self.must_select(this)?;
+        let (from, to) = self.selection(id);
+        self.select_text_so(id, from, to, way);
+        Ok(())
     }
 
     fn step_up(&mut self, this: H<Input>, n: i32) -> R<()> {
@@ -2694,10 +2808,10 @@ impl host::HTMLInputElementHost for Page {
         this: H<Input>,
         start: u32,
         end: u32,
-        _: Option<String>,
+        way: Option<String>,
     ) -> R<()> {
         let id = self.must_select(this)?;
-        self.select_text(id, start as usize, end as usize);
+        self.select_text_so(id, start as usize, end as usize, way);
         Ok(())
     }
 }
@@ -2788,7 +2902,23 @@ type Choice = host::HTMLOptionElement;
 
 impl Page {
     fn option_text(&self, option: NodeId) -> String {
-        super::document::words_of(&self.text_of(option))
+        let arena = self.arena.borrow();
+        let is_script = |n: &NodeId| {
+            let name = arena.get(*n).and_then(Node::element_name);
+            name.is_some_and(|n| &*n.local == "script")
+        };
+        let mut text = String::new();
+        for n in arena.descendants(option) {
+            if let Some(t) = arena.get(n).and_then(Node::text)
+                && !arena
+                    .ancestors(n)
+                    .take_while(|a| *a != option)
+                    .any(|a| is_script(&a))
+            {
+                text.push_str(t);
+            }
+        }
+        super::document::words_of(&text)
     }
 
     fn option_value(&self, option: NodeId) -> String {
@@ -2798,11 +2928,14 @@ impl Page {
 
     /// The select an option is in, and which of its options it is.
     fn select_with(&mut self, option: NodeId) -> R<Option<(NodeId, usize)>> {
-        let mut at = self.parent_of(option);
-        if let Some(group) = at.filter(|a| self.is_html(*a, "optgroup")) {
-            at = self.parent_of(group);
-        }
-        let Some(select) = at.filter(|a| self.is_html(*a, "select")) else {
+        let select = {
+            let arena = self.arena.borrow();
+            let is = |id: NodeId, name: &str| arena.get(id).is_some_and(|n| n.is_html(name));
+            let mut up = arena.ancestors(option);
+            let around = up.find(|a| is(*a, "select") || is(*a, "option") || is(*a, "datalist"));
+            around.filter(|a| is(*a, "select"))
+        };
+        let Some(select) = select else {
             return Ok(None);
         };
         let all = self.options_of(select)?;
@@ -2978,6 +3111,11 @@ impl host::HTMLOptionElementHost for Page {
             chosen.sort_unstable();
         } else if !several && !chosen.is_empty() {
             return Ok(());
+        } else if !several && self.number_attribute(on::<Select>(select), "size", 0)? <= 1 {
+            // A menu always shows one (HTML, "ask for a reset").
+            let all = self.options_of(select)?;
+            let can = |o: &NodeId| self.attribute_of(*o, "disabled").is_none();
+            chosen.extend(all.iter().position(can));
         }
         self.choose(select, chosen);
         Ok(())
@@ -3105,11 +3243,15 @@ impl host::HTMLTextAreaElementHost for Page {
         Ok(())
     }
 
-    fn selection_direction(&mut self, _: H<Area>) -> R<String> {
-        Ok("none".to_owned())
+    fn selection_direction(&mut self, this: H<Area>) -> R<String> {
+        let id = self.node(this)?;
+        Ok(self.way(id).to_owned())
     }
 
-    fn set_selection_direction(&mut self, _: H<Area>, _: String) -> R<()> {
+    fn set_selection_direction(&mut self, this: H<Area>, way: String) -> R<()> {
+        let id = self.node(this)?;
+        let (from, to) = self.selection(id);
+        self.select_text_so(id, from, to, Some(way));
         Ok(())
     }
 
@@ -3124,10 +3266,10 @@ impl host::HTMLTextAreaElementHost for Page {
         this: H<Area>,
         start: u32,
         end: u32,
-        _: Option<String>,
+        way: Option<String>,
     ) -> R<()> {
         let id = self.node(this)?;
-        self.select_text(id, start as usize, end as usize);
+        self.select_text_so(id, start as usize, end as usize, way);
         Ok(())
     }
 }
@@ -3146,11 +3288,18 @@ impl host::HTMLOutputElementHost for Page {
     }
 
     fn default_value(&mut self, this: H<Output>) -> R<String> {
-        host::HTMLOutputElementHost::value(self, this)
+        let id = self.node(this)?;
+        let own = self.outputs.get(&id).cloned();
+        Ok(own.unwrap_or_else(|| self.text_of(id)))
     }
 
     fn set_default_value(&mut self, this: H<Output>, value: String) -> R<()> {
-        host::HTMLOutputElementHost::set_value(self, this, value)
+        let id = self.node(this)?;
+        match self.outputs.get_mut(&id) {
+            Some(own) => *own = value,
+            None => self.set_text_of(id, &value)?,
+        }
+        Ok(())
     }
 
     fn value(&mut self, this: H<Output>) -> R<String> {
@@ -3160,6 +3309,8 @@ impl host::HTMLOutputElementHost for Page {
 
     fn set_value(&mut self, this: H<Output>, value: String) -> R<()> {
         let id = self.node(this)?;
+        let usual = self.text_of(id);
+        self.outputs.entry(id).or_insert(usual);
         self.set_text_of(id, &value)
     }
 
@@ -3364,11 +3515,12 @@ impl host::HTMLScriptElementHost for Page {
     fetch_priority!(host::HTMLScriptElement);
 
     fn src(&mut self, this: H<Script>) -> R<String> {
+        let id = self.node(this)?;
         let src = self.plain(this, "src")?;
         if src.is_empty() {
             return Ok(src);
         }
-        Ok(self.resolve(&src).unwrap_or(src))
+        Ok(self.resolve_in(id, &src).unwrap_or(src))
     }
 
     fn set_src(&mut self, this: H<Script>, value: String) -> R<()> {

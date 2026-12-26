@@ -661,17 +661,33 @@ fn delay_ms(value: &JsValue, context: &mut Context) -> JsResult<u64> {
     Ok(u64::try_from(long).unwrap_or(0))
 }
 
+/// What a timer is to do that was given as text, as old pages have it, or as anything else
+/// (HTML: "run steps after a timeout" with a handler that is a string). A page whose policy lets
+/// no text be run is told so when it is due.
+fn text_as_function(handler: &JsValue, context: &mut Context) -> JsResult<JsObject> {
+    let run = NativeFunction::from_copy_closure_with_captures(
+        |_, _, text: &JsString, context| {
+            let (hooks, realm) = (context.host_hooks(), context.realm().clone());
+            hooks.ensure_can_compile_strings(realm, &[], text, false, context)?;
+            let text = text.to_std_string_lossy();
+            context.eval(boa_engine::Source::from_bytes(&text))
+        },
+        handler.to_string(context)?,
+    );
+    let made = boa_engine::object::FunctionObjectBuilder::new(context.realm(), run).build();
+    Ok(made.into())
+}
+
 fn set_timer(
     host: u64,
     repeat: bool,
     args: &[JsValue],
     context: &mut Context,
 ) -> JsResult<JsValue> {
-    let name = if repeat { "setInterval" } else { "setTimeout" };
-    let callback = args
-        .get_or_undefined(0)
-        .as_callable()
-        .ok_or_else(|| not_callable(name))?;
+    let callback = match args.get_or_undefined(0).as_callable() {
+        Some(f) => f,
+        None => text_as_function(args.get_or_undefined(0), context)?,
+    };
     let delay = delay_ms(args.get_or_undefined(1), context)?;
     let extra = args.get(2..).unwrap_or_default().to_vec();
     let Some(shared) = lookup(host) else {

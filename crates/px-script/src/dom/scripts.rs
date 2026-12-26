@@ -262,7 +262,8 @@ impl Host {
         };
         let heartbeat = self.heartbeat();
         let _running = heartbeat.enter();
-        let done = f(&mut self.context, &page);
+        let done = super::names::give(&mut self.context, &page);
+        let done = done.and_then(|()| f(&mut self.context, &page));
         let out = match done {
             Ok(a) => a,
             Err(error) => {
@@ -834,6 +835,24 @@ impl Host {
     /// A number that is another one whenever the document is.
     pub fn version(&self) -> u64 {
         self.page().map_or(0, |p| p.borrow().version)
+    }
+
+    /// Have what the script that runs next writes read while it runs, by what reads the page
+    /// (HTML, "document write steps"). Leaves it where nobody can.
+    pub fn lend_reader(&mut self, reader: &mut Option<px_dom::Reader>) {
+        if let Some(p) = self.page()
+            && let Some(mut r) = reader.take()
+        {
+            r.begin_script();
+            p.borrow_mut().lend(r);
+        }
+    }
+
+    /// Have it back, and the script that it has met since and that nobody has run.
+    pub fn take_reader(&mut self) -> Option<(px_dom::Reader, Option<NodeId>)> {
+        let (mut reader, met) = self.page()?.borrow_mut().take_lent()?;
+        reader.end_script();
+        Some((reader, met))
     }
 
     /// The document has changed, and not by script.

@@ -144,7 +144,7 @@ const FORM: &str = "<form><input id=a value=x><input id=b type=checkbox>\
 #[test]
 fn what_is_filled_in_stays_when_the_document_changes() {
     let mut a = px_dom::parse(FORM).arena;
-    let mut was = Forms::read(&a, &[]);
+    let mut was = Forms::read(&a);
     was.get_mut(id(&a, "a")).expect("a").set_text("mine");
     was.toggle(id(&a, "q"));
     was.choose(id(&a, "s"), 1, false);
@@ -156,7 +156,7 @@ fn what_is_filled_in_stays_when_the_document_changes() {
     a.insert_before(id(&a, "o1"), new).expect("placed");
     let box_ = id(&a, "b");
     a.set_plain_attribute(box_, "checked", "").expect("ok");
-    let mut now = Forms::read(&a, &[]);
+    let mut now = Forms::read(&a);
     now.carry(&was);
     let get = |n: &str| now.get(id(&a, n)).expect("a control");
     assert_eq!(get("a").value, "mine");
@@ -174,10 +174,10 @@ fn what_is_filled_in_stays_when_the_document_changes() {
 #[test]
 fn a_field_nobody_touched_holds_what_its_markup_says() {
     let mut a = px_dom::parse(FORM).arena;
-    let was = Forms::read(&a, &[]);
+    let was = Forms::read(&a);
     let field = id(&a, "a");
     a.set_plain_attribute(field, "value", "new").expect("ok");
-    let mut now = Forms::read(&a, &[]);
+    let mut now = Forms::read(&a);
     now.carry(&was);
     assert_eq!(now.get(field).map(|c| &*c.value), Some("new"));
 }

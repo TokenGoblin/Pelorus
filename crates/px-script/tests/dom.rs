@@ -11,6 +11,15 @@ fn check(html: &str, js: &str, expected: &str) {
     assert_eq!(Page::new(html).run(js), expected, "{js}");
 }
 
+/// Run a script, and expect what is in `s` once it and what it left for later are done.
+#[track_caller]
+fn check_later(html: &str, js: &str, expected: &str) {
+    let mut p = Page::new(html);
+    let said = p.run(&format!("var s; {js}; 0"));
+    assert!(!said.starts_with("threw"), "{js}: {said}");
+    assert_eq!(p.run("s"), expected, "{js}");
+}
+
 /// Run a script, and expect what is in the body then.
 #[track_caller]
 fn leaves(html: &str, js: &str, expected: &str) {
@@ -712,7 +721,7 @@ fn other_documents_are_apart() {
         "let icon = new DOMParser().parseFromString('<?xml version=\\\"1.0\\\"?><svg xmlns=\\\"http://www.w3.org/2000/svg\\\" viewBox=\\\"0 0 8 8\\\"><linearGradient id=\\\"g\\\"/><path d=\\\"M0 0\\\"/></svg>', 'image/svg+xml'); \
          let e = x.appendChild(icon.documentElement); [e.tagName, e instanceof SVGSVGElement, e.viewBox.baseVal.width, \
          x.querySelector('linearGradient').id, icon.contentType, icon.querySelector('parsererror'), x.innerHTML].join()",
-        "svg,true,8,g,application/xml,,<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\">\
+        "svg,true,8,g,image/svg+xml,,<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\">\
          <linearGradient id=\"g\"></linearGradient><path d=\"M0 0\"></path></svg>",
     );
     check(
@@ -819,4 +828,88 @@ fn a_copy_of_a_control_holds_what_the_other_does() {
         "xa"
     );
     assert_eq!(p.run("c.cloneNode().value"), "on");
+}
+
+/// Found with the web platform tests.
+#[test]
+fn events_have_old_names_too() {
+    check(
+        "<p id=x>",
+        "let s = []; x.onwebkitanimationend = e => s.push('on ' + e.type); \
+         x.addEventListener('webkitAnimationEnd', e => s.push(e.type + e.isTrusted)); \
+         x.dispatchEvent(new Event('webkitAnimationEnd')); x.dispatchEvent(new Event('animationend')); s.join()",
+        "on webkitAnimationEnd,webkitAnimationEndfalse",
+    );
+    // Taken up again, an event is as new.
+    check(
+        "<p id=x>",
+        "let e = document.createEvent('Event'); let s = ''; try { x.dispatchEvent(e) } catch (f) { s = f.name } \
+         e.stopImmediatePropagation(); e.initEvent('a', true, true); s += e.cancelBubble; \
+         x.onclick = null; x.addEventListener('a', () => s += '!'); x.dispatchEvent(e); s",
+        "InvalidStateErrorfalse!",
+    );
+    // A disabled box is still turned by what script makes.
+    check(
+        "<input type=checkbox id=x disabled>",
+        "x.dispatchEvent(new MouseEvent('click')); let s = '' + x.checked; x.click(); s + x.checked",
+        "truetrue",
+    );
+}
+
+#[test]
+fn nodes_know_their_document() {
+    check(
+        "<p id=x>",
+        "let p = x, d = document.implementation.createHTMLDocument('t'); let e = d.createElement('i'); \
+         let s = [e.ownerDocument === d, p.ownerDocument === document]; p.append(e); s.push(e.ownerDocument === document); \
+         d.adoptNode(p); s.push(p.ownerDocument === d, p.parentNode === null, d.contentType, \
+         d.implementation.createDocument(null, 'a').contentType, new DOMParser().parseFromString('<a/>', 'image/svg+xml').contentType); \
+         s.join()",
+        "true,true,true,true,true,text/html,application/xml,image/svg+xml",
+    );
+    check(
+        "",
+        "let d = new DOMParser().parseFromString('<base href=\"https://a.example/b/\"><a href=c>', 'text/html'); \
+         d.querySelector('a').href + ' ' + d.compatMode + ' ' + document.implementation.createHTMLDocument().compatMode",
+        "https://a.example/b/c BackCompat CSS1Compat",
+    );
+}
+
+#[test]
+fn scripts_that_were_only_read_stay_still() {
+    check(
+        "<p id=x>",
+        "window.n = 0; let d = new DOMParser().parseFromString('<script>n++</script>', 'text/html'); \
+         x.append(d.querySelector('script')); let a = n; \
+         let r = document.createRange(); r.selectNode(x); \
+         x.append(r.createContextualFragment('<script>n += 10</script>')); a + ' ' + n",
+        "0 10",
+    );
+}
+
+#[test]
+fn watchers_are_told_in_the_order_they_were_made() {
+    check_later(
+        "<p id=x><p id=y>",
+        "s = ''; let a = new MutationObserver(() => s += 'a'), b = new MutationObserver(() => s += 'b'); \
+         b.observe(y, {attributes: true}); a.observe(x, {attributes: true}); y.id = 'z'; x.id = 'w'",
+        "ab",
+    );
+    // What goes is watched until that has been told.
+    check_later(
+        "<div id=x><p id=y><i id=z></i></p></div>",
+        "s = ''; new MutationObserver(l => s += l.map(r => r.type[0] + r.target.id)).observe(x, {childList: true, subtree: true}); \
+         let p = y; p.remove(); z = p.firstChild; z.remove(); Promise.resolve().then(() => p.append('later'))",
+        "cx,cy",
+    );
+}
+
+#[test]
+fn prefixes_are_found_on_the_element_itself() {
+    check(
+        "",
+        "let e = document.createElementNS('u:a', 'p:b'); let f = document.createDocumentFragment(); \
+         [e.lookupNamespaceURI('p'), e.lookupPrefix('u:a'), e.isDefaultNamespace(null), f.lookupNamespaceURI('xml')].join()",
+        "u:a,p,true,",
+    );
 }

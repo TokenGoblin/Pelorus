@@ -17,6 +17,7 @@ use px_websec::cors::{
 use url::Url;
 
 use super::blob::{Blob, progress};
+use super::document::Other;
 use super::events::{self, Fired};
 use super::fetch::{Answer, Asked, By, Cached, Redirect, Referrer};
 use super::headers::{Guard, Header, HeaderList, kind_and_charset, token, trimmed};
@@ -471,7 +472,14 @@ impl Page {
         if xml {
             // One that cannot be read is none.
             let read = px_dom::xml::read_xml(&text).ok();
-            let made = read.map(|r| self.take_document(&r, false)).transpose()?;
+            let kind = match kind.as_str() {
+                "text/xml" => "text/xml",
+                "application/xhtml+xml" => "application/xhtml+xml",
+                "image/svg+xml" => "image/svg+xml",
+                _ => "application/xml",
+            };
+            let other = Other::xml(kind, Some(self.address.clone()));
+            let made = read.map(|r| self.take_document(&r, other)).transpose()?;
             return Ok(made.map(on));
         }
         Ok(Some(on(self.read_document(&text)?)))

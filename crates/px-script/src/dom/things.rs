@@ -22,6 +22,8 @@ pub(crate) enum Which {
     Named(String),
     /// What a name on the window is for.
     OnWindow(String),
+    /// And one on the document.
+    OnDocument(String),
 }
 
 pub(crate) enum Thing {
@@ -61,7 +63,8 @@ pub(crate) enum Thing {
     Range(RangeId),
     Iterator(super::walk::Iterator),
     Walker(super::walk::Walker),
-    Observer(u64),
+    /// What it calls, and which one it is, counted from the first.
+    Observer(u64, u64),
     Record(Box<super::observe::Record>),
     /// An `IntersectionObserver`, a `ResizeObserver`, and what they are told.
     Crossing(Box<super::sight::Crossing>),
@@ -190,7 +193,7 @@ impl Thing {
                 | Thing::Notice(_)
                 | Thing::Controller { .. }
                 | Thing::Signal { .. }
-                | Thing::Observer(_)
+                | Thing::Observer(..)
                 | Thing::Crossing(_)
                 | Thing::Sizing(_)
                 | Thing::Port(_)
@@ -220,7 +223,7 @@ impl Things {
     /// The function that an observer tells.
     pub fn callback_of(&self, observer: Key) -> Option<u64> {
         Some(match self.get(observer)? {
-            Thing::Observer(callback) => *callback,
+            Thing::Observer(callback, _) => *callback,
             Thing::Crossing(c) => c.callback,
             Thing::Sizing(s) => s.callback,
             _ => return None,
@@ -293,7 +296,7 @@ impl Things {
                 Thing::Signal { reason, .. } => value_held(reason, held),
                 Thing::Iterator(i) => i.filter.iter().for_each(|f| held(*f)),
                 Thing::Walker(w) => w.filter.iter().for_each(|f| held(*f)),
-                Thing::Observer(callback) => held(*callback),
+                Thing::Observer(callback, _) => held(*callback),
                 Thing::Crossing(c) => held(c.callback),
                 Thing::Sizing(s) => held(s.callback),
                 Thing::Port(p) => p.held(held),

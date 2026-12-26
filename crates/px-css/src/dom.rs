@@ -721,6 +721,9 @@ impl<'a> selectors::Element for StyleElement<'a> {
         if let style::selector_parser::NonTSPseudoClass::CustomState(name) = pc {
             return selectors::Element::has_custom_state(self, &name.0);
         }
+        if let style::selector_parser::NonTSPseudoClass::Lang(wanted) = pc {
+            return style::dom::TElement::match_element_lang(self, None, wanted);
+        }
         facts::pseudo_class(self.arena_node(), style::dom::TElement::state(self), pc)
     }
 

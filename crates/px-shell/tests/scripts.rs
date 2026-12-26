@@ -1626,8 +1626,8 @@ fn a_page_changes_its_stylesheets() {
              s.textContent = 'p { color: rgb(6, 6, 6) }'; out.push(color(p), s.sheet === t, s.sheet.cssRules.length, t.ownerNode); \
              e.remove(); out.push(color(p), e.sheet); return out"
         ),
-        "rgb(1, 2, 3)|rgb(9, 9, 9)|3|rgb(8, 8, 8)|rgb(1, 2, 3)|rgb(7, 7, 7)|rgb(1, 2, 3)|2|rgb(27, 27, 31)|\
-         rgb(27, 27, 31)|screen|rgb(1, 2, 3)|rgb(6, 6, 6)|false|1||rgb(27, 27, 31)|"
+        "rgb(1, 2, 3)|rgb(9, 9, 9)|3|rgb(8, 8, 8)|rgb(1, 2, 3)|rgb(7, 7, 7)|rgb(1, 2, 3)|2|rgb(0, 0, 0)|\
+         rgb(0, 0, 0)|screen|rgb(1, 2, 3)|rgb(6, 6, 6)|false|1||rgb(0, 0, 0)|"
     );
     let fails = |js: &str| styled(js).split(' ').next().unwrap().to_owned();
     assert_eq!(fails("s.sheet.insertRule('nonsense')"), "SyntaxError");

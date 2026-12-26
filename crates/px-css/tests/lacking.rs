@@ -282,7 +282,7 @@ fn a_filter_of_a_drawing_is_named() {
     assert!(d.set("filter", "url('#b')", false));
     assert_eq!(d.get("filter").0, "url('#b')");
     assert!(d.set("filter", "blur(1px)", false));
-    assert_eq!(d.text(), "color: red; filter: blur(1px);");
+    assert_eq!(d.text(), "filter: blur(1px); color: red;");
     assert!(supports("(filter: url(#a))"));
     assert!(supports(
         "(flood-color: red) and (color-interpolation-filters: sRGB)"

@@ -59,7 +59,7 @@ agreed to. This is the owner's to decide.
   could tell, and the resolver does not show it the names on the way.
   **Amended 2026-12-26:** the common ones are known by how they ask (`lists/disguised.txt`):
   the form of such an address is that of the other company's own program. A site's own
-  counting, for itself, is not on that list.
+  counting, for itself, is not on that list. ADR 133 has the system asked for the names.
 - No script runs yet, and most trackers are scripts. The list is about them already.
 - **Added 2026-12-26:** pages wait for some of them. Google has sites go to the next page once a
   click is counted, by a function that is handed over with the count, so a link to a product did

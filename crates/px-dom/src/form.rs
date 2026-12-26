@@ -196,6 +196,8 @@ pub struct Control {
     pub read_only: bool,
     pub required: bool,
     pub placeholder: String,
+    /// The page has given it one, which can be empty.
+    pub has_placeholder: bool,
     /// The text of an `<input>` that is a button.
     pub label: String,
     /// `size`: how many characters wide a line of text is.
@@ -791,13 +793,15 @@ pub fn cleaned(arena: &Arena, id: NodeId, value: &str) -> String {
 }
 
 /// What is wrong with a text field that is in no document, with this text in it, and what
-/// to say of it. `None` for one that nobody checks, and for what is no text field.
+/// to say of it. `None` for one that nobody checks, unless it is asked for `anyway`, and for
+/// what is no text field.
 #[must_use]
 pub fn flaws_alone(
     arena: &Arena,
     id: NodeId,
     text: &str,
     fits: Fits,
+    anyway: bool,
 ) -> Option<(Vec<Flaw>, String)> {
     let node = arena.get(id)?;
     let kind = kind_of(node)?;
@@ -805,7 +809,7 @@ pub fn flaws_alone(
         return None;
     }
     let mut c = new_control(arena, id, node, html(node)?, kind, &Above::default(), None);
-    if !c.is_checked() {
+    if !(anyway || c.is_checked()) {
         return None;
     }
     c.value = cap(text.to_string());
@@ -1019,16 +1023,15 @@ struct Above {
 }
 
 impl Forms {
-    /// The controls in `arena`. `owners` are the forms the parser gave to elements that
-    /// are not inside them (see [`crate::Dom::form_owners`]).
+    /// The controls in `arena`.
     #[must_use]
-    pub fn read(arena: &Arena, owners: &[(NodeId, NodeId)]) -> Forms {
+    pub fn read(arena: &Arena) -> Forms {
         if !arena.has_shadows() {
-            return Forms::read_flat(arena, arena, owners);
+            return Forms::read_flat(arena, arena);
         }
         let mut flat = arena.clone();
         flat.flatten();
-        Forms::read_flat(&flat, arena, owners)
+        Forms::read_flat(&flat, arena)
     }
 
     /// Check the `pattern` of fields with this.
@@ -1040,13 +1043,12 @@ impl Forms {
     /// is in, as the reader sees it, is told by that tree, but which form and which label
     /// it has only by the tree of its own.
     #[must_use]
-    pub fn read_flat(arena: &Arena, whole: &Arena, owners: &[(NodeId, NodeId)]) -> Forms {
+    pub fn read_flat(arena: &Arena, whole: &Arena) -> Forms {
         let mut out = Forms {
             folds: Folds::read(arena),
             own: whole.own_parts(),
             ..Forms::default()
         };
-        let owners: BTreeMap<NodeId, NodeId> = owners.iter().copied().collect();
         let has_shadows = whole.has_shadows();
         let tree_of = |id: NodeId| has_shadows.then(|| whole.shadow_around(id)).flatten();
         let mut ids: BTreeMap<(Option<NodeId>, String), NodeId> = BTreeMap::new();
@@ -1198,7 +1200,7 @@ impl Forms {
                 if !control.disabled && kind != Kind::Hidden {
                     here.near = Some(id);
                 }
-                let owner = up.form.or_else(|| owners.get(&id).copied());
+                let owner = up.form.or_else(|| whole.given_form(id));
                 if !control.disabled && kind != Kind::Hidden && tab_index.unwrap_or(0) >= 0 {
                     stops.push((tab_index.unwrap_or(0), id));
                 }
@@ -1714,10 +1716,20 @@ impl Forms {
     /// first. `None` when it is no control or nobody checks it.
     #[must_use]
     pub fn flaws(&self, node: NodeId) -> Option<(Vec<Flaw>, String)> {
+        let own = self.own.iter().any(|o| o.node == node);
+        if !own && !self.get(node)?.is_checked() {
+            return None;
+        }
+        self.flaws_anyway(node)
+    }
+
+    /// The same, also of one that nobody checks, like one that is disabled.
+    #[must_use]
+    pub fn flaws_anyway(&self, node: NodeId) -> Option<(Vec<Flaw>, String)> {
         if let Some(own) = self.own.iter().find(|o| o.node == node) {
             return own.flaws.clone();
         }
-        let c = self.get(node).filter(|c| c.is_checked())?;
+        let c = self.get(node)?;
         let own = self.own_complaint(c);
         let said = (!c.wrong.is_empty()).then(|| (Flaw::Said, c.wrong.clone()));
         let all: Vec<(Flaw, String)> = said.into_iter().chain(own).collect();
@@ -1782,7 +1794,7 @@ impl Forms {
                     .any(|n| self.get(*n).is_some_and(|c| c.checked)),
             required: checks.then_some(c.required),
             writable: c.is_writable(),
-            placeholder_shown: c.shows_placeholder(),
+            placeholder_shown: c.has_placeholder && c.value.is_empty(),
             default: first_button
                 || (matches!(c.kind, Kind::Checkbox | Kind::Radio) && c.first_checked),
             valid: (checks && !c.disabled && !c.read_only).then(|| self.complaint(c).is_none()),
@@ -2031,6 +2043,9 @@ fn new_control(
         disabled: has("disabled") || up.disabled,
         read_only: has("readonly") && kind.is_text(),
         required: has("required"),
+        has_placeholder: has("placeholder")
+            && !is_when
+            && matches!(kind, Kind::Text(_) | Kind::Area { .. }),
         placeholder: match kind {
             // How a date is typed is ours to say, not the page's.
             Kind::Text(k) if is_when => hint(k).to_string(),

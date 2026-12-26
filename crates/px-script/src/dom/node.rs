@@ -4,6 +4,7 @@
 use px_dom::{Arena, Node, NodeData, NodeId, QualName};
 
 use super::host::{self, EventTarget, NodeOrDomString, rt};
+use super::names;
 use super::observe::Change;
 use super::things::Thing;
 use super::{Ask, Due, H, Held, Holds, Kind, Page, R, cast, dom, key, on, refused};
@@ -355,21 +356,32 @@ impl Page {
         }
     }
 
-    /// Nodes have come into the page: its scripts have their turn.
+    /// Nodes have come into the page: its scripts have their turn, and empty frames hear that
+    /// they have loaded.
     fn shown(&mut self, top: NodeId) {
         let scripts: Vec<NodeId> = {
             let arena = self.arena.borrow();
             arena
                 .with_shadows(top)
                 .filter(|n| {
-                    arena
-                        .get(*n)
-                        .is_some_and(|n| n.element_name().is_some_and(|e| &*e.local == "script"))
+                    arena.get(*n).and_then(Node::element_name).is_some_and(|e| {
+                        matches!(
+                            &*e.local,
+                            "script" | "iframe" | "form" | "img" | "embed" | "object"
+                        )
+                    })
                 })
                 .collect()
         };
         for s in scripts {
-            self.later(Due::Script(s));
+            self.note_name(s);
+            if self.is_html(s, "iframe") {
+                if self.outside.is_at_once(s) {
+                    self.later(Due::Empty(s));
+                }
+            } else if !names::KINDS.iter().any(|k| self.is_html(s, k)) {
+                self.later(Due::Script(s));
+            }
         }
     }
 
@@ -391,9 +403,12 @@ impl Page {
             return Ok(());
         };
         self.leaving(id);
+        self.watch_on(id, parent);
         let was_shown = self.is_shown(id);
+        let document = self.document_of(id);
         let (previous, next) = self.look(id, |n| (n.prev_sibling(), n.next_sibling()))?;
         self.arena.borrow_mut().detach(id).map_err(refused)?;
+        self.belongs_to(id, document);
         self.changed();
         self.slots_may_change(parent, &[id]);
         if was_shown {
@@ -608,7 +623,16 @@ impl Page {
 
     /// The address that addresses in this document are from.
     pub fn base(&self) -> Option<url::Url> {
+        self.base_of(self.document_node())
+    }
+
+    /// The address that addresses in a document are from.
+    pub fn base_of(&self, document: NodeId) -> Option<url::Url> {
         let own = self.fallback.as_ref().unwrap_or(&self.address);
+        let own = match self.others.get(&document) {
+            Some(other) if other.address.is_none() => "about:blank",
+            _ => own,
+        };
         let own = url::Url::parse(own).ok()?;
         let base = {
             let arena = self.arena.borrow();
@@ -616,7 +640,7 @@ impl Page {
                 return Some(own);
             }
             arena
-                .descendants(arena.document())
+                .descendants(document)
                 .filter_map(|id| arena.get(id))
                 .find(|n| n.is_html("base") && n.attribute("href").is_some())
                 .and_then(|n| n.attribute("href").map(str::to_owned))
@@ -630,6 +654,15 @@ impl Page {
     /// A whole address, given one in this document.
     pub fn resolve(&self, address: &str) -> Option<String> {
         Some(self.resolve_url(address)?.into())
+    }
+
+    /// A whole address, given one that an element has.
+    pub fn resolve_in(&self, id: NodeId, address: &str) -> Option<String> {
+        if self.others.is_empty() {
+            return self.resolve(address);
+        }
+        let base = self.base_of(self.document_of(id))?;
+        Some(base.join(address).ok()?.into())
     }
 
     pub fn resolve_url(&self, address: &str) -> Option<url::Url> {
@@ -698,9 +731,14 @@ impl host::NodeHost for Page {
         })
     }
 
-    fn base_uri(&mut self, _: H<host::Node>) -> R<String> {
+    fn base_uri(&mut self, this: H<host::Node>) -> R<String> {
+        let document = match self.node(this) {
+            Ok(id) if !self.is_document(id) => self.document_of(id),
+            Ok(id) => id,
+            Err(_) => self.document_node(),
+        };
         Ok(self
-            .base()
+            .base_of(document)
             .map_or_else(|| self.address.clone(), String::from))
     }
 
@@ -882,7 +920,8 @@ impl host::NodeHost for Page {
         }
         let id = self.node(this)?;
         if self.is_document(id) {
-            let copy = self.new_document(self.others.get(&id).copied().unwrap_or(true))?;
+            let other = self.others.get(&id).cloned();
+            let copy = self.new_document(other.unwrap_or_else(|| self.like_the_page()))?;
             if subtree {
                 for c in self.children_of(id) {
                     let c = self.arena.borrow_mut().clone_subtree(c).map_err(refused)?;
@@ -900,6 +939,7 @@ impl host::NodeHost for Page {
             };
             copy.map_err(refused)?
         };
+        self.belongs_to(copy, self.document_of(id));
         self.copy_what_is_held(id, copy, subtree);
         // What is in a template has no meaning until it is out of it, and neither has a copy.
         let top = self.arena.borrow().ancestors(id).last().unwrap_or(id);
@@ -981,7 +1021,7 @@ impl host::NodeHost for Page {
             return Ok(None);
         };
         let arena = self.arena.borrow();
-        for n in arena.ancestors(from) {
+        for n in std::iter::once(from).chain(arena.ancestors(from)) {
             let Some(node) = arena.get(n).filter(|n| n.is_element()) else {
                 continue;
             };
@@ -1007,16 +1047,16 @@ impl host::NodeHost for Page {
         prefix: Option<String>,
     ) -> R<Option<String>> {
         let prefix = prefix.filter(|p| !p.is_empty());
+        let Some(from) = self.namespace_from(this) else {
+            return Ok(None);
+        };
         match prefix.as_deref() {
             Some("xml") => return Ok(Some("http://www.w3.org/XML/1998/namespace".to_owned())),
             Some("xmlns") => return Ok(Some("http://www.w3.org/2000/xmlns/".to_owned())),
             _ => {}
         }
-        let Some(from) = self.namespace_from(this) else {
-            return Ok(None);
-        };
         let arena = self.arena.borrow();
-        for n in arena.ancestors(from) {
+        for n in std::iter::once(from).chain(arena.ancestors(from)) {
             let Some(node) = arena.get(n) else {
                 continue;
             };

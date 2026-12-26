@@ -135,7 +135,7 @@ fn is_open(live: &Live, frame: NodeId) -> bool {
 }
 
 /// Whether nothing is in this frame and nothing is to be.
-fn is_empty(live: &Live, frame: NodeId) -> bool {
+pub(crate) fn is_empty(live: &Live, frame: NodeId) -> bool {
     let Some(doc) = &live.doc else { return false };
     let arena = doc.arena.borrow();
     let blank = |src: &str| {
@@ -249,7 +249,7 @@ pub(crate) fn blank(
     scripts.host_mut().is_within(around, None);
     scripts.lend(&mut inner);
     // Of what is to come it hears when it comes.
-    let told = early || live.frames.number_of(frame).is_some();
+    let told = early || live.frames.has_heard(frame);
     if !early {
         live.frames.holds(frame);
         live.frames_old = true;

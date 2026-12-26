@@ -42,6 +42,7 @@ pub(crate) struct Record {
     lists: [Option<Key>; 2],
 }
 
+#[derive(Clone)]
 struct Watch {
     observer: Key,
     node: NodeId,
@@ -52,6 +53,9 @@ struct Watch {
     old_attribute: bool,
     old_text: bool,
     only: Option<Vec<String>>,
+    /// Stays with what has been taken out of the tree that this node is the top of, until those
+    /// who watch have been told (DOM, "transient registered observer").
+    passing: Option<NodeId>,
 }
 
 impl Record {
@@ -97,6 +101,8 @@ pub(crate) struct Observers {
     watches: Vec<Watch>,
     waiting: Vec<(Key, Vec<Key>)>,
     said: bool,
+    /// How many have been made: they are told in that order.
+    made: u64,
 }
 
 impl Page {
@@ -140,6 +146,33 @@ impl Page {
                 Some(w) => w.1.push(record),
                 None => self.observers.waiting.push((observer, vec![record])),
             }
+            self.tell_observers();
+        }
+    }
+
+    /// `id` is about to go from under `parent`. Whoever watches all that is in there watches it
+    /// still, until they have been told that it went.
+    pub fn watch_on(&mut self, id: NodeId, parent: NodeId) {
+        if !self.observers.watches.iter().any(|w| w.subtree) {
+            return;
+        }
+        let up: Vec<NodeId> = {
+            let arena = self.arena.borrow();
+            std::iter::once(parent)
+                .chain(arena.ancestors(parent))
+                .collect()
+        };
+        let all = &self.observers.watches;
+        let of = all.iter().filter(|w| w.subtree && up.contains(&w.node));
+        let more: Vec<Watch> = of
+            .map(|w| Watch {
+                node: id,
+                passing: w.passing.or(Some(w.node)),
+                ..w.clone()
+            })
+            .collect();
+        if !more.is_empty() {
+            self.observers.watches.extend(more);
             self.tell_observers();
         }
     }
@@ -208,11 +241,17 @@ pub(crate) fn notify(ctx: &mut Context, page: &Rc<RefCell<Page>>) -> JsResult<()
     let waiting = {
         let mut p = page.borrow_mut();
         p.observers.said = false;
-        std::mem::take(&mut p.observers.waiting)
+        p.observers.watches.retain(|w| w.passing.is_none());
+        let mut waiting = std::mem::take(&mut p.observers.waiting);
+        waiting.sort_by_key(|w| match p.things.get(w.0) {
+            Some(Thing::Observer(_, made)) => *made,
+            _ => 0,
+        });
+        waiting
     };
     for (observer, records) in waiting {
         let callback = match page.borrow().things.get(observer) {
-            Some(Thing::Observer(c)) => *c,
+            Some(Thing::Observer(c, _)) => *c,
             _ => continue,
         };
         let this =
@@ -238,7 +277,9 @@ impl host::MutationObserverHost for Page {
         &mut self,
         callback: rt::Callback<host::MutationCallback>,
     ) -> R<H<MutationObserver>> {
-        Ok(from_key(self.things.add(Thing::Observer(callback.id))))
+        self.observers.made += 1;
+        let observer = Thing::Observer(callback.id, self.observers.made);
+        Ok(from_key(self.things.add(observer)))
     }
 
     fn observe(
@@ -266,7 +307,7 @@ impl host::MutationObserverHost for Page {
         }
         let observer = key(this);
         let all = &mut self.observers.watches;
-        all.retain(|w| w.observer != observer || w.node != node);
+        all.retain(|w| w.observer != observer || w.passing.unwrap_or(w.node) != node);
         all.push(Watch {
             observer,
             node,
@@ -277,6 +318,7 @@ impl host::MutationObserverHost for Page {
             old_attribute,
             old_text,
             only: o.attribute_filter,
+            passing: None,
         });
         Ok(())
     }

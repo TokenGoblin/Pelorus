@@ -4,7 +4,7 @@
 //! presentational hints of `px-css`).
 //!
 //! Where it departs from the standard it is for the look of the window: the page's words
-//! are a dark grey in the machine's own sans-serif, links are the accent blue, and the
+//! are in the machine's own sans-serif, links are the accent blue, and the
 //! highlight is a softer yellow. A page that sets any of these gets what it asked for.
 
 /// For `StyleEngine::add_user_agent_stylesheet`.
@@ -20,7 +20,7 @@ slot { display: contents }
 [hidden]:not([hidden=until-found i]) { display: none }
 [inert], [inert] * { pointer-events: none !important; user-select: none !important }
 
-html { font-family: sans-serif; color: #1b1b1f }
+html { font-family: sans-serif; color: #000 }
 body { margin: 8px }
 
 [dir=ltr i] { direction: ltr; unicode-bidi: isolate }
@@ -41,7 +41,7 @@ sub, sup { line-height: normal; font-size: smaller }
 del, s, strike { text-decoration: line-through }
 ins, u { text-decoration: underline }
 abbr[title], acronym[title] { text-decoration: underline dotted }
-mark { background: #ffe680; color: #1b1b1f }
+mark { background: #ffe680; color: #000 }
 nobr { white-space: nowrap }
 nobr wbr { white-space: normal }
 q::before { content: open-quote }
@@ -101,7 +101,7 @@ details[open] > summary:first-of-type { list-style-type: disclosure-open }
 dialog:not([open]) { display: none }
 dialog { position: absolute; left: 0; right: 0; width: fit-content; height: fit-content;
   margin: auto; border: 1px solid #c9c9d2; border-radius: 13.98px; corner-shape: superellipse(2.125);
-  padding: 1em; background: #fff; color: #1b1b1f }
+  padding: 1em; background: #fff; color: #000 }
 dialog:modal { position: fixed; overflow: auto; top: 0; bottom: 0;
   max-width: calc(100% - 38px); max-height: calc(100% - 38px) }
 dialog::backdrop { background: rgba(0, 0, 0, 0.3) }
@@ -109,7 +109,7 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.3) }
 dialog:popover-open { display: block }
 [popover] { position: fixed; inset: 0; width: fit-content; height: fit-content; margin: auto;
   border: 1px solid #c9c9d2; border-radius: 9.98px; corner-shape: superellipse(2.125); padding: 0.25em;
-  overflow: auto; background: #fff; color: #1b1b1f }
+  overflow: auto; background: #fff; color: #000 }
 :not(:root):fullscreen { position: fixed !important; inset: 0 !important; margin: 0 !important;
   box-sizing: border-box !important; width: 100% !important; height: 100% !important;
   min-width: 0 !important; max-width: none !important; min-height: 0 !important;

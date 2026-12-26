@@ -140,12 +140,13 @@ impl Page {
     /// Set an attribute, and what follows from it.
     pub fn put_attribute(&mut self, id: NodeId, name: QualName, value: &str) -> R<()> {
         let old = self.attribute_named(id, &name);
+        let typed = self.typed_before(id, &name);
         self.arena
             .borrow_mut()
             .set_attribute(id, name.clone(), StrTendril::from(value))
             .map_err(refused)?;
         self.attribute_changed(id, &name, old);
-        Ok(())
+        typed.map_or(Ok(()), |t| self.another_type(id, t))
     }
 
     pub fn drop_attribute(&mut self, id: NodeId, name: &QualName) -> R<()> {
@@ -159,12 +160,13 @@ impl Page {
             *owner = None;
             value.clone_from(&old);
         }
+        let typed = self.typed_before(id, name);
         self.arena
             .borrow_mut()
             .remove_attribute(id, name)
             .map_err(refused)?;
         self.attribute_changed(id, name, Some(old));
-        Ok(())
+        typed.map_or(Ok(()), |t| self.another_type(id, t))
     }
 
     fn attribute_changed(&mut self, id: NodeId, name: &QualName, old: Option<String>) {
@@ -179,6 +181,15 @@ impl Page {
             }
             if matches!(&*name.local, "width" | "height") {
                 self.canvas_resized(id);
+            }
+            if matches!(&*name.local, "name" | "id") && self.is_shown(id) {
+                self.note_name(id);
+            }
+            if &*name.local == "disabled"
+                && self.attribute_of(id, "disabled").is_none()
+                && self.is_html(id, "link")
+            {
+                self.arena.borrow_mut().turn_on(id);
             }
             if &*name.local == "popover" {
                 self.popover_kind_changed(id, old.as_deref());
@@ -319,7 +330,7 @@ impl Page {
     }
 
     /// Scripts that came as text into a page that was there already do not run.
-    fn spent_scripts(&mut self, top: NodeId) {
+    pub fn spent_scripts(&mut self, top: NodeId) {
         let all: Vec<NodeId> = self.arena.borrow().descendants(top).collect();
         for id in all {
             self.arena.borrow_mut().start_script(id);

@@ -7790,6 +7790,8 @@ impl rt::Upcast<Event> for KeyboardEvent {}
 pub trait KeyboardEventHost: UIEventHost {
     /// Operation.
     fn get_modifier_state(&mut self, this: rt::Handle<KeyboardEvent>, key_arg: DOMString) -> rt::HostResult<bool>;
+    /// Operation.
+    fn init_keyboard_event(&mut self, this: rt::Handle<KeyboardEvent>, type_arg: DOMString, bubbles_arg: bool, cancelable_arg: bool, view_arg: ::std::option::Option<rt::Handle<Window>>, key_arg: DOMString, location_arg: u32, ctrl_key: bool, alt_key: bool, shift_key: bool, meta_key: bool) -> rt::HostResult<()>;
 }
 
 /// Interface `CompositionEvent`, exposed in Window.

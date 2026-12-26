@@ -114,7 +114,7 @@ pub const SHEET: &str = "@namespace svg url(http://www.w3.org/2000/svg); \
        display: inline-block; appearance: auto; margin: 0; \
        font: 400 13.3333px/normal system-ui, sans-serif; letter-spacing: normal; \
        word-spacing: normal; text-transform: none; text-indent: 0; text-shadow: none; \
-       text-align: start; color: #1b1b1f } \
+       text-align: start; color: #000 } \
      input, select, textarea { background: #fff; border: 1px solid #8a8a94; \
        border-radius: 5.98px; corner-shape: superellipse(2.125); padding: 2px 3px } \
      textarea { font-family: monospace; white-space: pre-wrap; vertical-align: text-bottom; \

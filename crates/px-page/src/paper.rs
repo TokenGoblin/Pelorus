@@ -87,7 +87,6 @@ impl Live {
         let doc = Document {
             arena: Rc::new(RefCell::new(doc.arena.borrow().clone())),
             quirks: doc.quirks,
-            owners: doc.owners.clone(),
             scripting: doc.scripting,
             sheets: doc.sheets.clone(),
         };

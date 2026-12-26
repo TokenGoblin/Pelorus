@@ -11,7 +11,7 @@ use px_dom::top::Top;
 
 use super::events::{self, Fired, Member};
 use super::host::{self, HTMLElement};
-use super::{Ask, H, Page, R, boa, dom, html, on};
+use super::{Ask, H, Keyboard, Page, R, boa, dom, html, on};
 
 type This = Rc<RefCell<Page>>;
 
@@ -123,7 +123,7 @@ fn go_in(ctx: &mut Context, page: &This, id: NodeId, any: bool) -> JsResult<()> 
         first
     };
     for n in all {
-        html::focus(ctx, page, Page::target_of(n), true)?;
+        html::focus(ctx, page, Page::target_of(n), Some(Keyboard::default()))?;
         if page.borrow_mut().outside.focused() == Some(n) {
             break;
         }
@@ -140,7 +140,7 @@ fn go_back(ctx: &mut Context, page: &This, id: NodeId) -> JsResult<()> {
         p.before.remove(&id).filter(|_| inside)
     };
     match before {
-        Some(n) => html::focus(ctx, page, Page::target_of(n), true),
+        Some(n) => html::focus(ctx, page, Page::target_of(n), Some(Keyboard::default())),
         None => Ok(()),
     }
 }

@@ -1049,6 +1049,41 @@ impl host::KeyboardEventHost for Page {
     fn get_modifier_state(&mut self, this: H<host::KeyboardEvent>, name: String) -> R<bool> {
         self.event_modifier(this, &name)
     }
+
+    fn init_keyboard_event(
+        &mut self,
+        this: H<host::KeyboardEvent>,
+        kind: String,
+        bubbles: bool,
+        cancelable: bool,
+        view: Option<H<Window>>,
+        typed: String,
+        location: u32,
+        ctrl: bool,
+        alt: bool,
+        shift: bool,
+        meta: bool,
+    ) -> R<()> {
+        if self.event(this)?.dispatching {
+            return Ok(());
+        }
+        let of = super::cast(this);
+        host::UIEventHost::init_ui_event(self, of, kind, bubbles, cancelable, view, 0)?;
+        let at = key(this);
+        self.put_member(at, "key", rt::ScriptValue::String(typed));
+        let location = rt::ScriptValue::Number(f64::from(location));
+        self.put_member(at, "location", location);
+        let keys = [
+            ("ctrlKey", ctrl),
+            ("altKey", alt),
+            ("shiftKey", shift),
+            ("metaKey", meta),
+        ];
+        for (name, down) in keys {
+            self.put_member(at, name, rt::ScriptValue::Boolean(down));
+        }
+        Ok(())
+    }
 }
 
 impl host::MouseEventHost for Page {
