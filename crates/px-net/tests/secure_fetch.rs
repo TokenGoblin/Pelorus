@@ -471,6 +471,27 @@ mod scenarios {
         })
     }
 
+    /// A header may have any byte that ends no line, and gets there as it is.
+    #[test]
+    fn a_header_in_an_old_writing_is_sent_as_it_is() {
+        let srv = start(|r| Resp::ok(r.header("x-a").unwrap_or("none").as_bytes()));
+        let psl = psl();
+        let f = fetcher(&psl, &srv);
+        let mut c = ctx(
+            &format!("http://app.test:{}/", srv.port),
+            Destination::Fetch,
+        );
+        c.headers = vec![Header {
+            name: "X-A".to_string(),
+            value: b"Z\xfcrich".to_vec(),
+        }];
+        let url = json_get(srv.port, "app.test", "/");
+        let o = f.fetch(&c, &url);
+        assert!(o.allowed(), "{:?}", o.violations);
+        let got = srv.requests();
+        assert_eq!(got[0].header("x-a"), Some("Z\u{fffd}rich"));
+    }
+
     fn preflight_for_custom_header() {
         let srv = preflight_server("GET", "x-custom");
         let psl = psl();
@@ -1546,14 +1567,6 @@ mod scenarios {
         let o = f.fetch(&c, &url);
         assert!(!o.allowed());
         assert!(o.error.is_some());
-        // Non-UTF-8 header value.
-        let mut c = base.clone();
-        c.headers = vec![Header {
-            name: "X-A".to_string(),
-            value: vec![0xff, 0xfe],
-        }];
-        let o = f.fetch(&c, &url);
-        assert!(!o.allowed());
         // Oversized author header.
         let mut c = base.clone();
         c.headers = vec![Header::new("X-A", &"a".repeat(20_000))];

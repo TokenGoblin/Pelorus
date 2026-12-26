@@ -539,7 +539,7 @@ impl Request {
             id: 0,
             method: self.method.clone(),
             address: url.into(),
-            headers: self.headers.list.borrow().list.clone(),
+            headers: self.headers.list.borrow().sent(),
             body: self.body.bytes.as_deref().unwrap_or_default().to_vec(),
             mode: match self.mode {
                 host::RequestMode::NoCors => RequestMode::NoCors,

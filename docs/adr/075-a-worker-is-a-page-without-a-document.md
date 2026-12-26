@@ -37,7 +37,7 @@ the page.
 stays is a list; whatever is added to a page later is not in a worker until somebody puts it
 on that list. `Window`'s object goes by the name `DedicatedWorkerGlobalScope`.
 
-**`importScripts` does not wait.** A page process never waits for the network, so when a worker
+**`importScripts` does not wait.** A worker does not wait for a script here, so when a worker
 asks for a script that is not here, it is stopped, the script is fetched, and the worker begins
 again from its first line in a new engine with the script at hand. Nothing that it asked for
 until then is done, so nobody can tell but by the clock. What a page tells it meanwhile is

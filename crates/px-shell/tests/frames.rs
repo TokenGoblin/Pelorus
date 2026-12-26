@@ -127,7 +127,11 @@ impl Reader {
         self.shell.frame();
         let mut still = 0;
         while still < 60 {
-            assert!(std::time::Instant::now() < until, "it never ended");
+            assert!(
+                std::time::Instant::now() < until,
+                "it never ended: {:?}",
+                self.shell.tab_titles()
+            );
             // One that only waits for its time is as good as still, if it goes on so.
             let next = self.shell.poll(&mut self.hand);
             still = match next.and_then(|_| self.shell.poll(&mut self.hand)) {
@@ -1620,6 +1624,29 @@ fn a_frame_that_is_moved_begins_anew() {
         "a,|b,in|c,|now,,false|ran,http://a.test|ran,http://a.test|ran,http://a.test|\
                    ran,nullSecurityError",
     ]);
+}
+
+/// Said once more where it is to go, a frame goes there again, as when a payment is begun anew.
+#[test]
+fn a_frame_that_is_told_again_begins_anew() {
+    let outer = page(
+        "<iframe id=a src=/in></iframe><iframe id=b srcdoc='<script>parent.ran(3)</script>'></iframe><script>\
+         const said = []; function ran(n) { said.push(n); document.title = said.sort().join() }\
+         let n = 0; a.onload = () => { if (++n < 3) a.src = '/in'; else if (n < 4) a.setAttribute('width', 9) };\
+         b.onload = () => { b.onload = null; b.srcdoc = b.srcdoc }</script>",
+    );
+    let inner = page(
+        "<script>parent.ran(location.search ? 2 : 1); if (!location.search) location.replace('?x')</script>",
+    );
+    let (addr, log) = serve(&[
+        ("a.test/", "", &outer),
+        ("a.test/in", "", &inner),
+        ("a.test/in?x", "", &page("<script>parent.ran(2)</script>")),
+    ]);
+    let mut r = Reader::at(addr, "http://a.test/");
+    r.settle_to(&["1,1,1,2,2,2,3,3"]);
+    let log = log.lock().unwrap();
+    assert_eq!(log.iter().filter(|l| *l == "a.test/in").count(), 3);
 }
 
 /// A button beside an editor that is in a frame: what is typed goes on into the editor, and a

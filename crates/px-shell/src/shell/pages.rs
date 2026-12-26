@@ -1043,7 +1043,10 @@ impl Shell {
                 }
             }
             // They are about no page.
-            FromPage::Tock(_) | FromPage::FindFace { .. } | FromPage::ReadFace(_) => {}
+            FromPage::Tock(_)
+            | FromPage::FindFace { .. }
+            | FromPage::ReadFace(_)
+            | FromPage::Waits { .. } => {}
         }
     }
 

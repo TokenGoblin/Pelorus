@@ -12,7 +12,7 @@ use px_ui::input::PrimaryModifier;
 
 use crate::ahead::Ahead;
 use crate::kin::Kin;
-use crate::run::{Asker, Entropy, Means};
+use crate::run::{Asker, Entropy, Means, Waiter};
 use crate::view::View;
 
 /// The window said something that makes no sense, so there is no telling what it thinks
@@ -30,6 +30,7 @@ pub struct Host {
     heartbeat: Arc<Heartbeat>,
     entropy: Option<Entropy>,
     asker: Option<Asker>,
+    waiter: Option<Waiter>,
     ahead: Ahead,
     /// Who made the page that is opened next, which that is, and for which window.
     near: Option<(PageId, PageId, u32)>,
@@ -101,6 +102,11 @@ impl Host {
         self.asker = Some(asker);
     }
 
+    /// Have scripts that wait for an answer from the network do so with this.
+    pub fn wait_with(&mut self, waiter: Waiter) {
+        self.waiter = Some(waiter);
+    }
+
     /// Pages that `ahead` shows further down while they are busy.
     #[must_use]
     pub fn with(ahead: Ahead) -> Host {
@@ -117,6 +123,7 @@ impl Host {
             heartbeat: Arc::clone(&self.heartbeat),
             entropy: self.entropy,
             asker: self.asker.clone().map(|a| (page, a)),
+            waiter: self.waiter.clone().map(|w| (page, w)),
             ahead: self.ahead.clone(),
             kin: Rc::clone(&self.kin),
             ..Means::default()

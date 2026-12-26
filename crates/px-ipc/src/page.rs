@@ -1839,6 +1839,14 @@ pub enum FromPage {
         /// As a page writes it, or nothing.
         to: Option<UrlText>,
     },
+    /// The process waits for what comes of this need, which is said next, and hears nothing
+    /// else until then.
+    Waits {
+        /// The page.
+        page: PageId,
+        /// Which.
+        need: NeedId,
+    },
 }
 
 /// How a page would have a lock ([`FromPage::Lock`]).
@@ -1943,6 +1951,7 @@ impl FromPage {
             | Self::Adrift { page }
             | Self::MenuAt { page, .. }
             | Self::Leads { page, .. }
+            | Self::Waits { page, .. }
             | Self::Holds { page, .. }
             | Self::Stays { page, .. }
             | Self::Takes { page, .. }

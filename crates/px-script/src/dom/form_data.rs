@@ -14,7 +14,7 @@ use super::blob::Blob;
 use super::events::{self, Fired, Member};
 use super::host::{self, FileOrUsvString, rt};
 use super::things::Thing;
-use super::{H, Key, Page, R, boa, cast, dom, from_key, key};
+use super::{H, Key, Page, R, boa, cast, from_key, key};
 
 #[derive(Clone)]
 pub(crate) struct Entry {
@@ -215,6 +215,9 @@ impl Page {
         called: Option<String>,
     ) -> R<Entry> {
         let value = match value {
+            host::BlobOrUsvString::UsvString(_) if called.is_some() => {
+                return Err(rt::HostError::Type("only a file has a name".to_owned()));
+            }
             host::BlobOrUsvString::UsvString(t) => Value::Text(t),
             host::BlobOrUsvString::Blob(b) => {
                 let mut blob = self.blob(b)?.clone();
@@ -329,8 +332,8 @@ impl Page {
         };
         let form = self.node(form)?;
         let by = by.map(|by| self.node(by)).transpose()?;
-        if by.is_some_and(|by| self.form_of(by) != Some(form)) {
-            return dom("NotFoundError", "the button is another form's");
+        if let Some(by) = by {
+            self.sends(form, by)?;
         }
         let sent = self.outside.entries(form, by);
         let all = self.entries_from(sent);

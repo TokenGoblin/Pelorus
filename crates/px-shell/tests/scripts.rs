@@ -646,7 +646,7 @@ fn a_page_makes_places_in_the_history_and_is_told_of_them() {
     // A link is relative to where the page is now, and its fragment is told of.
     w.click(10, 50);
     assert_eq!(w.at(), "site.test/n/1#part");
-    assert_eq!(w.title(), "zero back #part");
+    assert_eq!(w.title(), "zero back back #part");
     w.click(10, 90);
     assert_eq!(
         (w.at().as_str(), w.title().as_str()),
@@ -654,10 +654,10 @@ fn a_page_makes_places_in_the_history_and_is_told_of_them() {
     );
     // It was put aside as it was.
     w.turn(AppRequest::Back);
-    assert_eq!(w.title(), "zero back #part");
+    assert_eq!(w.title(), "zero back back #part");
     w.turn(AppRequest::Back);
     assert_eq!(w.at(), "site.test/n/1");
-    assert_eq!(w.title(), "1 back #part back #");
+    assert_eq!(w.title(), "1 back back #part back #");
     assert_eq!(w.asked(), ["/", "/other"], "nothing was loaded twice");
 }
 

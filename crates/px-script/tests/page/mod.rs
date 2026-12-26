@@ -422,6 +422,10 @@ impl Outside for Around {
         });
         true
     }
+    fn fetch_now(&mut self, _: px_script::Asked) -> Option<px_script::Answer> {
+        None
+    }
+
     fn ask_reader(&mut self, wants: Wants, text: &str, given: &str) -> Option<String> {
         self.drawn.borrow_mut().push(format!("{wants:?}: {text}"));
         text.starts_with("Yes").then(|| format!("{given}!"))

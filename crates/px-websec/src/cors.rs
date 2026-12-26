@@ -129,6 +129,8 @@ pub enum CorsError {
     CredentialsNotAllowed,
     /// Preflight status not 2xx.
     PreflightStatus,
+    /// What the preflight's answer grants cannot be read.
+    BadGrant,
     /// Method not granted.
     MethodNotAllowed,
     /// Header not granted.
@@ -587,6 +589,11 @@ pub fn validate_preflight(
         methods = Some(vec![request.method.clone()]);
     }
     let methods = methods.unwrap_or_default();
+    // One that is no name makes a list that says nothing, and all of it fails.
+    let is_name = |n: &String| n.bytes().all(is_token_byte);
+    if !methods.iter().chain(&header_names).all(is_name) {
+        return Err(CorsError::BadGrant);
+    }
 
     let method_listed = methods.contains(&request.method);
     let method_star = !include && methods.iter().any(|m| m == "*");
@@ -1193,6 +1200,16 @@ mod tests {
             )
             .is_err()
         );
+        // What is no list of names grants nothing, also not what else is in it.
+        for (name, said) in [("Methods", "PUT, Bad value"), ("Headers", "x-a, Bad value")] {
+            let name = format!("Access-Control-Allow-{name}");
+            let said = [
+                (name.as_str(), said),
+                ("Access-Control-Allow-Methods", "PUT"),
+            ];
+            let bad = validate_preflight(&put, &grant_resp(&said));
+            assert_eq!(bad.unwrap_err(), CorsError::BadGrant);
+        }
         // Wildcard works without credentials only.
         assert!(
             validate_preflight(&put, &grant_resp(&[("Access-Control-Allow-Methods", "*")])).is_ok()

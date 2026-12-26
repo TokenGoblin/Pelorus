@@ -19,8 +19,8 @@ use std::time::Duration;
 use px_broker::page::{Bell, Faces, Lost, PageProcess, program};
 use px_broker::{Broker, MAX_CONTENT_PROCESSES};
 use px_ipc::page::{
-    FaceId, FromPage, GenericFace, Home, Input, News, Opening, PageId, Pages, Pointer, ToPage,
-    WordText,
+    FaceId, FromPage, GenericFace, Home, Input, NeedId, News, Opening, PageId, Pages, Pointer,
+    ToPage, WordText,
 };
 use px_layout::fontset;
 use px_text::sysfonts::GenericFamily;
@@ -36,6 +36,8 @@ struct Process {
     /// The page that waits for the reader, and with it all of them, and the number of its
     /// question.
     asks: Option<(PageId, u32)>,
+    /// The page that waits for what it needs, and with it all of them.
+    waits: Option<(PageId, NeedId)>,
 }
 
 impl Process {
@@ -47,6 +49,32 @@ impl Process {
                 number,
                 answer,
             });
+        }
+    }
+
+    /// Say what comes of what it waits for at once, since it does nothing else until then.
+    /// Whether that is what this was.
+    fn give(&mut self, message: &ToPage) -> bool {
+        let (of, last) = match message {
+            ToPage::Head { page, need, .. } => ((*page, *need), false),
+            ToPage::Part {
+                page, need, last, ..
+            } => ((*page, *need), *last),
+            ToPage::Missing { page, need } => ((*page, *need), true),
+            _ => return false,
+        };
+        if self.waits != Some(of) {
+            return false;
+        }
+        self.process.tell(message);
+        self.waits.take_if(|_| last);
+        true
+    }
+
+    /// Have it go on without what this page waits for.
+    fn go_without(&mut self, whose: PageId) {
+        if let Some((page, need)) = self.waits.take_if(|(page, _)| *page == whose) {
+            self.process.tell(&ToPage::Missing { page, need });
         }
     }
 }
@@ -167,6 +195,7 @@ impl Pages for Remote {
                     outbox: VecDeque::new(),
                     ticks: (0, 0),
                     asks: None,
+                    waits: None,
                 });
                 self.processes.len() - 1
             }
@@ -189,6 +218,14 @@ impl Pages for Remote {
                 p.answer(answer);
             }
             return;
+        }
+        if let Some(p) = self.processes.get_mut(i) {
+            if p.give(&message) {
+                return;
+            }
+            if matches!(message, ToPage::Close { .. } | ToPage::Stop { .. }) {
+                p.go_without(page);
+            }
         }
         if matches!(message, ToPage::Close { .. })
             && let Some(p) = self.processes.get_mut(i)
@@ -262,6 +299,13 @@ impl Pages for Remote {
                             if !p.pages.contains(page) {
                                 p.answer(None);
                             }
+                        }
+                        if let FromPage::Waits { page, need } = &message {
+                            p.waits = Some((*page, *need));
+                            if !p.pages.contains(page) {
+                                p.go_without(*page);
+                            }
+                            continue;
                         }
                         // Not what it still had to say of one that has been closed.
                         if message.page().is_some_and(|q| p.pages.contains(&q)) {

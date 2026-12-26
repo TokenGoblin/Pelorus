@@ -125,7 +125,7 @@ struct Request {
     method: String,
     path: String,
     host: String,
-    headers: Vec<(String, String)>,
+    headers: Vec<(String, Vec<u8>)>,
     body: Vec<u8>,
 }
 
@@ -133,9 +133,12 @@ impl Request {
     /// One that was written for HTTP/1.1, by us.
     fn of(bytes: &[u8]) -> Option<Request> {
         let end = bytes.windows(4).position(|w| w == b"\r\n\r\n")?;
-        let head = std::str::from_utf8(bytes.get(..end)?).ok()?;
-        let mut lines = head.split("\r\n");
-        let mut first = lines.next()?.split(' ');
+        // A line ends as we end it, and nothing that we write has a break of its own.
+        let mut lines = bytes.get(..end)?.split(|b| *b == b'\n');
+        let mut first = std::str::from_utf8(lines.next()?)
+            .ok()?
+            .trim_end()
+            .split(' ');
         let mut out = Request {
             method: first.next()?.to_owned(),
             path: first.next()?.to_owned(),
@@ -143,27 +146,29 @@ impl Request {
             ..Request::default()
         };
         for line in lines {
-            let (name, value) = line.split_once(':')?;
-            let (name, value) = (name.to_ascii_lowercase(), value.trim().to_owned());
+            let colon = line.iter().position(|b| *b == b':')?;
+            let name = std::str::from_utf8(line.get(..colon)?).ok()?;
+            let value = line.get(colon + 1..)?.trim_ascii();
+            let name = name.to_ascii_lowercase();
             match name.as_str() {
-                "host" => out.host = value,
+                "host" => out.host = std::str::from_utf8(value).ok()?.to_owned(),
                 // How the connection is used is not said here.
                 "connection" | "keep-alive" | "transfer-encoding" | "upgrade" => {}
-                _ => out.headers.push((name, value)),
+                _ => out.headers.push((name, value.to_vec())),
             }
         }
         Some(out)
     }
 
-    fn fields(&self) -> impl Iterator<Item = (&str, &str)> {
+    fn fields(&self) -> impl Iterator<Item = (&str, &[u8])> {
         let own = [
             (":method", self.method.as_str()),
             (":scheme", "https"),
             (":authority", self.host.as_str()),
             (":path", self.path.as_str()),
         ];
-        let rest = self.headers.iter().map(|(n, v)| (n.as_str(), v.as_str()));
-        own.into_iter().chain(rest)
+        let rest = self.headers.iter().map(|(n, v)| (n.as_str(), &v[..]));
+        own.into_iter().map(|(n, v)| (n, v.as_bytes())).chain(rest)
     }
 }
 

@@ -325,7 +325,8 @@ fn redirects_are_followed_refused_or_left() {
         a.redirect = RedirectMode::Manual;
         let got = get(l, &a).unwrap();
         assert_eq!((got.seen, got.status), (Seen::Elsewhere, 0));
-        assert!(got.url.is_empty() && got.headers.is_empty());
+        assert_eq!(got.url, "http://site.test/moved");
+        assert!(got.headers.is_empty());
         assert_eq!(asked().len(), 2);
     });
 }

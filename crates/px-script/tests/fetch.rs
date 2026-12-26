@@ -464,3 +464,42 @@ fn random_bytes_come_from_outside() {
          QuotaExceededError",
     );
 }
+
+#[test]
+fn a_name_is_sent_once_and_only_who_listens_in_time_hears_of_the_way_there() {
+    let mut p = page();
+    p.run("fetch('/', { headers: [['X-Own', 'a'], ['B', 'b'], ['x-own', 'c']] })");
+    let own = ("X-Own".to_owned(), b"a, c".to_vec());
+    assert_eq!(p.one().headers, [own, ("B".to_owned(), b"b".to_vec())]);
+
+    let late = |body: &str| {
+        format!(
+            "var x = new XMLHttpRequest; x.open('POST', '/'); x.send({body});
+             x.upload.onprogress = x.upload.onload = e => log('up' + e.type)"
+        )
+    };
+    p.run(&late("'b'"));
+    let a = p.one();
+    assert!(!a.watched);
+    p.host.answered(a.id, Some(answer("a")));
+    assert_eq!(p.says(), "");
+    // Nothing is on its way, so there is nothing to ask another site about first.
+    p.run("x.open('POST', '/'); x.send()");
+    assert!(!p.one().watched);
+}
+
+#[test]
+fn a_form_is_read_as_that_button_sends_it() {
+    let mut p = page();
+    let end = p.run(
+        "document.body.innerHTML = '<form><input name=a value=1><button name=b value=2></button>\
+           <input name=c value=3 form=none type=submit></form>';
+         const f = document.forms[0], [a, c] = 'ac'.split('').map(n => document.getElementsByName(n)[0]);
+         for (const go of [() => new FormData(f, a), () => new FormData(f, c),
+             () => new FormData().append('a', 'b', 'c'), () => new FormData().set('a', 'b', 'c')])
+           try { go() } catch (e) { bad(e) }
+         new FormData().append('a', new Blob, 'c')",
+    );
+    assert_eq!(end, "undefined");
+    assert_eq!(p.says(), "TypeError NotFoundError TypeError TypeError");
+}

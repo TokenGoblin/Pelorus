@@ -111,6 +111,10 @@ fn act<R: std::io::Read, W: std::io::Write>(
                 what: Box::default(),
             })?;
             c.send(&FromPage::Leads { page, to: None })?;
+            c.send(&FromPage::Waits {
+                page,
+                need: NeedId(u32::MAX),
+            })?;
             c.send(&FromPage::Adrift { page })?;
             c.send(&FromPage::Choose {
                 page,

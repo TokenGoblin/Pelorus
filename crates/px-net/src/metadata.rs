@@ -59,7 +59,7 @@ pub(crate) fn headers(
     mode: RequestMode,
     by: &[Url],
     psl: &dyn SiteResolver,
-) -> Vec<(String, String)> {
+) -> Vec<(String, Vec<u8>)> {
     let is_page = ctx.destination.is_navigation();
     let mut out: Vec<(&str, &str)> = Vec::new();
     if is_page {
@@ -87,6 +87,6 @@ pub(crate) fn headers(
         out.push(("Sec-Fetch-Dest", dest(ctx.destination)));
     }
     out.into_iter()
-        .map(|(n, v)| (n.to_owned(), v.to_owned()))
+        .map(|(n, v)| (n.to_owned(), v.into()))
         .collect()
 }

@@ -1,8 +1,7 @@
 //! `XMLHttpRequest`: the older way to ask for something, over the same [`Asked`].
 //!
-//! It never waits: a request that is to be answered before `send` returns fails as one
-//! that found no network does, since nothing here may hold up everything else in the
-//! window.
+//! One that is to be answered before `send` returns holds up the pages of its site, but
+//! nothing else in the window (ADR 136).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -190,13 +189,15 @@ fn prepare(p: &mut Page, this: H<host::XMLHttpRequest>, body: Option<XhrBody>) -
     x.sending = None;
     if let Some((body, kind)) = body {
         bytes = body.to_vec();
-        x.sending = Some(bytes.len());
+        // Whoever listens later hears nothing of it.
+        x.sending = watched.then_some(bytes.len());
         let has = |h: &Header| h.0.eq_ignore_ascii_case("content-type");
         if let Some(kind) = kind.filter(|_| !x.headers.iter().any(has)) {
             x.headers
                 .push(("Content-Type".to_owned(), kind.into_bytes()));
         }
     }
+    let watched = x.sending.is_some();
     x.sent = true;
     x.forget();
     let mut url = x.url.clone();
@@ -238,19 +239,14 @@ pub(crate) fn send(
     let (waits, upload, sending, timeout_ms) = {
         let mut p = page.borrow_mut();
         let Ok(x) = p.xhr_at(at) else { return Ok(()) };
-        if x.waits {
-            x.state = DONE;
-            x.sent = false;
-        }
         (x.waits, x.upload, x.sending, x.timeout_ms)
     };
     if waits {
-        let e = boa::dom_exception(ctx, "NetworkError", "a page does not wait for the network");
-        return Err(e);
+        return send_and_wait(ctx, page, at, asked);
     }
     super::hold(ctx, page, at)?;
     tell(ctx, page, at, &progress("loadstart", 0, 0))?;
-    if let Some(all) = sending.filter(|_| asked.watched) {
+    if let Some(all) = sending {
         tell(ctx, page, upload, &progress("loadstart", 0, all))?;
     }
     let id = {
@@ -278,6 +274,33 @@ pub(crate) fn send(
         });
     }
     Ok(())
+}
+
+/// The rest of `send` for one that is to have its answer before that returns.
+fn send_and_wait(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    at: Key,
+    asked: Asked,
+) -> JsResult<()> {
+    let answer = page.borrow_mut().outside.fetch_now(asked);
+    let len = answer.as_ref().map(|a| a.body.len());
+    if let Ok(x) = page.borrow_mut().xhr_at(at) {
+        x.state = DONE;
+        x.sent = false;
+        x.sending = None;
+        x.answer = answer;
+    }
+    let Some(len) = len else {
+        return Err(boa::dom_exception(
+            ctx,
+            "NetworkError",
+            "there is no answer",
+        ));
+    };
+    changed(ctx, page, at)?;
+    tell(ctx, page, at, &progress("load", len, len))?;
+    tell(ctx, page, at, &progress("loadend", len, len))
 }
 
 /// XHR, "request error steps".

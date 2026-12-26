@@ -771,9 +771,6 @@ impl Fetching<'_> {
         if let (Need::Base(_), Some(url)) = (what, &bytes) {
             (self.tell)(Step::Base(String::from_utf8_lossy(url).into_owned()));
         }
-        if let (Need::Cookies, Some(all)) = (what, &bytes) {
-            *lock(&self.told) = Some(String::from_utf8_lossy(all).into_owned());
-        }
         // Any answer may have changed them.
         self.tell_cookies();
         (self.tell)(Step::Got { need, head, bytes });
@@ -793,6 +790,17 @@ impl Fetching<'_> {
     /// What the page wants, but for something that is to be fetched, which is handed back.
     fn heed(&self, want: Want) -> Option<Wanted> {
         match want {
+            // Here and now: a script may wait for them.
+            Want::Need(need, Need::Cookies, ..) => {
+                let all = self.loader.script_cookies();
+                let bytes = Some(all.clone().into_bytes());
+                *lock(&self.told) = Some(all);
+                (self.tell)(Step::Got {
+                    need,
+                    head: None,
+                    bytes,
+                });
+            }
             Want::Need(need, what, body, refers) => {
                 if matches!(what, Need::Fetch(_) | Need::Talk { .. }) {
                     let given = (self.cancel.within(), Arc::default());
@@ -930,13 +938,12 @@ fn answer(
             .policy()
             .map(String::into_bytes)
             .ok_or(LoadError::NoResponse),
-        Need::Cookies => Ok(loader.script_cookies().into_bytes()),
         Need::Base(href) => loader
             .document_base(href.as_str())
             .map(String::into_bytes)
             .ok_or(LoadError::NoResponse),
-        // The window has it.
-        Need::Kept => Err(LoadError::NoResponse),
+        // The window has the one, and the other is answered before it comes here.
+        Need::Kept | Need::Cookies => Err(LoadError::NoResponse),
         Need::Fetch(_)
         | Need::Talk { .. }
         | Need::Script { .. }

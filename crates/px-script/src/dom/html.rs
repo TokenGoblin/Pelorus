@@ -936,6 +936,25 @@ fn send_form(
 type Sending = (NodeId, Option<NodeId>);
 
 impl Page {
+    /// Whether this is a button that sends that form.
+    pub(super) fn sends(&self, form: NodeId, by: NodeId) -> R<()> {
+        let sends = match self
+            .look(by, |n| html_name(n).map(str::to_owned))?
+            .as_deref()
+        {
+            Some("button") => self.button_type(by) == "submit",
+            Some("input") => matches!(self.input_type(by).as_str(), "submit" | "image"),
+            _ => false,
+        };
+        if !sends {
+            return Err(rt::HostError::Type("that button sends nothing".to_owned()));
+        }
+        if self.form_of(by) != Some(form) {
+            return dom("NotFoundError", "the button is another form's");
+        }
+        Ok(())
+    }
+
     fn may_submit(
         &mut self,
         this: H<HTMLFormElement>,
@@ -944,20 +963,7 @@ impl Page {
         let form = self.node(this)?;
         let by = by.map(|b| self.node(b)).transpose()?;
         if let Some(b) = by {
-            let sends = match self
-                .look(b, |n| html_name(n).map(str::to_owned))?
-                .as_deref()
-            {
-                Some("button") => self.button_type(b) == "submit",
-                Some("input") => matches!(self.input_type(b).as_str(), "submit" | "image"),
-                _ => false,
-            };
-            if !sends {
-                return Err(rt::HostError::Type("that button sends nothing".to_owned()));
-            }
-            if self.form_of(b) != Some(form) {
-                return dom("NotFoundError", "the button is another form's");
-            }
+            self.sends(form, b)?;
         }
         if !self.is_shown(form) {
             return Ok(None);

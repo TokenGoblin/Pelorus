@@ -309,6 +309,7 @@ impl Resources {
         let (essence, bytes) = self.made.get(key.split('#').next()?)?;
         (bytes.len() <= most).then(|| DataUrl {
             essence: essence.clone(),
+            kind: essence.clone(),
             body: bytes.to_vec(),
         })
     }

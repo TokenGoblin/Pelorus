@@ -466,7 +466,9 @@ impl Shell {
             docs.map(|d| d.frames.len()).sum::<usize>() >= MOST
         };
         let known = self.docs.get(&page).and_then(|d| d.frames.get(&frame));
-        let same = known.is_some_and(|n| n.said.inside == said.inside);
+        // A page that says once more where one goes wants it to go there again.
+        let goes = matches!(said.inside, Inside::Address(_) | Inside::Written(_));
+        let same = !goes && known.is_some_and(|n| n.said.inside == said.inside);
         if known.is_none() && many() {
             self.tell_framed(page, frame);
             return;

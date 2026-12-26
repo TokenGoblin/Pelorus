@@ -9,16 +9,20 @@ use std::collections::HashMap;
 use std::io::{BufReader, Empty, Read, Write};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
-use px_ipc::page::{FaceId, FromPage, PageId, ToPage, Wants, WordText};
+use px_ipc::page::{FaceId, FromPage, Head, Need, NeedId, PageId, ToPage, Wants, WordText};
 use px_ipc::{Channel, IpcError};
 use px_layout::fontset::{self, FaceStyle, GenericFace};
-use px_page::{Ahead, Asker, Host, Question};
+use px_page::{Ahead, Asker, Host, Question, Waiter};
 use px_text::FontId;
 use px_text::sysfonts::GenericFamily;
 
 /// The largest font file that is taken in.
 const MAX_FACE_BYTES: usize = 64 << 20;
+
+/// How long a script waits for an answer from the network.
+const MAX_WAIT: Duration = Duration::from_secs(30);
 
 type Out<W> = Arc<Mutex<Channel<Empty, W>>>;
 
@@ -37,9 +41,11 @@ where
     let (to_host, inbox) = channel();
     let (to_fonts, answers) = channel();
     let (to_script, answered) = channel();
+    let (to_waiting, came) = channel();
+    let awaited = Arc::new(Mutex::new(None));
     let ahead = Ahead::default();
     let (wheel, turned) = channel();
-    let heard = ahead.clone();
+    let (heard, is_awaited) = (ahead.clone(), Arc::clone(&awaited));
     std::thread::spawn(move || {
         let mut inbound = Channel::new(BufReader::new(reader), std::io::sink());
         loop {
@@ -51,10 +57,12 @@ where
             let to = match &message {
                 Ok(ToPage::Face(_) | ToPage::FaceBytes { .. }) => &to_fonts,
                 Ok(ToPage::Answers { .. }) => &to_script,
+                Ok(m) if need_of(m).is_some_and(|n| *held(&is_awaited) == Some(n)) => &to_waiting,
                 _ => &to_host,
             };
             // Nobody has to be waiting for an answer.
-            let gone = to.send(message).is_err() && !std::ptr::eq(to, &to_script);
+            let must = std::ptr::eq(to, &to_fonts) || std::ptr::eq(to, &to_host);
+            let gone = to.send(message).is_err() && must;
             if gone || finished {
                 return;
             }
@@ -70,9 +78,10 @@ where
         .spawn(move || look_ahead(&turned, &seen, &shown))
         .map_err(IpcError::Io)?;
     let asker = asker(Arc::clone(&out), answered);
+    let waiter = waiter(Arc::clone(&out), awaited, came);
     let pages = move || {
         let fonts = Fonts::new(Arc::clone(&out), answers);
-        hold(&inbox, &out, ahead, fonts, asker)
+        hold(&inbox, &out, ahead, fonts, (asker, waiter))
     };
     // Scripts may go deeper than the stack a program begins with.
     std::thread::Builder::new()
@@ -119,6 +128,78 @@ fn asker<W: Write + Send + 'static>(
     })
 }
 
+/// What a page needs that this is about.
+fn need_of(message: &ToPage) -> Option<(PageId, NeedId)> {
+    match message {
+        ToPage::Head { page, need, .. }
+        | ToPage::Part { page, need, .. }
+        | ToPage::Missing { page, need } => Some((*page, *need)),
+        _ => None,
+    }
+}
+
+type Awaited = Arc<Mutex<Option<(PageId, NeedId)>>>;
+
+fn held(awaited: &Awaited) -> std::sync::MutexGuard<'_, Option<(PageId, NeedId)>> {
+    awaited.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Asks for something and waits until it is here, with everything else in the process
+/// (ADR 136).
+fn waiter<W: Write + Send + 'static>(
+    out: Out<W>,
+    awaited: Awaited,
+    came: Receiver<Result<ToPage, IpcError>>,
+) -> Waiter {
+    // The needs of pages count up, and these down.
+    let waits = Mutex::new((u32::MAX, came));
+    Arc::new(move |page: PageId, before: Vec<FromPage>, need: Need| {
+        let mut waits = waits.lock().ok()?;
+        let (next, came) = &mut *waits;
+        let id = NeedId(*next);
+        *next = next.wrapping_sub(1);
+        // What came too late for the last one.
+        while came.try_recv().is_ok() {}
+        *held(&awaited) = Some((page, id));
+        let answer = wait(&out, came, (page, id), before, need);
+        *held(&awaited) = None;
+        answer
+    })
+}
+
+fn wait<W: Write>(
+    out: &Out<W>,
+    came: &Receiver<Result<ToPage, IpcError>>,
+    (page, id): (PageId, NeedId),
+    before: Vec<FromPage>,
+    need: Need,
+) -> Option<(Option<Head>, Vec<u8>)> {
+    say(out, &FromPage::Waits { page, need: id }).ok()?;
+    for message in before {
+        say(out, &message).ok()?;
+    }
+    say(out, &FromPage::Needs { page, id, need }).ok()?;
+    let until = Instant::now() + MAX_WAIT;
+    let (mut head, mut body) = (None, Vec::new());
+    loop {
+        let left = until.saturating_duration_since(Instant::now());
+        match came.recv_timeout(left).ok()?.ok()? {
+            m if need_of(&m) != Some((page, id)) => {}
+            ToPage::Head { head: h, .. } => head = Some(*h),
+            ToPage::Part { bytes, last, .. } => {
+                if body.len() + bytes.as_slice().len() > px_page::MAX_DATA_BYTES {
+                    return None;
+                }
+                body.extend_from_slice(bytes.as_slice());
+                if last {
+                    return Some((head, body));
+                }
+            }
+            _ => return None,
+        }
+    }
+}
+
 /// Show pages that are busy where the reader scrolls them to.
 fn look_ahead<W: Write>(turned: &Receiver<()>, ahead: &Ahead, out: &Out<W>) {
     while turned.recv().is_ok() {
@@ -138,11 +219,12 @@ fn hold<W: Write + Send + 'static>(
     out: &Out<W>,
     ahead: Ahead,
     fonts: Fonts<W>,
-    asker: Asker,
+    (asker, waiter): (Asker, Waiter),
 ) -> Result<(), IpcError> {
     let mut host = Host::with(ahead.clone());
     host.draw_from(|bytes| getrandom::fill(bytes).is_ok());
     host.ask_with(asker);
+    host.wait_with(waiter);
     // A script that does not end takes this process with it, and the window says so.
     crate::watchdog::spawn(host.heartbeat(), crate::watchdog::default_limit())
         .map_err(IpcError::Io)?;

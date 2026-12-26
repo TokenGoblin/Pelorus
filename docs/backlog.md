@@ -1942,6 +1942,8 @@ ones that sites miss most first:
   and only for `fetch` and `EventSource`: an `XMLHttpRequest` is told of its progress once. A `WebSocket` (ADR 074) has no compression. An
   address from `URL.createObjectURL` cannot be opened in a tab or a frame when it is of a
   page; `keepalive`, and what `sendBeacon` says, ends with its page.
+- **A worker has the policy of its page**, where it should have the one that its own script was
+  sent with. The two are mostly the same.
 - A paste is told to the page with its text (`DataTransfer`); a copy and a cut are not, so
   what the reader copies is what is selected.
 - **A page cannot put text on the clipboard** (`navigator.clipboard`, `execCommand('copy')`),

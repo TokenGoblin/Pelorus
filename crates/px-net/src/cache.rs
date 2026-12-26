@@ -115,7 +115,7 @@ pub enum Found {
     /// This will do.
     Good(Response),
     /// This may do, if the server says so when asked with these headers.
-    Ask(Vec<(String, String)>),
+    Ask(Vec<(String, Vec<u8>)>),
 }
 
 /// See the module documentation.
@@ -229,9 +229,9 @@ fn said(spec: &RequestSpec, name: &str) -> Option<String> {
         .headers
         .iter()
         .filter(|(n, _)| n.eq_ignore_ascii_case(name))
-        .map(|(_, v)| v.trim());
-    let first = all.next()?.to_string();
-    Some(all.fold(first, |a, b| a + ", " + b))
+        .map(|(_, v)| crate::http1::text_of(v.trim_ascii().to_vec()));
+    let first = all.next()?;
+    Some(all.fold(first, |a, b| a + ", " + &b))
 }
 
 impl Entry {
@@ -250,10 +250,10 @@ impl Entry {
     }
 
     /// The headers that ask whether it still is what it was.
-    fn question(&self) -> Vec<(String, String)> {
+    fn question(&self) -> Vec<(String, Vec<u8>)> {
         let of = |from: &str, to: &str| {
             let v = lines(&self.headers, from).next()?;
-            Some((to.to_string(), v.to_string()))
+            Some((to.to_string(), v.as_bytes().to_vec()))
         };
         let tag = of("etag", "If-None-Match");
         tag.into_iter()

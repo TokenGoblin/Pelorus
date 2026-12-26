@@ -51,7 +51,9 @@ use crate::decode::{self, decode_html};
 use crate::files::in_pieces;
 use crate::images;
 use crate::live::Live;
-use crate::page::{self, Document, inline_sheet, is_inside, sheets_of, stylesheet_href, title_of};
+use crate::page::{
+    self, Document, Resources, inline_sheet, is_inside, sheets_of, stylesheet_href, title_of,
+};
 use crate::policy::Rules;
 use crate::run::{Means, Place, Scripts};
 
@@ -525,7 +527,7 @@ fn shows(arena: &Arena) -> bool {
 }
 
 /// What a script asks for, as it is said to the other side.
-fn need_of(page: PageId, asked: Asked) -> Option<(Vec<FromPage>, Fetch)> {
+pub(crate) fn need_of(page: PageId, asked: Asked) -> Option<(Vec<FromPage>, Fetch)> {
     if asked.body.len() > MAX_SENT_BYTES {
         return None;
     }
@@ -572,7 +574,26 @@ fn need_of(page: PageId, asked: Asked) -> Option<(Vec<FromPage>, Fetch)> {
     Some((before, fetch))
 }
 
-fn answer_of(head: Head, body: Vec<u8>) -> Answer {
+/// What a script gets that asks for an address that holds what it is for.
+pub(crate) fn data_answer(res: &Resources, address: String) -> Option<Answer> {
+    let found = res.inside(&address, RequestKind::Fetch, MAX_DATA_BYTES)?;
+    let len = address.starts_with("blob:").then_some(found.body.len());
+    let len = len.map(|n| ("content-length", n.to_string()));
+    let headers = [("content-type", found.kind)].into_iter().chain(len);
+    let headers = headers.map(|(n, v)| (n.to_owned(), v.into_bytes()));
+    Some(Answer {
+        kind: AnswerKind::Basic,
+        status: 200,
+        status_text: b"OK".to_vec(),
+        address,
+        redirected: false,
+        headers: headers.collect(),
+        body: found.body,
+        goes_on: false,
+    })
+}
+
+pub(crate) fn answer_of(head: Head, body: Vec<u8>) -> Answer {
     Answer {
         kind: match head.seen {
             Seen::Own => AnswerKind::Basic,
@@ -1613,18 +1634,7 @@ impl Load {
     pub(crate) fn fetch(&mut self, asked: Asked, cx: &mut Around<'_>) {
         let id = asked.id;
         if is_inside(&asked.address) {
-            let res = &cx.live.res;
-            let found = res.inside(&asked.address, RequestKind::Fetch, MAX_DATA_BYTES);
-            let answer = found.map(|d| Answer {
-                kind: AnswerKind::Basic,
-                status: 200,
-                status_text: b"OK".to_vec(),
-                address: asked.address,
-                redirected: false,
-                headers: vec![("content-type".to_owned(), d.essence.into_bytes())],
-                body: d.body,
-                goes_on: false,
-            });
+            let answer = data_answer(&cx.live.res, asked.address);
             cx.script(|h| h.answered(id, answer));
             return;
         }

@@ -1185,14 +1185,18 @@ impl Loader<'_> {
             px_websec::cors::is_safelisted_request_header(&h.name, &h.value)
         };
         let plain = px_websec::cors::is_safelisted_method(&ask.method.to_ascii_uppercase());
-        if ctx.mode == RequestMode::NoCors && !(plain && ctx.headers.iter().all(quiet)) {
-            // Nobody but a script that has got out of its place says this.
+        if ctx.mode == RequestMode::NoCors
+            && !(plain && ctx.headers.iter().all(quiet) && ask.redirect == RedirectMode::Follow)
+        {
+            // Nobody but a script that has got out of its place says the first, and what
+            // the last would tell is not for one that is to learn nothing.
             return Err(LoadError::BadAddress);
         }
         let mut out = self.fetcher.fetch(&ctx, ask.url);
         if out.elsewhere {
             return Ok(Fetched {
                 seen: Seen::Elsewhere,
+                url: ask.url.to_owned(),
                 ..Fetched::nothing()
             });
         }

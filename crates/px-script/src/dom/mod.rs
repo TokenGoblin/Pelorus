@@ -533,6 +533,8 @@ pub trait Outside: Easel {
     fn leaves(&mut self, _top: NodeId) -> Vec<NodeId> {
         Vec::new()
     }
+    /// Script has said what is to be in a frame, which may be what it had before.
+    fn fills(&mut self, _frame: NodeId) {}
     /// Whether it matches this element.
     fn matches(&mut self, node: NodeId, selector: &str) -> Option<bool>;
     /// The document has changed since it was last asked.
@@ -703,6 +705,8 @@ pub trait Outside: Easel {
     /// Say this to the reader and wait: for a yes, or for what they write, which begins as
     /// what is `given`. `None` is a no, and what there is when nobody could be asked.
     fn ask_reader(&mut self, wants: Wants, text: &str, given: &str) -> Option<String>;
+    /// Ask the network for this, and wait for what comes of it.
+    fn fetch_now(&mut self, asked: Asked) -> Option<Answer>;
     /// The page is to be on paper as it is now, whatever the script does to it next.
     fn keep_sight(&mut self) {}
     fn cookies(&mut self) -> String;

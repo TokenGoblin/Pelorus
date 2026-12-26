@@ -212,6 +212,18 @@ impl HeaderList {
         }
     }
 
+    /// What a server is sent: each name once, as it was first written, since many read
+    /// no more than one of a name.
+    pub fn sent(&self) -> Vec<Header> {
+        let mut out: Vec<Header> = Vec::new();
+        for (name, _) in &self.list {
+            if !out.iter().any(|h| h.0.eq_ignore_ascii_case(name)) {
+                out.extend(self.get(name).map(|value| (name.clone(), value)));
+            }
+        }
+        out
+    }
+
     /// Fetch, "sort and combine".
     pub fn sorted(&self) -> Vec<Header> {
         let mut names: Vec<String> = self.list.iter().map(|h| h.0.to_ascii_lowercase()).collect();

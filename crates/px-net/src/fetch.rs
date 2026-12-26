@@ -170,7 +170,7 @@ pub struct RequestSpec {
     pub path: String,
     /// Extra headers. `Host`, `Connection`, `Content-Length` and
     /// `Transfer-Encoding` are written by this module and refused here.
-    pub headers: Vec<(String, String)>,
+    pub headers: Vec<(String, Vec<u8>)>,
     /// Request body. A non-empty body, or `POST`/`PUT`, writes
     /// `Content-Length`.
     pub body: Vec<u8>,
@@ -300,8 +300,8 @@ pub(crate) fn build_request(
             ));
         }
         if value
-            .bytes()
-            .any(|byte| (byte < 0x20 && byte != b'\t') || byte == 0x7f)
+            .iter()
+            .any(|&byte| (byte < 0x20 && byte != b'\t') || byte == 0x7f)
         {
             return Err(FetchError::BadRequest(
                 "a header value contains a control character",
@@ -309,7 +309,7 @@ pub(crate) fn build_request(
         }
         request.extend_from_slice(name.as_bytes());
         request.extend_from_slice(b": ");
-        request.extend_from_slice(value.as_bytes());
+        request.extend_from_slice(value);
         request.extend_from_slice(b"\r\n");
     }
     if !spec.body.is_empty() || matches!(spec.method.as_str(), "POST" | "PUT") {

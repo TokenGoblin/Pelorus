@@ -13,6 +13,8 @@ pub struct DataUrl {
     /// The media type without parameters, lower case. An address that gives none,
     /// or one that is not `type/subtype`, is `text/plain`, as the Standard says.
     pub essence: String,
+    /// All of it, as a `Content-Type` says it.
+    pub kind: String,
     /// The decoded body.
     pub body: Vec<u8>,
 }
@@ -57,6 +59,7 @@ pub fn decode(url: &str, max_body: usize) -> Option<DataUrl> {
     }
     Some(DataUrl {
         essence: essence(mime),
+        kind: whole(mime),
         body: bytes,
     })
 }
@@ -72,18 +75,39 @@ fn strip_base64_marker(mime: &str) -> Option<&str> {
     mime.get(..at)?.trim_end_matches(' ').strip_suffix(';')
 }
 
+fn is_token(s: &str) -> bool {
+    let of_one = |b| u8::is_ascii_alphanumeric(&b) || b"!#$%&'*+-.^_`|~".contains(&b);
+    !s.is_empty() && s.bytes().all(of_one)
+}
+
 fn essence(mime: &str) -> String {
-    const DEFAULT: &str = "text/plain";
     let e = mime.split(';').next().unwrap_or("").trim();
-    let token = |s: &str| {
-        !s.is_empty()
-            && s.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
-    };
     match e.split_once('/') {
-        Some((t, s)) if token(t) && token(s) => e.to_ascii_lowercase(),
-        _ => DEFAULT.to_string(),
+        Some((t, s)) if is_token(t) && is_token(s) => e.to_ascii_lowercase(),
+        _ => "text/plain".to_string(),
     }
+}
+
+/// The media type with what is said about it. One that has only that is of plain text, and
+/// one that is none at all is that as it once was.
+fn whole(mime: &str) -> String {
+    let (e, rest) = mime.split_once(';').unwrap_or((mime, ""));
+    let is_good = e.trim().split_once('/');
+    let is_good = is_good.is_some_and(|(t, s)| is_token(t) && is_token(s));
+    if !(is_good || mime.starts_with(';')) {
+        return "text/plain;charset=US-ASCII".to_owned();
+    }
+    let mut out = essence(mime);
+    let mut names: Vec<String> = Vec::new();
+    for (name, value) in rest.split(';').filter_map(|p| p.split_once('=')) {
+        let name = name.trim().to_ascii_lowercase();
+        let value = value.trim_end();
+        if is_token(&name) && is_token(value) && !names.contains(&name) {
+            out = format!("{out};{name}={value}");
+            names.push(name);
+        }
+    }
+    out
 }
 
 fn hex(b: u8) -> Option<u8> {
@@ -169,6 +193,22 @@ mod tests {
     fn d(url: &str) -> Option<(String, String)> {
         decode(url, 1000).map(|d| (d.essence, String::from_utf8_lossy(&d.body).into_owned()))
     }
+    #[test]
+    fn all_of_the_type_is_told_as_a_header_says_it() {
+        for (url, kind) in [
+            ("data:,a", "text/plain;charset=US-ASCII"),
+            ("data:;charset=UTF-8,a", "text/plain;charset=UTF-8"),
+            (
+                "data:text/HTML; Charset=utf-8;x;charset=b,a",
+                "text/html;charset=utf-8",
+            ),
+            ("data:image/png;base64,YQ==", "image/png"),
+            ("data:nothing,a", "text/plain;charset=US-ASCII"),
+        ] {
+            assert_eq!(decode(url, 1000).unwrap().kind, kind, "{url}");
+        }
+    }
+
     fn ok(essence: &str, body: &str) -> Option<(String, String)> {
         Some((essence.into(), body.into()))
     }

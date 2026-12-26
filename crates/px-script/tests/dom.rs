@@ -603,7 +603,7 @@ fn a_page_is_told_when_the_reader_comes_back_to_a_place_it_made() {
     p.host.travel(&at("#three"), None, false);
     assert_eq!(
         p.run("said.join()"),
-        "pop {\"n\":1} #one,hash one,hash three"
+        "pop {\"n\":1} #one,hash one,pop null #three,hash three"
     );
     assert_eq!(p.run("String(history.state)"), "null");
 }

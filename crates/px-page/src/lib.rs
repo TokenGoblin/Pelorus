@@ -47,4 +47,5 @@ const _: () = assert!(px_websec::shelf::MAX_NAME_BYTES <= px_ipc::page::MAX_FIND
 
 pub use ahead::Ahead;
 pub use host::{Broken, Host, Local};
-pub use run::{Asker, Question};
+pub use load::MAX_DATA_BYTES;
+pub use run::{Asker, Question, Waiter};

@@ -1466,18 +1466,9 @@ impl<'a> SecureFetcher<'a> {
         }
 
         // 8. headers: author headers, Origin, Referer, Cookie.
-        let mut wire: Vec<(String, String)> = Vec::new();
+        let mut wire: Vec<(String, Vec<u8>)> = Vec::new();
         for h in &state.headers {
-            let Ok(value) = String::from_utf8(h.value.clone()) else {
-                out.deny(
-                    "net::header_encoding",
-                    ViolationKind::Request,
-                    &url,
-                    "a request header value is not UTF-8",
-                );
-                return HopResult::Denied;
-            };
-            wire.push((h.name.clone(), value));
+            wire.push((h.name.clone(), h.value.clone()));
         }
         let policy = self.referrer_policy(ctx, state, &url);
         // Whoever is talked to is always told by whom (WebSockets, "establish a connection").
@@ -1487,10 +1478,10 @@ impl<'a> SecureFetcher<'a> {
             taint
         };
         if let Some(o) = cors::origin_header_value(&creq, named, policy) {
-            wire.push(("Origin".to_string(), o));
+            wire.push(("Origin".to_string(), o.into_bytes()));
         }
         if let Some(r) = referrer::compute(Some(ctx.referrer_url()), policy, &url) {
-            wire.push(("Referer".to_string(), r));
+            wire.push(("Referer".to_string(), r.into_bytes()));
         }
         let send_credentials = ctx.credentials == CredentialsMode::Include
             || (ctx.credentials == CredentialsMode::SameOrigin && taint == Tainting::Basic);
@@ -1509,7 +1500,7 @@ impl<'a> SecureFetcher<'a> {
                     .join("; ")
             };
             if !line.is_empty() {
-                wire.push(("Cookie".to_string(), line));
+                wire.push(("Cookie".to_string(), line.into_bytes()));
             }
             // What a script says there itself goes before (Fetch, "HTTP-network-or-cache").
             let said = wire
@@ -1519,14 +1510,14 @@ impl<'a> SecureFetcher<'a> {
                 .then(|| held(&self.state.doors).pass(&key, &state.method, &target))
                 .flatten();
             if let Some(pass) = pass {
-                wire.push(("Authorization".to_string(), pass.value));
+                wire.push(("Authorization".to_string(), pass.value.into_bytes()));
                 nonce = pass.nonce;
             }
         }
 
         // 9. transport.
         if !wire.iter().any(|(n, _)| n.eq_ignore_ascii_case("accept")) {
-            wire.push(("Accept".to_string(), ctx.destination.accept().to_string()));
+            wire.push(("Accept".to_string(), ctx.destination.accept().into()));
         }
         wire.extend(crate::metadata::headers(ctx, ctx.mode, &out.urls, self.psl));
         if let Some((mouth, protocols)) = &ctx.talk {
@@ -1628,7 +1619,7 @@ impl<'a> SecureFetcher<'a> {
             if let Some(pass) = pass.flatten() {
                 for h in &mut spec.headers {
                     if h.0 == "Authorization" {
-                        h.1.clone_from(&pass.value);
+                        h.1 = pass.value.clone().into_bytes();
                     }
                 }
                 answered = self.answer(ctx, &key, &spec, manner, &early);
@@ -1654,9 +1645,11 @@ impl<'a> SecureFetcher<'a> {
             headers: headers.clone(),
         };
 
-        // A redirect: CORS-check the redirect response, then follow.
+        // A redirect: CORS-check the redirect response, then follow. Whoever wants none of
+        // that is told of one that leads nowhere too.
+        let leads = response.head.header("location");
         if is_redirect_status(status)
-            && let Some(location) = response.head.header("location")
+            && let Some(location) = leads.or((ctx.redirect != RedirectMode::Follow).then_some(""))
         {
             if taint == Tainting::Cors
                 && let Err(e) = cors::validate_response(&creq, taint, &cresp)
@@ -1754,14 +1747,14 @@ impl<'a> SecureFetcher<'a> {
         ctx: &FetchContext,
         state: &HopState,
         (url, key): (&WUrl, &PartitionKey),
-        mut wire: Vec<(String, String)>,
+        mut wire: Vec<(String, Vec<u8>)>,
         (mouth, protocols): (&Arc<Mouth>, &str),
         out: &mut FetchOutcome,
     ) -> HopResult {
         let result = Knock::new(protocols).and_then(|knock| {
             wire.extend(knock.headers());
             // It is packed by an extension, and none is asked for.
-            wire.push(("Accept-Encoding".to_owned(), "identity".to_owned()));
+            wire.push(("Accept-Encoding".to_owned(), b"identity".to_vec()));
             let mut spec = self.spec(ctx, state, &target_of(url), wire);
             spec.talk = Some(Arc::clone(mouth));
             let early = |head: &ResponseHead, _: Place| {
@@ -1830,9 +1823,12 @@ impl<'a> SecureFetcher<'a> {
                 !of_it.iter().any(|o| n.eq_ignore_ascii_case(o))
             });
             more.headers.extend([
-                ("Range".to_owned(), format!("bytes={}-", rest.got)),
-                ("If-Range".to_owned(), rest.mark),
-                ("Accept-Encoding".to_owned(), "identity".to_owned()),
+                (
+                    "Range".to_owned(),
+                    format!("bytes={}-", rest.got).into_bytes(),
+                ),
+                ("If-Range".to_owned(), rest.mark.into_bytes()),
+                ("Accept-Encoding".to_owned(), b"identity".to_vec()),
             ]);
             let all = &self.state.connections;
             match all.request_early(key, &more, self.preload, None) {
@@ -1952,7 +1948,7 @@ impl<'a> SecureFetcher<'a> {
         ctx: &FetchContext,
         state: &HopState,
         target: &str,
-        mut headers: Vec<(String, String)>,
+        mut headers: Vec<(String, Vec<u8>)>,
     ) -> RequestSpec {
         for (name, value) in [
             ("User-Agent", USER_AGENT),
@@ -1960,7 +1956,7 @@ impl<'a> SecureFetcher<'a> {
             ("Accept-Encoding", coding::ACCEPT_ENCODING),
         ] {
             if !headers.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)) {
-                headers.push((name.to_string(), value.to_string()));
+                headers.push((name.to_string(), value.into()));
             }
         }
         RequestSpec {
@@ -2125,17 +2121,14 @@ impl<'a> SecureFetcher<'a> {
         out: &mut FetchOutcome,
     ) -> Option<HopResult> {
         let pre = cors::preflight_request(creq);
-        let mut wire: Vec<(String, String)> = Vec::new();
+        let mut wire: Vec<(String, Vec<u8>)> = Vec::new();
         for h in &pre.headers {
-            wire.push((
-                h.name.clone(),
-                String::from_utf8_lossy(&h.value).into_owned(),
-            ));
+            wire.push((h.name.clone(), h.value.clone()));
         }
-        wire.push(("Origin".to_string(), pre.origin_header.clone()));
+        wire.push(("Origin".to_string(), pre.origin_header.clone().into_bytes()));
         let policy = self.referrer_policy(ctx, state, &creq.url);
         if let Some(r) = referrer::compute(Some(ctx.referrer_url()), policy, &creq.url) {
-            wire.push(("Referer".to_string(), r));
+            wire.push(("Referer".to_string(), r.into_bytes()));
         }
         wire.extend(crate::metadata::headers(
             ctx,

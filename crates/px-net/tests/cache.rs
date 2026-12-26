@@ -33,7 +33,7 @@ const PLAIN: Manner = Manner {
 
 fn spec(path: &str, headers: &[(&str, &str)]) -> RequestSpec {
     let mut s = RequestSpec::get(path);
-    let own = |(n, v): &(&str, &str)| (n.to_string(), v.to_string());
+    let own = |(n, v): &(&str, &str)| (n.to_string(), v.as_bytes().to_vec());
     s.headers = headers.iter().map(own).collect();
     s
 }
@@ -71,7 +71,9 @@ fn word(f: &Found) -> String {
         Found::Nothing => "nothing".to_string(),
         Found::Good(r) => format!("good {}", r.head.status),
         Found::Ask(q) => {
-            let all = q.iter().map(|(n, v)| format!("{n}={v}"));
+            let all = q
+                .iter()
+                .map(|(n, v)| format!("{n}={}", String::from_utf8_lossy(v)));
             format!("ask {}", all.collect::<Vec<_>>().join(" "))
         }
     }

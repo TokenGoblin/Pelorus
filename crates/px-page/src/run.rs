@@ -13,11 +13,11 @@ use px_css::script::Declarations;
 use px_css::scripted::{Keyframe, Scripted};
 use px_dom::form::{Flaw, Kind, Sent, Submission};
 use px_dom::{Node, NodeId};
-use px_ipc::page::PageId;
+use px_ipc::page::{FromPage, Head, Need, PageId};
 use px_layout::geom::{Au, LogicalSize, px};
 use px_script::{
-    Blank, Boxed, Heartbeat, Held, Holds, Host, HostOptions, Keyboard, Limits, Outside, Pace,
-    PageOptions, Pseudo, Sight, Stand, Stride, Wants, Within,
+    Answer, Asked, Blank, Boxed, Heartbeat, Held, Holds, Host, HostOptions, Keyboard, Limits,
+    Outside, Pace, PageOptions, Pseudo, Sight, Stand, Stride, Wants, Within,
 };
 use px_websec::csp::RequestKind;
 use px_websec::names::{LANGUAGE, USER_AGENT};
@@ -25,6 +25,8 @@ use px_websec::names::{LANGUAGE, USER_AGENT};
 use crate::ahead::Ahead;
 use crate::kin::{self, Kin};
 use crate::live::Live;
+use crate::load::{answer_of, data_answer, need_of};
+use crate::page::is_inside;
 use crate::sheets;
 
 /// How many scripts of a page may go on for too long before no more are run. One that does
@@ -39,6 +41,12 @@ pub type Entropy = fn(&mut [u8]) -> bool;
 /// Says something to the reader for a page and waits for what comes of it. Whoever holds the
 /// pages has one, if there is a window that can be asked meanwhile.
 pub type Asker = Arc<dyn Fn(PageId, Question) -> Option<String> + Send + Sync>;
+
+/// Says these for a page, then asks for what it needs, and waits until that is here with what
+/// is known of it. Whoever holds the pages has one, if there is a window that can be asked
+/// meanwhile.
+pub type Waiter =
+    Arc<dyn Fn(PageId, Vec<FromPage>, Need) -> Option<(Option<Head>, Vec<u8>)> + Send + Sync>;
 
 /// What a page says to the reader.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -61,6 +69,8 @@ pub(crate) struct Means {
     pub entropy: Option<Entropy>,
     /// Asks the reader, for this page.
     pub asker: Option<(PageId, Asker)>,
+    /// Waits for the network, for this page.
+    pub waiter: Option<(PageId, Waiter)>,
     /// Watched by whoever ends a script that does not.
     pub heartbeat: Arc<Heartbeat>,
     /// Shows a page further down than it says it is while it is busy.
@@ -1174,6 +1184,10 @@ impl Outside for Around {
         })
     }
 
+    fn fills(&mut self, frame: NodeId) {
+        self.page((), |p| p.told_again(frame));
+    }
+
     fn is_at_once(&mut self, frame: NodeId) -> bool {
         self.page(false, |p| p.is_at_once(frame))
     }
@@ -1223,6 +1237,28 @@ impl Outside for Around {
         ask(*page, question)
     }
 
+    fn fetch_now(&mut self, asked: Asked) -> Option<Answer> {
+        if is_inside(&asked.address) {
+            return self.page(None, |p| data_answer(&p.res, asked.address));
+        }
+        let (page, wait) = self.1.waiter.as_ref()?;
+        let from = self.2.address.as_str();
+        let (before, need) = self.page(None, |p| {
+            let rules = &p.res.rules;
+            if !rules.may_ask(&asked.address, RequestKind::Fetch, from, None, false) {
+                return None;
+            }
+            let mut out = Vec::new();
+            p.tell_cookies(*page, &mut out);
+            let (pieces, need) = need_of(*page, asked)?;
+            out.extend(pieces);
+            Some((out, Need::Fetch(Box::new(need))))
+        })?;
+        let _waits = self.1.heartbeat.rest();
+        let (head, body) = wait(*page, before, need)?;
+        Some(answer_of(head?, body))
+    }
+
     fn worker_at(&mut self, address: &str) -> Option<String> {
         self.page(None, |p| {
             let most = crate::load::MAX_SCRIPT_BYTES;
@@ -1235,6 +1271,23 @@ impl Outside for Around {
     }
 
     fn cookies(&mut self) -> String {
+        // What a script reads that has just set one: scripts look for how far up a domain
+        // they may set them by whether they are there.
+        if let Some((page, wait)) = &self.1.waiter
+            && let Some(before) = self.page(None, |p| {
+                std::mem::take(&mut p.unsure).then(|| {
+                    let mut out = Vec::new();
+                    p.tell_cookies(*page, &mut out);
+                    out
+                })
+            })
+        {
+            let _waits = self.1.heartbeat.rest();
+            let all = wait(*page, before, Need::Cookies);
+            if let Some(all) = all.and_then(|(_, all)| String::from_utf8(all).ok()) {
+                self.page((), |p| p.cookies = all);
+            }
+        }
         self.page(String::new(), |p| p.cookies.clone())
     }
 
@@ -1262,9 +1315,10 @@ impl Outside for Around {
 
 impl Live {
     /// Set a cookie as a script does. Whoever keeps them decides whether it is one, and
-    /// says what there is then ([`px_ipc::page::ToPage::Cookies`]); until it has, a
-    /// script reads back what it wrote.
+    /// says what there is then ([`px_ipc::page::ToPage::Cookies`]). A script that reads
+    /// them before that has it asked, or where that cannot be reads back what it wrote.
     fn set_cookie(&mut self, cookie: &str) {
+        self.unsure = true;
         self.set.push(cookie.to_owned());
         let mut parts = cookie.split(';');
         let (name, value) = match parts.next().unwrap_or_default().split_once('=') {

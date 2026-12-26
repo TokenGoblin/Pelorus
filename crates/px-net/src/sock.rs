@@ -138,15 +138,18 @@ impl Knock {
         })
     }
 
-    pub(crate) fn headers(&self) -> Vec<(String, String)> {
+    pub(crate) fn headers(&self) -> Vec<(String, Vec<u8>)> {
         let mut all = vec![
-            ("Upgrade".to_owned(), "websocket".to_owned()),
-            ("Sec-WebSocket-Key".to_owned(), self.key.clone()),
-            ("Sec-WebSocket-Version".to_owned(), "13".to_owned()),
+            ("Upgrade".to_owned(), b"websocket".to_vec()),
+            (
+                "Sec-WebSocket-Key".to_owned(),
+                self.key.clone().into_bytes(),
+            ),
+            ("Sec-WebSocket-Version".to_owned(), b"13".to_vec()),
         ];
         if !self.protocols.is_empty() {
             let said = self.protocols.join(", ");
-            all.push(("Sec-WebSocket-Protocol".to_owned(), said));
+            all.push(("Sec-WebSocket-Protocol".to_owned(), said.into_bytes()));
         }
         all
     }

@@ -266,12 +266,12 @@ impl Table {
     }
 
     /// The number of a header, and whether it has the value too.
-    fn find(&self, name: &str, value: &str) -> Option<(usize, bool)> {
+    fn find(&self, name: &str, value: Option<&str>) -> Option<(usize, bool)> {
         let own = self.entries.iter().map(|(n, v)| (n.as_str(), v.as_str()));
         let mut named = None;
         for (i, (n, v)) in KNOWN.iter().copied().chain(own).enumerate() {
             if n == name {
-                if v == value {
+                if Some(v) == value {
                     return Some((i + 1, true));
                 }
                 named = named.or(Some((i + 1, false)));
@@ -424,13 +424,19 @@ impl Encoder {
         }
     }
 
-    pub fn write<'a>(&mut self, headers: impl Iterator<Item = (&'a str, &'a str)>) -> Vec<u8> {
+    pub fn write<'a, V: AsRef<[u8]>>(
+        &mut self,
+        headers: impl Iterator<Item = (&'a str, V)>,
+    ) -> Vec<u8> {
         let mut out = Vec::new();
         if std::mem::take(&mut self.resized) {
             number(self.table.most, 5, 0x20, &mut out);
         }
         for (name, value) in headers {
-            let found = self.table.find(name, value);
+            let value = value.as_ref();
+            // One in an old writing is not remembered, since what is kept here is text.
+            let known = std::str::from_utf8(value).ok();
+            let found = self.table.find(name, known);
             if let Some((index, true)) = found.filter(|_| !is_secret(name)) {
                 number(index, 7, 0x80, &mut out);
                 continue;
@@ -438,14 +444,14 @@ impl Encoder {
             let index = found.map_or(0, |(i, _)| i);
             if is_secret(name) {
                 number(index, 4, 0x10, &mut out);
-            } else if comes_again(name) {
+            } else if let Some(known) = known.filter(|_| comes_again(name)) {
                 number(index, 6, 0x40, &mut out);
-                self.table.add(name.to_owned(), value.to_owned());
+                self.table.add(name.to_owned(), known.to_owned());
             } else {
                 number(index, 4, 0, &mut out);
             }
             if index == 0 {
-                text(name, &mut out);
+                text(name.as_bytes(), &mut out);
             }
             text(value, &mut out);
         }
@@ -468,14 +474,14 @@ fn number(n: usize, bits: u32, first: u8, out: &mut Vec<u8>) {
     out.push(rest as u8);
 }
 
-fn text(s: &str, out: &mut Vec<u8>) {
-    let packed = packed_len(s.as_bytes());
+fn text(s: &[u8], out: &mut Vec<u8>) {
+    let packed = packed_len(s);
     if packed < s.len() {
         number(packed, 7, 0x80, out);
-        pack(s.as_bytes(), out);
+        pack(s, out);
     } else {
         number(s.len(), 7, 0, out);
-        out.extend_from_slice(s.as_bytes());
+        out.extend_from_slice(s);
     }
 }
 
@@ -571,6 +577,15 @@ mod tests {
         }
         assert!(sizes[1] < sizes[0] / 2 && sizes[1] == sizes[2], "{sizes:?}");
         assert!(d.0.entries.iter().all(|(n, _)| !is_secret(n)));
+        // What is no text is said each time, and remembered by nobody.
+        let odd = [("x-odd", &b"Z\xfcrich"[..])];
+        let before = e.table.entries.len();
+        for _ in 0..2 {
+            let block = e.write(odd.into_iter());
+            let back = d.read(&block, 1 << 16).unwrap();
+            assert_eq!(back, [("x-odd".to_owned(), "Z\u{fc}rich".to_owned())]);
+        }
+        assert_eq!(e.table.entries.len(), before);
         // The server wants to remember nothing: it is told, and nothing is counted on.
         e.resize(0);
         let block = e.write(all.into_iter());

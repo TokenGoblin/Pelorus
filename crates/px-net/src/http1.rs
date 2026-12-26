@@ -264,6 +264,9 @@ pub fn parse_response_head(bytes: &[u8]) -> Result<(ResponseHead, usize), Http1E
     let framing = determine_framing(status, &headers)?;
     let has = |name: &str| headers.iter().any(|h| h.name == name);
     odd |= has("transfer-encoding") && (has("content-length") || framing != Framing::Chunked);
+    // A server that says so may well send a body that nobody reads.
+    let of_none = |h: &Header| h.name == "content-length" && h.value.trim() != "0";
+    odd |= status == 204 && headers.iter().any(of_none);
     let close = headers
         .iter()
         .filter(|h| h.name == "connection")
@@ -622,6 +625,7 @@ mod tests {
                 Framing::Empty,
                 "status {status} must carry no body"
             );
+            assert_eq!(parsed.persistent, status != 204, "{status}");
         }
     }
 

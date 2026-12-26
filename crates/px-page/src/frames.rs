@@ -50,6 +50,8 @@ pub(crate) struct Frames {
     own: HashSet<NodeId>,
     /// Those with nothing in them that have been told so already.
     told: HashSet<NodeId>,
+    /// Those for which script has said anew what is in them.
+    again: HashSet<NodeId>,
     /// Those that were taken out of the page, though what they were for may be in it again.
     gone: Vec<FrameNo>,
 }
@@ -169,6 +171,15 @@ impl Live {
         new
     }
 
+    /// Script has said what is to be in a frame. It goes there also when that is where it is
+    /// (HTML, "process the iframe attributes"): some begin a frame anew by that.
+    pub fn told_again(&mut self, node: NodeId) {
+        if self.frames.number_of(node).is_some() {
+            self.frames.again.insert(node);
+            self.frames_old = true;
+        }
+    }
+
     /// An element is taken out of the page, and with it what is in the frames in it: one that
     /// is put in again begins anew (HTML, "destroy a child navigable"). Returns which they are.
     pub fn leaves(&mut self, top: NodeId) -> Vec<NodeId> {
@@ -227,6 +238,7 @@ impl Live {
         });
         frames.own.retain(|n| now.contains(n));
         frames.told.retain(|n| now.contains(n));
+        let again = std::mem::take(&mut frames.again);
         let mut told = Vec::new();
         for node in now {
             let mut said = said_of(&arena, node, &self.res);
@@ -251,6 +263,7 @@ impl Live {
             let had = frames.all.get(&no);
             if let Some(had) = had
                 && had.said.inside == said.inside
+                && (nothing || !again.contains(&node))
             {
                 if let Some(n) = frames.all.get_mut(&no) {
                     n.said = said;

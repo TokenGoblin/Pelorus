@@ -307,3 +307,78 @@ fn click(s: &mut Shell, x: i32, y: i32) {
         s.handle(&mut Nobody, Event::Pointer(at));
     }
 }
+
+/// Scripts look for how far up a domain they may set a cookie by whether it is there then,
+/// and one that is not kept is not.
+#[test]
+fn sandbox_framed_a_script_reads_the_cookies_that_there_are() {
+    if !can_sandbox() {
+        return;
+    }
+    let own = site(|_| {
+        "<!doctype html><script>document.cookie = 'a=1';\
+         document.cookie = 'b=2; domain=com'; document.cookie = '__Host-c=3';\
+         const was = document.cookie; document.cookie = 'a=; max-age=0';\
+         document.cookie = 'd=4'; document.title = was + '|' + document.cookie</script>"
+            .into()
+    });
+    let (mut s, _) = open(&own);
+    until(&mut s, "it is told", |s| s.tab_titles() == ["a=1|d=4"]);
+}
+
+/// A script may have its answer before it goes on (ADR 136). The window goes on meanwhile,
+/// and so does a page of another site; one that is stopped goes on without.
+#[test]
+fn sandbox_framed_a_script_waits_for_the_network_and_the_window_does_not() {
+    if !can_sandbox() {
+        return;
+    }
+    let (go, may_go) = std::sync::mpsc::channel::<()>();
+    let may_go = Mutex::new(may_go);
+    let own = site(move |path| match path {
+        "/" => "<!doctype html><title>first</title><script>setTimeout(() => {\
+                document.cookie = 'a=1'; const said = [];\
+                const ask = at => {\
+                  const x = new XMLHttpRequest(); x.open('GET', at, false);\
+                  x.onreadystatechange = () => said.push(x.readyState);\
+                  x.onload = () => said.push('load'); x.onloadend = () => said.push('end');\
+                  try { x.send(); return x.status + x.responseText }\
+                  catch (e) { return e.name + x.readyState + x.status }\
+                };\
+                const was = [ask('/slow'), ask('data:,b'), ask('http://127.0.0.1:1/')];\
+                document.title = was + ' ' + said\
+                }, 300)</script>"
+            .into(),
+        "/slow" => {
+            let _ = may_go.lock().unwrap().recv();
+            "a".into()
+        }
+        _ => String::new(),
+    });
+    let ticks = site(|_| {
+        "<!doctype html><title>0</title><script>let n = 0;\
+         setInterval(() => document.title = ++n, 20)</script>"
+            .into()
+    });
+    let (mut s, _) = open(&ticks);
+    s.open_tab(Target::web(&own));
+    until(&mut s, "it is there", |s| s.tab_titles()[1] == "first");
+    let count = |s: &Shell| s.tab_titles()[0].parse::<u32>().unwrap_or(0);
+    let before = count(&s);
+    until(&mut s, "the other waits too", |s| count(s) > before + 3);
+    assert_eq!(s.tab_titles()[1], "first");
+    go.send(()).unwrap();
+    until(&mut s, "it has its answer", |s| {
+        s.tab_titles()[1] == "200a,200b,NetworkError40 4,load,end,4,load,end"
+    });
+
+    // Stopping it is a no to what it waits for.
+    s.apply(px_ui::input::AppRequest::Reload);
+    until(&mut s, "it loads again", |s| s.tab_titles()[1] == "first");
+    let before = count(&s);
+    until(&mut s, "the other waits too", |s| count(s) > before + 3);
+    s.apply(px_ui::input::AppRequest::Stop);
+    until(&mut s, "it goes without", |s| {
+        s.tab_titles()[1] == "NetworkError40,200b,NetworkError40 4,load,end"
+    });
+}
