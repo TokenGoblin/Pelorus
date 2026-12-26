@@ -1469,7 +1469,6 @@ sites showed, none of it fixed here:
 - **Cookies are kept or not, all of them (ADR 054).** Off in Settings forgets everything;
   forgetting one site, or keeping only some, has no control yet. The file is not
   encrypted, which the switch says (Phase 19 has that ADR; change the words with it).
-- A cookie without a name (`Set-Cookie: value`) is refused, which RFC 6265bis keeps.
 - Cookies come back in the store's order, not the order they were set in, which decides
   the order of equal paths in a `Cookie` header.
 - HTTP/2 (ADR 088): a page's priorities (`fetchpriority`) are not passed on, a server that

@@ -1452,7 +1452,7 @@ impl<'a> SecureFetcher<'a> {
                 let jar = self.state.jar_for(self.psl, &key);
                 jar.cookies_for(&key, url.path(), from)
                     .iter()
-                    .map(|c| format!("{}={}", c.name, c.value))
+                    .map(|c| c.pair())
                     .collect::<Vec<_>>()
                     .join("; ")
             };
@@ -1875,6 +1875,8 @@ impl<'a> SecureFetcher<'a> {
             Asker::SameSite
         } else if nav && matches!(method, "GET" | "HEAD") {
             Asker::Link
+        } else if nav {
+            Asker::Form
         } else {
             Asker::Elsewhere
         }

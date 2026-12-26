@@ -161,10 +161,10 @@ fn net_cookie_max_age_zero_deletes_a_stored_cookie() {
 // ---- name=value parsing -------------------------------------------------
 
 #[test]
-fn net_cookie_requires_a_name_and_an_equals_sign() {
+fn net_cookie_requires_a_name_or_a_value() {
     let psl = psl().expect("psl");
     let from = origin("example.com").expect("origin");
-    for header in ["", "novalue", "=value", " =value", ";", "; Secure", "  "] {
+    for header in ["", "=", " = ", ";", "; Secure", "  "] {
         assert_eq!(
             parse(&psl, &from, header),
             Err(Rejected::Malformed),
@@ -272,9 +272,12 @@ fn net_cookie_without_domain_is_host_only() {
 fn net_cookie_domain_attribute_covers_subdomains_on_label_boundaries() {
     let psl = psl().expect("psl");
     let from = origin("www.example.com").expect("origin");
-    let cookie = parse(&psl, &from, "a=1; Domain=.Example.COM.").expect("cookie");
+    let cookie = parse(&psl, &from, "a=1; Domain=.Example.COM").expect("cookie");
     assert!(!cookie.host_only);
-    assert_eq!(cookie.domain, "example.com", "dots stripped, lowercased");
+    assert_eq!(
+        cookie.domain, "example.com",
+        "the first dot stripped, lowercased"
+    );
     assert!(cookie.matches_host("example.com"));
     assert!(cookie.matches_host("a.b.example.com"));
     assert!(!cookie.matches_host("notexample.com"));
@@ -287,10 +290,17 @@ fn net_cookie_domain_attribute_covers_subdomains_on_label_boundaries() {
 fn net_cookie_empty_domain_attribute_stays_with_the_host() {
     let psl = psl().expect("psl");
     let from = origin("example.com").expect("origin");
-    for d in ["", ".", "..."] {
+    for d in ["", "."] {
         let cookie = parse(&psl, &from, &format!("a=1; Domain={d}")).expect(d);
         assert!(cookie.host_only, "{d}");
         assert_eq!(cookie.domain, "example.com");
+    }
+    // One dot in front is left off, and nothing else is guessed at (6265bis 5.6.3).
+    for d in ["...", "..example.com", "example.com."] {
+        assert!(
+            parse(&psl, &from, &format!("a=1; Domain={d}")).is_err(),
+            "{d}"
+        );
     }
 }
 

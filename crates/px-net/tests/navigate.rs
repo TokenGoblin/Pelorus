@@ -206,10 +206,11 @@ fn same_site_decides_what_another_site_can_use() {
     )]);
     s.typed("http://bank.test/in");
     let evil = s.typed("http://evil.test/page?q=1");
-    // A form from elsewhere brings nothing that says who the visitor is.
+    // A form from elsewhere brings nothing of which the bank said what it wants. What it did
+    // not speak of comes along for two minutes (ADR 054).
     s.go(&form(&evil, "http://bank.test/pay", "to=evil"))
         .unwrap();
-    assert_eq!(s.last().header("cookie"), None);
+    assert_eq!(s.last().header("cookie"), Some("d=1"));
     assert_eq!(s.last().header("origin"), Some("http://evil.test"));
     assert_eq!(s.last().header("referer"), Some("http://evil.test/"));
     // A link from elsewhere finds the visitor signed in, but not what is strict.

@@ -12,7 +12,7 @@
 //! Both fail silently when they fail. Nothing errors, nothing looks wrong, and
 //! the user has no way to notice.
 
-use px_net::cookie::{Jar, Rejected, parse};
+use px_net::cookie::{Asker, Jar, Rejected, parse};
 use px_net::partition::{Origin, PartitionKey};
 use px_net::psl::PublicSuffixList;
 
@@ -153,6 +153,62 @@ fn cookies_respect_samesite_on_cross_site_requests() {
     assert_eq!(cross, ["none"], "only SameSite=None crosses");
 }
 
+/// A bank gives the reader back to the shop with a form that is sent there, and so does who one
+/// signs in with. The shop has to know them again by a cookie of which it said nothing.
+#[test]
+fn a_form_of_another_site_brings_what_nobody_spoke_of_and_is_new() {
+    let psl = psl().expect("list");
+    let site = key(&psl, "shop.example", "shop.example").expect("key");
+    let mut jar = Jar::new();
+    for header in [
+        "cart=1",
+        "odd=1; SameSite=Whatever",
+        "lax=1; SameSite=Lax",
+        "strict=1; SameSite=Strict",
+        "none=1; SameSite=None; Secure",
+    ] {
+        jar.store(&psl, &site, header).expect("stored");
+    }
+    let sent = |jar: &Jar, from: Asker| -> Vec<String> {
+        let all = jar.cookies_for(&site, "/", from);
+        all.iter().map(|c| c.name.clone()).collect()
+    };
+    assert_eq!(sent(&jar, Asker::Form), ["cart", "odd", "none"]);
+    assert_eq!(sent(&jar, Asker::Link), ["cart", "odd", "lax", "none"]);
+    assert_eq!(sent(&jar, Asker::Elsewhere), ["none"]);
+    // For two minutes, and no longer.
+    let from = origin("shop.example").expect("an origin");
+    let cookie = parse(&psl, &from, "cart=1").expect("a cookie");
+    let left = cookie.fresh_until.expect("a time") - std::time::Instant::now();
+    assert!(left.as_secs() >= 118 && left.as_secs() <= 120);
+    for said in ["a=1; SameSite=Lax", "a=1; SameSite=Strict"] {
+        assert_eq!(
+            parse(&psl, &from, said).expect("a cookie").fresh_until,
+            None
+        );
+    }
+}
+
+#[test]
+fn a_cookie_without_a_name_is_its_value() {
+    let psl = psl().expect("list");
+    let site = key(&psl, "shop.example", "shop.example").expect("key");
+    let mut jar = Jar::new();
+    jar.store(&psl, &site, "alone; Path=/").expect("stored");
+    jar.store(&psl, &site, "a=b").expect("stored");
+    assert_eq!(jar.for_script(&site, "/"), "alone; a=b");
+    jar.store(&psl, &site, "=another").expect("stored");
+    assert_eq!(jar.for_script(&site, "/"), "another; a=b");
+    // It would be read as one with a name that it did not earn.
+    for bad in ["", "=", " ; Path=/", "__Host-ab", "=__secure-x=1"] {
+        assert_eq!(
+            jar.store(&psl, &site, bad),
+            Err(Rejected::Malformed),
+            "{bad}"
+        );
+    }
+}
+
 /// The cookie prefixes are the only integrity mechanism cookies have. A
 /// browser that does not enforce them makes them worse than absent, because a
 /// site relying on one believes it is protected.
@@ -166,6 +222,13 @@ fn cookies_enforce_the_name_prefixes() {
         Err(Rejected::PrefixViolation(_))
     ));
     assert!(parse(&psl, &from, "__Secure-a=1; Secure").is_ok());
+    for header in ["__secure-a=1", "__HOST-a=1; Secure"] {
+        let said = parse(&psl, &from, header);
+        assert!(
+            matches!(said, Err(Rejected::PrefixViolation(_))),
+            "{header}"
+        );
+    }
 
     // __Host- additionally forbids Domain and requires Path=/.
     assert!(matches!(
@@ -194,7 +257,6 @@ fn an_attribute_that_says_nothing_drops_no_other() {
     assert!(cookie.secure && cookie.http_only && cookie.host_only);
     assert_eq!(cookie.same_site, px_net::cookie::SameSite::Lax);
     assert_eq!((cookie.path.as_str(), cookie.expires_at), ("/", None));
-    assert_eq!(parse(&psl, &from, "novalue"), Err(Rejected::Malformed));
 }
 
 /// Host matching is label-wise. `notexample.com` ends with `example.com` as a

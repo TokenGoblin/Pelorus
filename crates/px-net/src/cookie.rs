@@ -139,6 +139,9 @@ pub struct Cookie {
     pub http_only: bool,
     /// Cross-site sending rule.
     pub same_site: SameSite,
+    /// Until when a form on another site may send it, where its site has not said what it wants
+    /// ([`Asker::Form`]).
+    pub fresh_until: Option<Instant>,
     /// When it expires, if it is not a session cookie.
     pub expires_at: Option<Instant>,
 }
@@ -166,10 +169,24 @@ impl Cookie {
         self.path.ends_with('/') || rest.starts_with('/')
     }
 
+    /// As it is sent: `name=value`, or the value of one without a name.
+    #[must_use]
+    pub fn pair(&self) -> String {
+        if self.name.is_empty() {
+            self.value.clone()
+        } else {
+            format!("{}={}", self.name, self.value)
+        }
+    }
+
     fn is_expired(&self, now: Instant) -> bool {
         self.expires_at.is_some_and(|at| at <= now)
     }
 }
+
+/// How long a cookie whose site did not say who may send it goes along with a form of another
+/// site. Chromium's figure: long enough to pay at one's bank, or to sign in elsewhere.
+const FRESH: Duration = Duration::from_secs(120);
 
 /// Whether `host` is a subdomain of `domain`, by whole labels.
 fn is_under(host: &str, domain: &str) -> bool {
@@ -186,6 +203,9 @@ pub enum Asker {
     /// A link on another site that is taken there: the page changes, and the request
     /// asks for nothing to be done (`GET`).
     Link,
+    /// A form on another site that is sent there and brings the reader along: how a bank, or
+    /// somebody one signs in with, gives the reader back to a shop.
+    Form,
     /// Another site, in any other way.
     Elsewhere,
 }
@@ -328,7 +348,11 @@ impl Jar {
             .filter(|cookie| !cookie.secure || origin.is_secure())
             .filter(|cookie| match cookie.same_site {
                 SameSite::None => true,
-                SameSite::Lax => from != Asker::Elsewhere,
+                SameSite::Lax => match from {
+                    Asker::SameSite | Asker::Link => true,
+                    Asker::Form => cookie.fresh_until.is_some_and(|until| now < until),
+                    Asker::Elsewhere => false,
+                },
                 SameSite::Strict => from == Asker::SameSite,
             })
             .collect();
@@ -345,7 +369,7 @@ impl Jar {
         self.cookies_for(key, path, Asker::SameSite)
             .into_iter()
             .filter(|c| !c.http_only)
-            .map(|c| format!("{}={}", c.name, c.value))
+            .map(Cookie::pair)
             .collect::<Vec<_>>()
             .join("; ")
     }
@@ -433,10 +457,16 @@ pub fn parse_at(
     }
     let mut parts = header.split(';');
     let pair = parts.next().unwrap_or_default();
-    let (name, value) = pair.split_once('=').ok_or(Rejected::Malformed)?;
+    // Without a `=` all of it is the value of one that has no name.
+    let (name, value) = pair.split_once('=').unwrap_or(("", pair));
     let name = name.trim().to_owned();
     let value = value.trim().to_owned();
-    if name.is_empty() {
+    let promises = |text: &str| {
+        let text = text.to_ascii_lowercase();
+        text.starts_with("__secure-") || text.starts_with("__host-")
+    };
+    // It is sent as its value alone, which must not read like one with a name that promises.
+    if name.is_empty() && (value.is_empty() || promises(&value)) {
         return Err(Rejected::Malformed);
     }
     if name.len().saturating_add(value.len()) > MAX_COOKIE_BYTES {
@@ -448,6 +478,7 @@ pub fn parse_at(
     let mut secure = false;
     let mut http_only = false;
     let mut same_site = SameSite::Lax;
+    let mut said = false;
     let mut max_age: Option<i64> = None;
     let mut expires: Option<i64> = None;
 
@@ -466,21 +497,21 @@ pub fn parse_at(
 
         match key.as_str() {
             "domain" => {
-                let host = val
-                    .trim_start_matches('.')
-                    .trim_end_matches('.')
-                    .to_ascii_lowercase();
+                let host = val.strip_prefix('.').unwrap_or(val).to_ascii_lowercase();
                 domain = Some(host).filter(|h| !h.is_empty());
             }
             "path" => path = Some(val.to_owned()).filter(|p| p.starts_with('/')),
             "secure" => secure = true,
             "httponly" => http_only = true,
             "samesite" => {
-                same_site = match val.to_ascii_lowercase().as_str() {
-                    "strict" => SameSite::Strict,
-                    "none" => SameSite::None,
-                    _ => SameSite::Lax,
-                }
+                let known = match val.to_ascii_lowercase().as_str() {
+                    "strict" => Some(SameSite::Strict),
+                    "none" => Some(SameSite::None),
+                    "lax" => Some(SameSite::Lax),
+                    _ => None,
+                };
+                said = known.is_some();
+                same_site = known.unwrap_or(SameSite::Lax);
             }
             "max-age" => {
                 let (sign, digits) = match val.strip_prefix('-') {
@@ -510,12 +541,14 @@ pub fn parse_at(
     // Cookie name prefixes, which are the only integrity mechanism cookies
     // have. A browser that does not enforce them makes them worse than absent,
     // because a site relying on one believes it is protected.
-    if name.starts_with("__Secure-") && !secure {
+    // Whatever the case: who reads them on the other side may not look at it.
+    let prefix = name.to_ascii_lowercase();
+    if prefix.starts_with("__secure-") && !secure {
         return Err(Rejected::PrefixViolation(
             "a __Secure- cookie must set Secure",
         ));
     }
-    if name.starts_with("__Host-") {
+    if prefix.starts_with("__host-") {
         if !secure {
             return Err(Rejected::PrefixViolation(
                 "a __Host- cookie must set Secure",
@@ -581,6 +614,7 @@ pub fn parse_at(
         secure,
         http_only,
         same_site,
+        fresh_until: (!said).then(|| Instant::now() + FRESH),
         expires_at,
     })
 }
