@@ -61,6 +61,10 @@ pub(crate) fn names(p: &mut Page) -> Vec<String> {
         let mut all = vec!["cssFloat".to_owned()];
         for property in p.outside.properties() {
             let name = script_name(&property);
+            // One with a dash in front has a name in both cases (CSSOM, "webkit-cased").
+            if let Some(rest) = name.strip_prefix("webkit") {
+                all.push(format!("Webkit{rest}"));
+            }
             if name != property {
                 all.push(name);
             }

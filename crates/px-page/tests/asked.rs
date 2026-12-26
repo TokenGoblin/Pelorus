@@ -208,3 +208,23 @@ fn a_drawing_without_a_shape_is_as_wide_as_it_says() {
     );
     assert_eq!(out, "40 150|40 20|40 8|40 90");
 }
+
+/// A page asks for a property by its name in script to learn whether there is one.
+#[test]
+fn a_property_with_a_prefix_has_a_name_in_both_cases() {
+    let out = said(
+        "p { scroll-margin: 1px 2px }",
+        "<p>x</p>",
+        "const s = $('p').style;\
+         say(['WebkitAppearance', 'webkitAppearance', '-webkit-appearance', 'appearance',\
+              'WebkitTransform', 'scrollMargin', 'pageBreakInside', 'MozAppearance', 'Appearance',\
+              'WebkitNothing'].filter(n => n in s).length, typeof s.WebkitTransform);\
+         s.WebkitTextStroke = '1px red'; s.textWrap = 'balance';\
+         say(s.webkitTextStroke, s.textWrap, css($('p'), 'scrollMargin'));\
+         s.WebkitTextStroke = ''; say(s.cssText)",
+    );
+    assert_eq!(
+        out,
+        "7|string|1px red|balance|1px 2px|text-wrap-mode: wrap; text-wrap-style: balance;"
+    );
+}
