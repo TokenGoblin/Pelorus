@@ -116,6 +116,8 @@ jobs:
           - { target: xpath_eval, shard: 1 }
           # XML from a page: icons, feeds, answers.
           - { target: xml_read, shard: 1 }
+          # ADR 133: what a name server answers.
+          - { target: dns_answer, shard: 1 }
           # ADR 053: gzip, zlib, DEFLATE and Brotli from servers, fonts and pictures.
           - { target: decompress, shard: 1 }
           # Phase 11: arbitrary IDL text through parse, resolve, lower and emit.

@@ -85,10 +85,11 @@ use std::time::{Duration, Instant};
 
 use px_websec::cors::{self, CredentialsMode, RequestMode, Tainting};
 use px_websec::csp::{self, CspUrl, PolicySet};
-use px_websec::origin::{self as wsorigin, Origin as WOrigin, Url as WUrl};
+use px_websec::origin::{self as wsorigin, Host, Origin as WOrigin, Url as WUrl};
 use px_websec::referrer::{self, ReferrerPolicy};
 use px_websec::{coop, frame, mixed, sri};
 
+use crate::alias::{self, Aliases, Behind};
 use crate::cache::{Cache, CacheMode, Found, Manner};
 use crate::coding;
 use crate::cookie::{Asker, Cookie, Jar};
@@ -695,6 +696,8 @@ pub struct State {
     doors: Mutex<Doors>,
     /// Hosts that were asked over `https` and are only there over `http`.
     plain: Mutex<BTreeSet<String>>,
+    /// What hosts of a site are only another name for.
+    aliases: Aliases,
     started: Instant,
 }
 
@@ -761,6 +764,7 @@ impl State {
             blocking: Mutex::default(),
             doors: Mutex::default(),
             plain: Mutex::default(),
+            aliases: Aliases::default(),
             started: Instant::now(),
         }
     }
@@ -843,6 +847,7 @@ impl State {
             *jar = Jar::new();
             // A validator tells a server who it is as well as a cookie does.
             held(&self.cache).clear();
+            self.aliases.clear();
         }
         *held(&self.keep) = keep;
     }
@@ -949,6 +954,9 @@ pub struct SecureFetcher<'a> {
     /// Test-only: connect every request here instead of resolving its host.
     #[cfg(feature = "testing")]
     pub connect_to: Option<std::net::SocketAddr>,
+    /// Test-only: what a host is another name for, while `connect_to` says where all of them are.
+    #[cfg(feature = "testing")]
+    pub told_names: Option<fn(&str) -> Vec<String>>,
 }
 
 /// State carried between hops of one fetch.
@@ -1056,6 +1064,8 @@ impl<'a> SecureFetcher<'a> {
             hurry: None,
             #[cfg(feature = "testing")]
             connect_to: None,
+            #[cfg(feature = "testing")]
+            told_names: None,
         }
     }
 
@@ -1154,6 +1164,48 @@ impl<'a> SecureFetcher<'a> {
     fn rules(&self, page: &WOrigin) -> Option<Arc<Known>> {
         let host = page.host()?.serialize();
         self.state.rules_for(&site_of(self.psl, &host))
+    }
+
+    /// Whether what is at `url` is there to follow the reader: by its address, or by whose
+    /// host it is where the site only gave that a name of its own (ADR 133).
+    fn follows(&self, rules: &Known, ctx: &FetchContext, url: &WUrl) -> bool {
+        let (page, kind) = (&ctx.top_level, ctx.destination.block_type());
+        if rules.refuses(page, url, kind, self.psl) {
+            return true;
+        }
+        let Some((site, host)) = self.own_host_apart(page, url) else {
+            return false;
+        };
+        let behind = self.state.aliases.of(&site, &host, |open| {
+            // A test that says where to connect has names that nobody else knows.
+            #[cfg(feature = "testing")]
+            if self.connect_to.is_some() {
+                let told = self.told_names.map(|told| told(&host)).unwrap_or_default();
+                return Behind::Names(told.into());
+            }
+            alias::from_the_system(&host, open)
+        });
+        match behind {
+            Behind::Names(names) => rules.refuses_behind(page, url, kind, &names, self.psl),
+            Behind::NoAnswer => false,
+            Behind::Unclear => true,
+        }
+    }
+
+    /// The site and the host of `url` when it is of the site of `page` and not the host that the
+    /// page is on. Another site's is judged by the name it goes by, and the page's own is the
+    /// site. Names that no name server is to be asked for have none (RFC 6761, 6762, 7686).
+    fn own_host_apart(&self, page: &WOrigin, url: &WUrl) -> Option<(String, String)> {
+        let name = |h: &Host| {
+            let name = matches!(h, Host::Domain(_)).then(|| h.serialize())?;
+            Some(name.strip_suffix('.').unwrap_or(&name).to_string())
+        };
+        let (here, there) = (page.host().and_then(name)?, url.host().and_then(name)?);
+        let site = self.psl.registrable_domain(&there)?;
+        let last = there.rsplit('.').next().unwrap_or_default();
+        let is_private = ["localhost", "local", "onion", "invalid"].contains(&last);
+        let is_apart = here != there && there != site && !is_private;
+        (is_apart && self.psl.registrable_domain(&here)? == site).then_some((site, there))
     }
 
     /// Where a navigation goes, without what was put in the address to follow the reader
@@ -1339,7 +1391,7 @@ impl<'a> SecureFetcher<'a> {
         // Trackers, wherever in a chain of redirects they are.
         if ctx.destination != Destination::Navigation
             && let Some(rules) = self.rules(&ctx.top_level)
-            && rules.refuses(&ctx.top_level, &url, ctx.destination.block_type(), self.psl)
+            && self.follows(&rules, ctx, &url)
         {
             out.deny(
                 "block::known",

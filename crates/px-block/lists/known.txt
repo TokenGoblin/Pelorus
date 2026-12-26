@@ -259,3 +259,13 @@
 ||lytics.io^$third-party
 ||rudderlabs.com^$third-party
 ||hightouch-events.com^$third-party
+
+! Those that mostly go by a name of the site's own, which leads to one of these (ADR 133)
+||at-o.net^$third-party
+||dnsdelegation.io^$third-party
+||affex.org^$third-party
+||wizaly.com^$third-party
+||commander1.com^$third-party
+||webtrekk.net^$third-party
+||wt-eu02.net^$third-party
+||adobedc.net^$third-party

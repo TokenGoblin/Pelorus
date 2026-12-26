@@ -4,7 +4,9 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use px_net::dns::{Address, DnsError, MAX_MESSAGE_BYTES, RecordType, build_query, parse_response};
+use px_net::dns::{
+    Address, DnsError, MAX_MESSAGE_BYTES, RecordType, build_query, parse_aliases, parse_response,
+};
 use px_net::partition::{Origin, PartitionKey};
 use px_net::psl::PublicSuffixList;
 use px_net::resolver::{Cache, ResolveError, parse_providers, resolve_system};
@@ -159,6 +161,36 @@ fn net_dns_a_cname_in_the_answer_chain_is_skipped_not_fatal() {
         parse_response(&msg, "example.com", RecordType::A),
         Ok(vec![Address::V4(Ipv4Addr::new(10, 0, 0, 9))])
     );
+}
+
+#[test]
+fn net_dns_the_names_behind_a_name_are_read_in_order() {
+    // The second is written with a pointer into the question, as servers write them.
+    let msg = response(
+        "m.shop.example",
+        1,
+        &[
+            record(5, &wire_name("shop.tracker.example")),
+            record(5, &[1, b'x', 0xc0, 0x0e]),
+            record(1, &[10, 0, 0, 9]),
+        ],
+    );
+    assert_eq!(
+        parse_aliases(&msg, "M.shop.example"),
+        Ok(vec!["shop.tracker.example".into(), "x.shop.example".into()])
+    );
+    assert_eq!(
+        parse_aliases(&msg, "other.example"),
+        Err(DnsError::WrongQuestion)
+    );
+    // One that points at itself.
+    let msg = response("m.shop.example", 1, &[record(5, &[0xc0, 0x2c])]);
+    assert_eq!(
+        parse_aliases(&msg, "m.shop.example"),
+        Err(DnsError::BadPointer)
+    );
+    let msg = response("m.shop.example", 1, &[record(1, &[10, 0, 0, 9])]);
+    assert_eq!(parse_aliases(&msg, "m.shop.example"), Ok(vec![]));
 }
 
 #[test]

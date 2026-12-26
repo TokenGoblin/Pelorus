@@ -71,6 +71,9 @@ impl RecordType {
     }
 }
 
+/// The type of a record that says "this is only another name for" (`CNAME`, RFC 1035).
+const ALIAS: u16 = 5;
+
 /// What can be wrong with a DNS message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DnsError {
@@ -179,6 +182,46 @@ pub fn parse_response(
     expected_name: &str,
     expected_type: RecordType,
 ) -> Result<Vec<Address>, DnsError> {
+    let mut out = Vec::new();
+    each_answer(message, expected_name, expected_type, |rtype, data, _| {
+        // A record whose type this does not handle is skipped rather than
+        // rejected: a CNAME in the answer chain is ordinary, and refusing the
+        // whole response because of one would break most real lookups.
+        if rtype == RecordType::A.code()
+            && let Ok(octets) = <[u8; 4]>::try_from(data)
+        {
+            out.push(Address::V4(Ipv4Addr::from(octets)));
+        } else if rtype == RecordType::Aaaa.code()
+            && let Ok(octets) = <[u8; 16]>::try_from(data)
+        {
+            out.push(Address::V6(Ipv6Addr::from(octets)));
+        }
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+/// The names that `expected_name` is only another name for, in the order of the message, which
+/// is the order in which they follow on each other (ADR 133).
+pub fn parse_aliases(message: &[u8], expected_name: &str) -> Result<Vec<String>, DnsError> {
+    let mut out = Vec::new();
+    each_answer(message, expected_name, RecordType::A, |rtype, _, at| {
+        if rtype == ALIAS {
+            out.push(read_name(message, at)?.0);
+        }
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+/// Go over the records that answer the question, with their type, what is in them and where
+/// that is.
+fn each_answer(
+    message: &[u8],
+    expected_name: &str,
+    expected_type: RecordType,
+    mut see: impl FnMut(u16, &[u8], usize) -> Result<(), DnsError>,
+) -> Result<(), DnsError> {
     if message.len() > MAX_MESSAGE_BYTES {
         return Err(DnsError::TooLarge("message"));
     }
@@ -214,7 +257,6 @@ pub fn parse_response(
     }
     offset = offset.checked_add(4).ok_or(DnsError::Truncated)?;
 
-    let mut out = Vec::new();
     for _ in 0..answers {
         let (_name, next) = read_name(message, offset)?;
         offset = next;
@@ -225,32 +267,12 @@ pub fn parse_response(
             offset.checked_add(8).ok_or(DnsError::Truncated)?,
         )?);
         offset = offset.checked_add(10).ok_or(DnsError::Truncated)?;
-
-        let data = message
-            .get(offset..offset.checked_add(rdlength).ok_or(DnsError::Truncated)?)
-            .ok_or(DnsError::Truncated)?;
-
-        // A record whose type this does not handle is skipped rather than
-        // rejected: a CNAME in the answer chain is ordinary, and refusing the
-        // whole response because of one would break most real lookups.
-        if rtype == RecordType::A.code() && rdlength == 4 {
-            out.push(Address::V4(Ipv4Addr::new(
-                *data.first().unwrap_or(&0),
-                *data.get(1).unwrap_or(&0),
-                *data.get(2).unwrap_or(&0),
-                *data.get(3).unwrap_or(&0),
-            )));
-        } else if rtype == RecordType::Aaaa.code() && rdlength == 16 {
-            let mut octets = [0u8; 16];
-            for (index, slot) in octets.iter_mut().enumerate() {
-                *slot = *data.get(index).unwrap_or(&0);
-            }
-            out.push(Address::V6(Ipv6Addr::from(octets)));
-        }
-
-        offset = offset.checked_add(rdlength).ok_or(DnsError::Truncated)?;
+        let end = offset.checked_add(rdlength).ok_or(DnsError::Truncated)?;
+        let data = message.get(offset..end).ok_or(DnsError::Truncated)?;
+        see(rtype, data, offset)?;
+        offset = end;
     }
-    Ok(out)
+    Ok(())
 }
 
 fn be16(bytes: &[u8], at: usize) -> Result<u16, DnsError> {

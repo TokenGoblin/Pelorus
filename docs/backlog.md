@@ -943,9 +943,10 @@ defect that belongs to a closed phase has nobody whose phase it is, and
   - **How fast the machine is**, by how much a script gets done in a while.
 - **Not told, and why:** that the window is dark (`prefers-color-scheme` is always light).
   Sites with a dark design show their light one, which the owner may want otherwise.
-- **Also still to do in that phase:** trackers that hide behind a name of the site's own
-  (`px-block/src/cname.rs` can tell them, and nothing gives it the names a lookup went by),
-  and the ADR on encrypting the profile on the disk.
+- **Also still to do in that phase:** the ADR on encrypting the profile on the disk. Trackers
+  that hide behind a name of the site's own are found since ADR 133. Not found are those that
+  the shop's own machines pass everything on to, and those that have an address in place of a
+  name there.
 
 ## ~~Self-collapsing boxes~~ — done, later in Phase 6
 
