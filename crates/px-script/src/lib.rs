@@ -25,6 +25,7 @@ mod intl;
 pub mod pattern;
 pub mod queue;
 mod runtime;
+mod secret;
 pub mod watch;
 
 #[cfg(feature = "testing")]

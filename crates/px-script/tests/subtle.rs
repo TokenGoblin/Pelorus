@@ -119,8 +119,9 @@ fn digests_and_keys_are_what_others_give() {
 fn what_is_missing_says_so() {
     let says = says(
         "const s = crypto.subtle; log(s === crypto.subtle);
-         for (const f of [s.encrypt('AES-GCM', 1, 2), s.generateKey('RSA-OAEP', true, []),
-             s.importKey('spki', 1, {name: 'ECDSA'}, true, []), s.deriveKey(1, 2, 3, 4, 5)])
+         for (const f of [s.digest('MD5', new Uint8Array), s.generateKey('Ed25519', true, ['sign']),
+             s.importKey('raw', new Uint8Array(32), {name: 'X25519'}, true, []),
+             s.generateKey('RSAES-PKCS1-v1_5', true, [])])
            f.catch(e => log(e.name));
          try { new SubtleCrypto } catch (e) { log(e.name) }",
     );

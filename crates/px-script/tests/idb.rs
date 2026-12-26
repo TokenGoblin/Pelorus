@@ -590,3 +590,52 @@ var each = (r, f) => new Promise((y, n) => { const all = []; r.onerror = () => n
   r.onsuccess = () => { const c = r.result; if (!c) return y(all); f(c, all) } });
 var end = p => p.then(() => log.push('END'), e => log.push('FAILED ' + show(e) + ' ' + (e && e.message)));
 "#;
+
+/// A program that signs a reader in has a key that nobody may see, and keeps it for the next
+/// page (ADR 132).
+#[test]
+fn a_key_is_kept_and_still_not_shown() {
+    let window = Window::default();
+    let (mut a, mut b) = (window.page(), window.page());
+    let first = r#"
+const s = crypto.subtle, iv = new Uint8Array(12), t = x => new TextEncoder().encode(x);
+end((async () => {
+  const aes = await s.generateKey({ name: 'AES-GCM', length: 256 }, false, ['decrypt', 'encrypt']);
+  const two = await s.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
+  const mac = await s.importKey('raw', t('k'), { name: 'HMAC', hash: 'SHA-1', length: 7 }, true, ['sign']);
+  const hidden = await s.encrypt({ name: 'AES-GCM', iv }, aes, t('kept'));
+  const db = await open('k', 1, d => d.createObjectStore('s'));
+  const t1 = db.transaction('s', 'readwrite');
+  t1.objectStore('s').put({ aes, two, mac, hidden, again: aes }, 'all');
+  say(await done(t1));
+})());"#;
+    let second = r#"
+const s = crypto.subtle, iv = new Uint8Array(12), t = x => new TextEncoder().encode(x);
+const what = k => [k.type, k.extractable, JSON.stringify(k.algorithm), k.usages.join('+')].join(' ');
+end((async () => {
+  const db = await open('k', 1), v = await ask(db.transaction('s').objectStore('s').get('all'));
+  say(new TextDecoder().decode(await s.decrypt({ name: 'AES-GCM', iv }, v.aes, v.hidden)), v.aes === v.again);
+  const by = { name: 'ECDSA', hash: 'SHA-256' }, signed = await s.sign(by, v.two.privateKey, t('a'));
+  say(await s.verify(by, v.two.publicKey, signed, t('a')), await s.verify(by, v.two.publicKey, signed, t('b')));
+  for (const k of [v.aes, v.two.privateKey, v.two.publicKey, v.mac]) say(what(k));
+  for (const k of [v.aes, v.two.privateKey]) await s.exportKey('jwk', k).catch(e => say(e.name));
+})());"#;
+    a.run(first);
+    window.settle(&mut [&mut a, &mut b]);
+    b.run(second);
+    window.settle(&mut [&mut a, &mut b]);
+    assert_eq!(a.run("log.join()"), "complete,END");
+    let curve = r#"{"name":"ECDSA","namedCurve":"P-256"}"#;
+    let says = [
+        "kept true",
+        "true false",
+        r#"secret false {"name":"AES-GCM","length":256} encrypt+decrypt"#,
+        &format!("private false {curve} sign"),
+        &format!("public true {curve} verify"),
+        r#"secret true {"name":"HMAC","hash":{"name":"SHA-1"},"length":7} sign"#,
+        "InvalidAccessError",
+        "InvalidAccessError",
+        "END",
+    ];
+    assert_eq!(b.run("log.join('\\n')"), says.join("\n"));
+}

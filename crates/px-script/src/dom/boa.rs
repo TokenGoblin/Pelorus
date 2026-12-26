@@ -2739,11 +2739,11 @@ pub trait ScriptHost: AbortControllerHost + AbstractRangeHost + AnimationEffectH
     fn subtlecrypto_sign(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, algorithm: JsValue, key: rt::Handle<CryptoKey>, data: rt::Bytes) -> JsResult<JsValue>;
     fn subtlecrypto_verify(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, algorithm: JsValue, key: rt::Handle<CryptoKey>, signature: rt::Bytes, data: rt::Bytes) -> JsResult<JsValue>;
     fn subtlecrypto_derivebits(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, algorithm: JsValue, base_key: rt::Handle<CryptoKey>, length: ::std::option::Option<u32>) -> JsResult<JsValue>;
-    fn subtlecrypto_derivekey(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, algorithm: JsValue, base_key: JsValue, derived_key_type: JsValue, extractable: JsValue, key_usages: JsValue) -> JsResult<JsValue>;
-    fn subtlecrypto_encrypt(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, algorithm: JsValue, key: JsValue, data: JsValue) -> JsResult<JsValue>;
-    fn subtlecrypto_decrypt(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, algorithm: JsValue, key: JsValue, data: JsValue) -> JsResult<JsValue>;
-    fn subtlecrypto_wrapkey(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, format: JsValue, key: JsValue, wrapping_key: JsValue, wrap_algorithm: JsValue) -> JsResult<JsValue>;
-    fn subtlecrypto_unwrapkey(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, format: JsValue, wrapped_key: JsValue, unwrapping_key: JsValue, unwrap_algorithm: JsValue, unwrapped_key_algorithm: JsValue, extractable: JsValue, key_usages: JsValue) -> JsResult<JsValue>;
+    fn subtlecrypto_derivekey(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, algorithm: JsValue, base_key: rt::Handle<CryptoKey>, derived_key_type: JsValue, extractable: bool, key_usages: ::std::vec::Vec<DOMString>) -> JsResult<JsValue>;
+    fn subtlecrypto_encrypt(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, algorithm: JsValue, key: rt::Handle<CryptoKey>, data: rt::Bytes) -> JsResult<JsValue>;
+    fn subtlecrypto_decrypt(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, algorithm: JsValue, key: rt::Handle<CryptoKey>, data: rt::Bytes) -> JsResult<JsValue>;
+    fn subtlecrypto_wrapkey(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, format: DOMString, key: rt::Handle<CryptoKey>, wrapping_key: rt::Handle<CryptoKey>, wrap_algorithm: JsValue) -> JsResult<JsValue>;
+    fn subtlecrypto_unwrapkey(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<SubtleCrypto>, format: DOMString, wrapped_key: rt::Bytes, unwrapping_key: rt::Handle<CryptoKey>, unwrap_algorithm: JsValue, unwrapped_key_algorithm: JsValue, extractable: bool, key_usages: ::std::vec::Vec<DOMString>) -> JsResult<JsValue>;
     fn textdecoderstream_construct(ctx: &mut Context, host: &Rc<RefCell<Self>>, label: DOMString, options: TextDecoderOptions) -> JsResult<rt::Handle<TextDecoderStream>>;
     fn textdecoderstream_get_readable(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TextDecoderStream>) -> JsResult<JsValue>;
     fn textdecoderstream_get_writable(ctx: &mut Context, host: &Rc<RefCell<Self>>, this: rt::Handle<TextDecoderStream>) -> JsResult<JsValue>;
@@ -12214,10 +12214,10 @@ fn subtlecrypto_derivekey_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue],
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, subtlecrypto_derivekey_begin::<H>, this, args); }
     let this = this_handle::<H, SubtleCrypto>(ctx, this, SubtleCrypto::NAME)?;
     let a0 = args.get(0).cloned().unwrap_or_default();
-    let a1 = args.get(1).cloned().unwrap_or_default();
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, CryptoKey>(ctx, v, CryptoKey::NAME)? };
     let a2 = args.get(2).cloned().unwrap_or_default();
-    let a3 = args.get(3).cloned().unwrap_or_default();
-    let a4 = args.get(4).cloned().unwrap_or_default();
+    let a3 = { let v = args.get(3).cloned().unwrap_or_default(); let v = &v; v.to_boolean() };
+    let a4 = { let v = args.get(4).cloned().unwrap_or_default(); let v = &v; { let mut out = ::std::vec::Vec::new(); for item in iterate(ctx, v)? { out.push(conv_string((&item), ctx, false)?); } out } };
     let host = host_of::<H>(ctx)?;
     let r = <H as ScriptHost>::subtlecrypto_derivekey(ctx, &host, this, a0, a1, a2, a3, a4)?;
     let r = r;
@@ -12233,8 +12233,8 @@ fn subtlecrypto_encrypt_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], c
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, subtlecrypto_encrypt_begin::<H>, this, args); }
     let this = this_handle::<H, SubtleCrypto>(ctx, this, SubtleCrypto::NAME)?;
     let a0 = args.get(0).cloned().unwrap_or_default();
-    let a1 = args.get(1).cloned().unwrap_or_default();
-    let a2 = args.get(2).cloned().unwrap_or_default();
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, CryptoKey>(ctx, v, CryptoKey::NAME)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_bytes(ctx, v, "BufferSource")? };
     let host = host_of::<H>(ctx)?;
     let r = <H as ScriptHost>::subtlecrypto_encrypt(ctx, &host, this, a0, a1, a2)?;
     let r = r;
@@ -12250,8 +12250,8 @@ fn subtlecrypto_decrypt_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], c
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, subtlecrypto_decrypt_begin::<H>, this, args); }
     let this = this_handle::<H, SubtleCrypto>(ctx, this, SubtleCrypto::NAME)?;
     let a0 = args.get(0).cloned().unwrap_or_default();
-    let a1 = args.get(1).cloned().unwrap_or_default();
-    let a2 = args.get(2).cloned().unwrap_or_default();
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, CryptoKey>(ctx, v, CryptoKey::NAME)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; conv_bytes(ctx, v, "BufferSource")? };
     let host = host_of::<H>(ctx)?;
     let r = <H as ScriptHost>::subtlecrypto_decrypt(ctx, &host, this, a0, a1, a2)?;
     let r = r;
@@ -12266,9 +12266,9 @@ fn subtlecrypto_wrapkey_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue], c
     if args.len() < 4 { return Err(type_error("not enough arguments")); }
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, subtlecrypto_wrapkey_begin::<H>, this, args); }
     let this = this_handle::<H, SubtleCrypto>(ctx, this, SubtleCrypto::NAME)?;
-    let a0 = args.get(0).cloned().unwrap_or_default();
-    let a1 = args.get(1).cloned().unwrap_or_default();
-    let a2 = args.get(2).cloned().unwrap_or_default();
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, CryptoKey>(ctx, v, CryptoKey::NAME)? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, CryptoKey>(ctx, v, CryptoKey::NAME)? };
     let a3 = args.get(3).cloned().unwrap_or_default();
     let host = host_of::<H>(ctx)?;
     let r = <H as ScriptHost>::subtlecrypto_wrapkey(ctx, &host, this, a0, a1, a2, a3)?;
@@ -12284,13 +12284,13 @@ fn subtlecrypto_unwrapkey_begin<H: ScriptHost>(this: &JsValue, args: &[JsValue],
     if args.len() < 7 { return Err(type_error("not enough arguments")); }
     if let Some(realm) = elsewhere(ctx, this)? { return there(ctx, realm, subtlecrypto_unwrapkey_begin::<H>, this, args); }
     let this = this_handle::<H, SubtleCrypto>(ctx, this, SubtleCrypto::NAME)?;
-    let a0 = args.get(0).cloned().unwrap_or_default();
-    let a1 = args.get(1).cloned().unwrap_or_default();
-    let a2 = args.get(2).cloned().unwrap_or_default();
+    let a0 = { let v = args.get(0).cloned().unwrap_or_default(); let v = &v; conv_string(v, ctx, false)? };
+    let a1 = { let v = args.get(1).cloned().unwrap_or_default(); let v = &v; conv_bytes(ctx, v, "BufferSource")? };
+    let a2 = { let v = args.get(2).cloned().unwrap_or_default(); let v = &v; arg_handle::<H, CryptoKey>(ctx, v, CryptoKey::NAME)? };
     let a3 = args.get(3).cloned().unwrap_or_default();
     let a4 = args.get(4).cloned().unwrap_or_default();
-    let a5 = args.get(5).cloned().unwrap_or_default();
-    let a6 = args.get(6).cloned().unwrap_or_default();
+    let a5 = { let v = args.get(5).cloned().unwrap_or_default(); let v = &v; v.to_boolean() };
+    let a6 = { let v = args.get(6).cloned().unwrap_or_default(); let v = &v; { let mut out = ::std::vec::Vec::new(); for item in iterate(ctx, v)? { out.push(conv_string((&item), ctx, false)?); } out } };
     let host = host_of::<H>(ctx)?;
     let r = <H as ScriptHost>::subtlecrypto_unwrapkey(ctx, &host, this, a0, a1, a2, a3, a4, a5, a6)?;
     let r = r;

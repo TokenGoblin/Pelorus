@@ -1053,6 +1053,26 @@ pub(crate) fn json(ctx: &mut Context, page: &Rc<RefCell<Page>>, text: &str) -> J
     }
 }
 
+/// A value as JSON has it. Not every one is something there.
+pub(crate) fn to_json(
+    ctx: &mut Context,
+    page: &Rc<RefCell<Page>>,
+    data: JsValue,
+) -> JsResult<String> {
+    let stringify = page.borrow().json.1;
+    let text = match boa::kept_value(ctx, stringify)?.as_object() {
+        Some(f) => f.call(&JsValue::undefined(), &[data], ctx)?,
+        None => JsValue::undefined(),
+    };
+    match text.as_string() {
+        Some(text) => Ok(text.to_std_string_lossy()),
+        None => {
+            let e = JsNativeError::typ().with_message("that is nothing in JSON");
+            Err(e.into())
+        }
+    }
+}
+
 /// `Response.json(data, init)`.
 pub(crate) fn from_json(
     ctx: &mut Context,
@@ -1060,15 +1080,7 @@ pub(crate) fn from_json(
     data: JsValue,
     init: host::ResponseInit,
 ) -> JsResult<H<host::Response>> {
-    let stringify = page.borrow().json.1;
-    let text = match boa::kept_value(ctx, stringify)?.as_object() {
-        Some(f) => f.call(&JsValue::undefined(), &[data], ctx)?,
-        None => JsValue::undefined(),
-    };
-    let Some(text) = text.as_string().map(|s| s.to_std_string_lossy()) else {
-        let e = JsNativeError::typ().with_message("that is nothing in JSON");
-        return Err(e.into());
-    };
+    let text = to_json(ctx, page, data)?;
     let body = (Arc::from(text.into_bytes()), "application/json".to_owned());
     let made = page.borrow_mut().make_response(Some(body), init);
     made.map_err(|e| boa::host_error(ctx, e))

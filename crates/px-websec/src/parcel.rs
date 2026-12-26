@@ -54,6 +54,32 @@ pub enum Item {
     Pixels((u32, u32), Vec<u8>),
     /// The same of an `ImageBitmap`.
     Bitmap((u32, u32), Vec<u8>),
+    /// A `CryptoKey`.
+    Key(Box<Key>),
+}
+
+/// A key of Web Cryptography, as it is kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Key {
+    /// What it is for, and the name of the hash function or the curve it is for that with.
+    pub name: Units,
+    pub with: Units,
+    /// A secret one, the public or the private one of two.
+    pub kind: u8,
+    /// Whether a page may have it as it is.
+    pub extractable: bool,
+    /// A bit for each use.
+    pub uses: u8,
+    /// How long a secret one is, in bits.
+    pub bits: u32,
+    /// As it is, or as `spki` or `pkcs8` has it.
+    pub bytes: Vec<u8>,
+}
+
+impl Key {
+    pub const SECRET: u8 = 0;
+    pub const PUBLIC: u8 = 1;
+    pub const PRIVATE: u8 = 2;
 }
 
 // -- bytes --------------------------------------------------------------------
@@ -191,6 +217,15 @@ pub fn to_bytes(items: &[Item]) -> Vec<u8> {
                 put(o, *h);
                 put_bytes(o, bytes);
             }
+            Item::Key(key) => {
+                o.push(24);
+                put_units(o, &key.name);
+                put_units(o, &key.with);
+                o.push(key.kind << 1 | u8::from(key.extractable));
+                o.push(key.uses);
+                put(o, key.bits);
+                put_bytes(o, &key.bytes);
+            }
         }
     }
     out
@@ -290,6 +325,18 @@ impl Input<'_> {
             ),
             22 => Item::Pixels((self.number()?, self.number()?), self.bytes()?),
             23 => Item::Bitmap((self.number()?, self.number()?), self.bytes()?),
+            24 => {
+                let (name, with, how) = (self.units()?, self.units()?, self.byte()?);
+                Item::Key(Box::new(Key {
+                    name,
+                    with,
+                    kind: how >> 1,
+                    extractable: how & 1 == 1,
+                    uses: self.byte()?,
+                    bits: self.number()?,
+                    bytes: self.bytes()?,
+                }))
+            }
             _ => return None,
         })
     }
@@ -334,6 +381,7 @@ pub fn from_bytes(bytes: &[u8]) -> Option<Vec<Item>> {
             let all = u64::from(*w).checked_mul(u64::from(*h));
             all.and_then(|n| n.checked_mul(4)) == Some(b.len() as u64) && !b.is_empty()
         }
+        Item::Key(key) => key.kind <= Key::PRIVATE,
         _ => true,
     });
     (fine && !all.is_empty()).then_some(all)
@@ -388,6 +436,15 @@ mod tests {
             Item::Rect(true, [1.0, 2.0, 3.0, 4.0]),
             Item::Pixels((2, 1), vec![1, 2, 3, 4, 5, 6, 7, 8]),
             Item::Bitmap((1, 1), vec![1, 2, 3, 4]),
+            Item::Key(Box::new(Key {
+                name: units("HMAC"),
+                with: units("SHA-1"),
+                kind: Key::SECRET,
+                extractable: true,
+                uses: 12,
+                bits: 7,
+                bytes: vec![2],
+            })),
             Item::Text(vec![0xff, 0]),
         ];
         let bytes = to_bytes(&all);
@@ -420,6 +477,18 @@ mod tests {
             ),
             ("a picture of nothing", vec![Item::Bitmap((0, 7), vec![])]),
             ("a view of no buffer", vec![Item::View(1, 0, 0, 0)]),
+            (
+                "a key of no kind",
+                vec![Item::Key(Box::new(Key {
+                    name: vec![],
+                    with: vec![],
+                    kind: 3,
+                    extractable: false,
+                    uses: 0,
+                    bits: 0,
+                    bytes: vec![],
+                }))],
+            ),
             (
                 "a view of no kind",
                 vec![Item::View(99, 1, 0, 0), Item::Buffer(vec![])],

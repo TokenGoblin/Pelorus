@@ -1,6 +1,6 @@
 # 068 — What of Web Cryptography a page has: digests, keyed digests and keys out of a password, by hand
 
-- **Status:** accepted by the implementer.
+- **Status:** accepted by the implementer. Decision 2 now holds only for what ADR 132 does not have.
 - **Date:** 2026-12-23
 - **Phase:** 10, and daily driver (`docs/roadmap-to-daily-driver.md`)
 - **Invariants touched:** none.
