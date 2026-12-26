@@ -494,8 +494,7 @@ impl Page {
             return Ok(n);
         }
         let takes = self.look(id, |n| match html_name(n) {
-            Some("a" | "area") => n.attribute("href").is_some(),
-            Some("button" | "input" | "select" | "textarea" | "summary") => true,
+            Some("a" | "area" | "button" | "input" | "select" | "textarea" | "summary") => true,
             _ => n.is_frame(),
         })?;
         Ok(if takes { 0 } else { -1 })

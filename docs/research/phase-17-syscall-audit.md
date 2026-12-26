@@ -1,5 +1,10 @@
 # Phase 17 syscall audit: the content process after stage two (Linux)
 
+> **Since 2026-12-26 the profile is an allow list** (ADR 129,
+> `crates/px-sandbox/src/allow_linux.rs`). It was measured again for that, on release builds with
+> whole pages: nothing came on top of the table.
+> The rest of this page is what was found before, and why it took a while.
+
 Groundwork for the allow list the Phase 17 gate wants (build-spec section 9
 says "seccomp-bpf allowlist"). Measured, not inferred. Nothing here switches
 the profile to an allow list.

@@ -15,9 +15,8 @@
 //!    The process has never run an unconfined instruction.
 //! 2. **After startup**, by the process itself, as the first thing `main` does
 //!    and before it reads a byte from the channel ([`enter`]): Landlock where
-//!    the kernel has it, then a second seccomp filter denying the calls that
-//!    reach the filesystem or the network. Seccomp filters stack and the kernel
-//!    takes the strictest verdict, so stage two cannot loosen stage one, and
+//!    the kernel has it, then a second seccomp filter with a list of what is
+//!    allowed. Seccomp filters stack and the kernel takes the strictest verdict, so stage two cannot loosen stage one, and
 //!    `no_new_privs` means it cannot be undone.
 //!
 //! # Who vouches for stage two
@@ -36,31 +35,10 @@
 //! landlocked. It is therefore recorded as the process's report, never in the
 //! verified list, and its effect is demonstrated by behaviour in the tests.
 //!
-//! # What stage two denies, and what it deliberately leaves
+//! # What stage two leaves
 //!
-//! It is a deny list, the weaker shape (see `linux.rs`: an allow list is Phase
-//! 17's), so the honest statement is the list below and that anything not on it
-//! is still allowed. In particular `stat` and `fstat` stay allowed (the
-//! allocator and `std` use the latter; the former only leaks existence, and
-//! Landlock closes it where present), as do `clone`, `futex`, `mmap` and the
-//! rest of what an allocator, a thread runtime and a rasterizer need.
-//!
-//! Denied in stage two, on top of stage one:
-//!
-//! - **Opening anything by name or handle:** `open`, `openat`, `openat2`,
-//!   `creat`, `name_to_handle_at`, `open_by_handle_at`.
-//! - **Walking and changing the tree:** `getdents`, `getdents64`, `chdir`,
-//!   `mkdir*`, `rmdir`, `unlink*`, `rename*`, `link*`, `symlink*`, `readlink*`,
-//!   `access`/`faccessat*`, `chmod`, `fchmodat`, `chown`, `lchown`,
-//!   `fchownat`, `mknod*`, `truncate`.
-//! - **Sockets of every kind:** `socket`, `socketpair`, `connect`, `bind`,
-//!   `listen`, `accept`, `accept4`.
-//! - **Running anything else:** `execve`, `execveat`.
-//! - **Doors that skip the ones above:** `io_uring_setup`, `io_uring_enter`,
-//!   `io_uring_register` (io_uring performs opens and sockets inside the
-//!   kernel, past this filter), the new mount API (`open_tree`, `move_mount`,
-//!   `fsopen`, `fsconfig`, `fsmount`, `fspick`), and `pidfd_open` /
-//!   `pidfd_getfd` (the latter steals descriptors from other processes).
+//! A short list of calls (`allow_linux`, ADR 129), some of them only with certain arguments, and
+//! nothing else: no path, no socket, no other process, no memory that can be run.
 //!
 //! # Why the profile refuses a threaded caller
 //!
@@ -72,8 +50,22 @@
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::PathBuf;
 
-use crate::linux;
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use crate::{PolicyError, Restriction, Rung};
+use crate::{allow_linux, linux};
+
+/// The Landlock ABI that this process confined itself with. It cannot ask the kernel afterwards.
+static ENFORCED: AtomicU32 = AtomicU32::new(0);
+
+/// What [`enter`] confined this process with, or what the kernel would offer.
+#[cfg(feature = "testing")]
+pub(crate) fn landlock_in_force() -> u32 {
+    match ENFORCED.load(Ordering::Relaxed) {
+        0 => landlock_abi().unwrap_or(0),
+        abi => abi,
+    }
+}
 
 /// `landlock_create_ruleset` flag: return the highest ABI version.
 const LANDLOCK_CREATE_RULESET_VERSION: libc::c_ulong = 1;
@@ -193,93 +185,6 @@ pub(crate) fn landlock_abi() -> Result<u32, Restriction> {
     classify_landlock_version(result, errno)
 }
 
-/// Stage-two additions to the deny list, as syscall numbers.
-///
-/// Built from `libc`'s own constants rather than numerals, so the name is what
-/// is reviewed and the number is the platform's. Refuses (rather than drops)
-/// a constant that does not fit: a denial silently missing from the list would
-/// read as protection.
-fn stage_two_denied() -> Result<Vec<u32>, PolicyError> {
-    let mut numbers: Vec<libc::c_long> = vec![
-        libc::SYS_openat,
-        libc::SYS_openat2,
-        libc::SYS_name_to_handle_at,
-        libc::SYS_open_by_handle_at,
-        libc::SYS_getdents64,
-        libc::SYS_chdir,
-        libc::SYS_mkdirat,
-        libc::SYS_unlinkat,
-        libc::SYS_renameat,
-        libc::SYS_renameat2,
-        libc::SYS_linkat,
-        libc::SYS_symlinkat,
-        libc::SYS_readlinkat,
-        libc::SYS_faccessat,
-        libc::SYS_faccessat2,
-        libc::SYS_fchmodat,
-        libc::SYS_fchownat,
-        libc::SYS_mknodat,
-        libc::SYS_truncate,
-        libc::SYS_socket,
-        libc::SYS_socketpair,
-        libc::SYS_connect,
-        libc::SYS_bind,
-        libc::SYS_listen,
-        libc::SYS_accept,
-        libc::SYS_accept4,
-        libc::SYS_execve,
-        libc::SYS_execveat,
-        libc::SYS_io_uring_setup,
-        libc::SYS_io_uring_enter,
-        libc::SYS_io_uring_register,
-        libc::SYS_open_tree,
-        libc::SYS_move_mount,
-        libc::SYS_fsopen,
-        libc::SYS_fsconfig,
-        libc::SYS_fsmount,
-        libc::SYS_fspick,
-        libc::SYS_pidfd_open,
-        libc::SYS_pidfd_getfd,
-    ];
-    // The pre-`*at` spellings exist only where the architecture kept them.
-    #[cfg(target_arch = "x86_64")]
-    numbers.extend([
-        libc::SYS_open,
-        libc::SYS_creat,
-        libc::SYS_getdents,
-        libc::SYS_mkdir,
-        libc::SYS_rmdir,
-        libc::SYS_unlink,
-        libc::SYS_rename,
-        libc::SYS_link,
-        libc::SYS_symlink,
-        libc::SYS_readlink,
-        libc::SYS_access,
-        libc::SYS_chmod,
-        libc::SYS_chown,
-        libc::SYS_lchown,
-        libc::SYS_mknod,
-    ]);
-
-    let mut denied: Vec<u32> = linux::DENIED_SYSCALLS.to_vec();
-    for number in numbers {
-        let number = u32::try_from(number).map_err(|_| PolicyError::Failed {
-            rung: Rung::Seccomp,
-            detail: "a syscall number does not fit the filter",
-        })?;
-        if !denied.contains(&number) {
-            denied.push(number);
-        }
-    }
-    if denied.len() >= 250 {
-        return Err(PolicyError::Failed {
-            rung: Rung::Seccomp,
-            detail: "the stage-two deny list is too long for a u8 BPF jump",
-        });
-    }
-    Ok(denied)
-}
-
 /// What [`enter`] managed.
 pub(crate) struct Entered {
     /// Rungs applied by this process to itself.
@@ -296,8 +201,7 @@ pub(crate) fn enter(read_only: &[PathBuf]) -> Result<Entered, PolicyError> {
 
     // Everything that allocates or reads a file happens before the first
     // restriction lands, because after it neither is possible.
-    let denied = stage_two_denied()?;
-    let program = linux::build_filter_for(&denied);
+    let program = allow_linux::build(std::process::id())?;
     let grants = open_grants(read_only)?;
 
     linux::set_no_new_privs()?;
@@ -310,10 +214,17 @@ pub(crate) fn enter(read_only: &[PathBuf]) -> Result<Entered, PolicyError> {
     }
 
     linux::install_filter(&program)?;
+    ENFORCED.store(abi, Ordering::Relaxed);
 
     // Behavioural self-check. Not authority, which is the broker's, and
     // verified from outside, but a process that finds the door still open
     // should not carry on and wait to be told.
+    if std::fs::metadata("/").is_ok() {
+        return Err(failed(
+            Rung::Seccomp,
+            "after the profile, a call that is not on the list still works",
+        ));
+    }
     match std::fs::File::open("/proc/self/status") {
         Ok(_) => Err(failed(
             Rung::Seccomp,
@@ -608,33 +519,5 @@ mod tests {
     fn a_lookalike_field_does_not_satisfy_the_check() {
         let forged = "XNoNewPrivs:\t1\nSeccomp:\t2\nSeccomp_filters:\t2\n";
         assert!(judge_status(forged).is_err());
-    }
-
-    #[test]
-    fn the_stage_two_list_includes_stage_one_and_fits_a_jump() {
-        let denied = stage_two_denied().expect("list");
-        for stage_one in linux::DENIED_SYSCALLS {
-            assert!(denied.contains(stage_one));
-        }
-        assert!(denied.len() < 250);
-        let mut sorted = denied.clone();
-        sorted.sort_unstable();
-        sorted.dedup();
-        assert_eq!(sorted.len(), denied.len(), "no number listed twice");
-        for must in [libc::SYS_openat, libc::SYS_socket, libc::SYS_connect] {
-            assert!(denied.contains(&(must as u32)));
-        }
-    }
-
-    #[test]
-    fn the_stage_two_filter_jumps_every_comparison_to_the_deny() {
-        let denied = stage_two_denied().expect("list");
-        let program = linux::build_filter_for(&denied);
-        let deny_index = program.len() - 1;
-        for offset in 0..denied.len() {
-            let index = 4 + offset;
-            let instruction = program[index];
-            assert_eq!(index + 1 + usize::from(instruction.jt), deny_index);
-        }
     }
 }

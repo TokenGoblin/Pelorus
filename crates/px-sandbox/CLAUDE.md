@@ -43,8 +43,9 @@ Full specification: `docs/build-spec.md`. Root working agreement:
 - The GPU profile (ADR 035) is two-stage: stage one is the creation-time
   filter every child gets; stage two is `enter_gpu_profile`, applied by the
   child to itself after startup, and only ever tightens. The broker verifies it
-  from the kernel's account (`verify_gpu_profile`), never from the child. The
-  stage-two deny list is a deny list and says so; the allow list is Phase 17's.
+  from the kernel's account (`verify_gpu_profile`), never from the child. Stage
+  two is a list of what is allowed (`allow_linux.rs`, ADR 129): an entry that is added says why,
+  and never takes a path, another process or memory that is to be run.
   Windows has no GPU profile and refuses it. The content profile there is a token that opens
   nothing, in a container without a capability, which the process is made with and puts to use itself (`windows/lockdown.rs`, ADR
   122), and `verify_stage_two` asks Windows about it. `probe` is

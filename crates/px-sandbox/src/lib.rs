@@ -37,6 +37,8 @@
 use std::fmt;
 
 #[cfg(target_os = "linux")]
+mod allow_linux;
+#[cfg(target_os = "linux")]
 mod gpu_linux;
 #[cfg(target_os = "linux")]
 mod linux;

@@ -1249,8 +1249,7 @@ built"). Left:
 ## Phase 17 sandbox hardening: what the content profile still lets through
 
 - **Found in:** phase 17 (escape-attempt suite, ADR 043)
-- **Belongs to:** Phase 17 (open: the gate is not met on Windows, and the Linux profile is
-  still a deny list)
+- **Belongs to:** Phase 17 (open: what is under "Not done")
 - **What the suite proves on Linux:** the real content binary, created through
   `px_sandbox::spawn` and confined by stage two on startup (kernel-verified by
   `verify_stage_two`), is refused with `EPERM` for: opening a file, `/dev/null`,
@@ -1263,23 +1262,12 @@ built"). Left:
   process, open, socket, exec, fork+exec, `/proc/<peer>/mem` and `pidfd_open` all SUCCEEDED
   (stage one is a deny list of escalation primitives only); that is the failing run the
   suite was written against.
-- **Permitted today, on purpose and listed in the test (`PERMITTED`):**
-  - `stat` and friends: they share a syscall with `fstat`, which the allocator and `std`
-    use, and a number-only deny list cannot split them. Leaks existence and mode of a path,
-    not content. Needs the allow list.
-  - Signalling the broker (`kill(peer, 0)`): refused with `EPERM` only where Landlock has a
-    signal scope (ABI 6, Linux 6.12; the test machine is ABI 7). On an older kernel a content
-    process can signal same-user processes, including the broker, because `tgkill` is how it
-    aborts itself and cannot be denied by number. The user-namespace rung (separate PID
-    namespace) would close it and is not applied. The suite prints `KNOWN GAP` there.
+- **What is allowed** is a list since ADR 129 (2026-12-26), and nothing is excepted in the suite.
 - **Not done:**
   - **Windows** has a second stage since ADR 122 (2026-12-25): the process opens no file, no
     pipe and no registry key and reaches no network, and a suite of its own tries
     (`sandbox_escape_windows`). What the process may ask of Windows with what it holds is
     not narrowed any further than the switched-off window system does.
-  - **An allow list.** The gate wants one; the profile is still two deny lists
-    (`docs/research/phase-17-syscall-audit.md` says how far it is and what the measured set
-    suggests).
   - **Landlock is best effort for the content process** (no Landlock on the kernel: stage two
     is seccomp alone, still verified by the filter count). The ladder floor is unchanged.
   - The user-namespace rung (mount/PID/network isolation) and cgroup membership are still
