@@ -7,12 +7,15 @@ use px_websec::origin::{Origin, SiteResolver, Url};
 use px_websec::referrer::ReferrerPolicy;
 
 use crate::filter::{ResourceType, parse_list};
-use crate::matcher::{Matcher, Request, Verdict, check_request, is_third_party};
+use crate::matcher::{Matcher, MatcherBuilder, Request, Verdict, check_request, is_third_party};
 use crate::params::{TrackingParams, strip_tracking_params};
 use crate::referrer::{ThirdPartyReferrer, tightened_policy};
 
 /// The list, as text.
 pub const TEXT: &str = include_str!("../lists/known.txt");
+
+/// The one of trackers under the site's own name, as text.
+pub const DISGUISED: &str = include_str!("../lists/disguised.txt");
 
 /// What is kept from following the reader around.
 pub struct Known {
@@ -33,7 +36,10 @@ impl Known {
         static ALL: OnceLock<Arc<Known>> = OnceLock::new();
         Arc::clone(ALL.get_or_init(|| {
             Arc::new(Known {
-                matcher: Matcher::from_list("known", parse_list(TEXT)),
+                matcher: MatcherBuilder::new()
+                    .add_list("known", parse_list(TEXT))
+                    .add_list("disguised", parse_list(DISGUISED))
+                    .build(),
                 params: TrackingParams::default(),
             })
         }))
@@ -137,6 +143,41 @@ mod tests {
         }
         let own = Origin::from_url(&url("https://www.hotjar.com/"));
         assert!(!refuses(&own, "https://static.hotjar.com/logo.png"));
+    }
+
+    /// One that is asked for under the site's own name is known by how it is asked.
+    #[test]
+    fn a_tracker_under_the_sites_own_name_is_refused_too() {
+        let list = parse_list(DISGUISED);
+        let lines = DISGUISED.lines();
+        let lines = lines.filter(|l| !l.is_empty() && !l.starts_with('!'));
+        assert_eq!(list.rules.len(), lines.count());
+        let known = Known::built_in();
+        let page = Origin::from_url(&url("https://www.shop.test/"));
+        let refuses = |u: &str| known.refuses(&page, &url(u), ResourceType::Image, &site);
+        for bad in [
+            "https://smetrics.shop.test/b/ss/shopprod/1/JS-2.22.0-LDQM/s51?AQB=1&ndh=1&AQE=1",
+            "https://metrics.shop.test/b/ss/a,b/10/JS-2.9.0/s1",
+            "https://metrics.shop.test/b/ss/a/5?x=1&AQB=1",
+            "https://sstats.shop.test/id?d_visid_ver=5.2.0&d_fieldgroup=A",
+            "https://data.shop.test/g/collect?v=2&tid=G-ABC123&gtm=45",
+            "https://www.shop.test/collect?v=1&_v=j9&tid=UA-1-1",
+            "https://tags.shop.test/gtm.js?id=GTM-ABC",
+            "https://tags.shop.test/gtag/js?id=G-ABC&l=dataLayer",
+            "https://capi.shop.test/tr?id=12&ev=PageView&dl=https",
+        ] {
+            assert!(refuses(bad), "{bad}");
+        }
+        for fine in [
+            "https://www.shop.test/b/ss/shoes.jpg",
+            "https://www.shop.test/id?d=1",
+            "https://www.shop.test/api/collect?v=1&id=7",
+            "https://www.shop.test/g/collect?v=2&store=5",
+            "https://www.shop.test/js/gtm.js",
+            "https://www.shop.test/tr?id=12",
+        ] {
+            assert!(!refuses(fine), "{fine}");
+        }
     }
 
     #[test]

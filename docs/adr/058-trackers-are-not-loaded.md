@@ -22,7 +22,7 @@ switch in Settings that says what it costs. It is decided in the one place where
 request is (`px_net::secure`), at every step of a chain of redirects, before a name is
 looked up. Going to such an address oneself is never stopped.
 
-**The rules are our own list** (`crates/px-block/lists/known.txt`), about 170 companies
+**The rules are our own list** (`crates/px-block/lists/known.txt`), about 230 companies
 written from what is generally known. Each is about what one site loads from another. A
 company's address that also carries what a reader came for (video, maps, sign-in, fonts,
 payment) is not on it.
@@ -55,6 +55,14 @@ agreed to. This is the owner's to decide.
 ## Consequences
 
 - Some page will miss something. The menu says what to try, and the switch is there.
-- A tracker under the site's own name (a `CNAME`) is not seen. `px_block::cname` can tell,
-  and the resolver does not show it the names on the way.
+- A tracker under the site's own name (a `CNAME`) is not seen by its name. `px_block::cname`
+  could tell, and the resolver does not show it the names on the way.
+  **Amended 2026-12-26:** the common ones are known by how they ask (`lists/disguised.txt`):
+  the form of such an address is that of the other company's own program. A site's own
+  counting, for itself, is not on that list.
 - No script runs yet, and most trackers are scripts. The list is about them already.
+- **Added 2026-12-26:** pages wait for some of them. Google has sites go to the next page once a
+  click is counted, by a function that is handed over with the count, so a link to a product did
+  nothing. In place of `gtm.js`, `gtag/js` and `analytics.js` a page gets a few lines of ours
+  (`px_block::standin`) that call such functions and end what hides the page meanwhile. They
+  send nothing and keep nothing, and the request still counts as not made.

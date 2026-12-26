@@ -46,7 +46,11 @@ fn serve() -> (SocketAddr, Seen) {
                 "/out" => "302 Found\r\nLocation: http://www.next.test/?gclid=1&a=2",
                 _ => "200 OK\r\nContent-Type: text/html\r\nReferrer-Policy: unsafe-url",
             };
-            let body = if path == "/p" { PAGE } else { "<p>x" };
+            let body = match path.as_str() {
+                "/p" => PAGE,
+                "/counted" => COUNTED,
+                _ => "<p>x",
+            };
             let _ = write!(
                 s,
                 "HTTP/1.1 {head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -115,6 +119,42 @@ fn trackers_are_not_asked_until_the_reader_lets_one_site_have_them() {
     s.apply(AppRequest::ToggleTrackers);
     common::settle(&mut s);
     assert_eq!(hosts(&seen).len(), OWN.len());
+}
+
+/// A page as Google has sites write it: what a link does is done once the click is counted, and
+/// the page is hidden until what counts is here.
+const COUNTED: &str = "<!doctype html><title>waits</title>\
+    <script>var log = [], dataLayer = [{ start: 1 }]; dataLayer.hide = { end: () => log.push('seen') };
+    function gtag() { dataLayer.push(arguments) }
+    gtag('event', 'early', { event_callback: () => log.push('early') });
+    window.ga = function () { (ga.q = ga.q || []).push(arguments) };
+    ga('create', 'UA-1-1'); ga('send', 'pageview', { hitCallback: () => log.push('queued') });
+    const say = () => { document.title = log.join() };</script>
+    <script src=https://www.googletagmanager.com/gtm.js?id=GTM-1></script>
+    <script src=https://www.google-analytics.com/analytics.js></script>
+    <script>dataLayer.push({ event: 'click', eventCallback() { log.push('click') } });
+    gtag('event', 'buy', { event_callback() { log.push('buy') } });
+    gtag('get', 'G-1', 'client_id', id => log.push(String(id)));
+    dataLayer.push(function () { log.push(typeof this.get) });
+    ga(t => log.push(typeof t.get('clientId')));
+    ga('send', 'event', { hitCallback() { log.push('hit') } });
+    setTimeout(say, 100)</script>";
+
+#[test]
+fn a_page_does_not_wait_for_what_was_not_asked_for() {
+    let (addr, seen) = serve();
+    let mut s = open(addr, None, "http://www.site.test/counted");
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while s.active_title() == "waits" && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        common::settle(&mut s);
+    }
+    assert_eq!(
+        s.active_title(),
+        "seen,seen,early,queued,click,buy,undefined,function,undefined,hit"
+    );
+    assert_eq!(s.tracker_count(), 2);
+    assert_eq!(hosts(&seen), ["www.site.test"]);
 }
 
 #[test]

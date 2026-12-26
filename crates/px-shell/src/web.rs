@@ -754,7 +754,14 @@ impl Fetching<'_> {
             Ok((head, bytes)) => (head, Some(bytes)),
             Err(LoadError::Tracker) => {
                 (self.tell)(Step::Tracker);
-                (None, None)
+                // It was not asked for, and the page may wait for what it would do.
+                let ours = match what {
+                    Need::Script { url, read_as, .. } if *read_as == ReadAs::Script => {
+                        px_net::browse::stand_in(url.as_str())
+                    }
+                    _ => None,
+                };
+                (None, ours.map(|text| text.as_bytes().to_vec()))
             }
             Err(_) => (None, None),
         };

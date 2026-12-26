@@ -1841,8 +1841,8 @@ that sites miss most first:
 
 ## Trackers (ADR 058)
 
-- A tracker under the site's own name is not seen: the resolver gives `px_block::cname` no
-  names. Nor is one on an address of the site's own that passes things on.
+- A tracker under the site's own name is seen only when it asks in a way that is known
+  (`lists/disguised.txt`): the resolver gives `px_block::cname` no names.
 - The list is short and only as new as the browser. See the ADR for the larger ones.
 - `px_block::stats` and `isolation` are used by nothing. Blocked requests are counted for
   one page and forgotten with it.

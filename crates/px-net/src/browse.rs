@@ -55,6 +55,7 @@ use crate::secure::{
 use crate::sock::Mouth;
 use crate::talk::{Here, Wire};
 use crate::transport::{Cancel, Connections};
+pub use px_block::standin::stand_in;
 pub use px_websec::reference::resolve;
 use px_websec::reference::starts_with_scheme;
 
